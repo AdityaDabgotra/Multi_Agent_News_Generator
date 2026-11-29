@@ -5,14 +5,15 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Step 1 of the build: **pure-logic foundations** (no database, no LLM, no network yet).
+Steps 1 and 2 of the build: **pure-logic foundations** (no database, no LLM, no network yet).
 
 | Package | Purpose |
 |---|---|
-| `meridian.core` | UUIDv7 ids, clock abstraction, error types |
+| `meridian.core` | UUIDv7 ids, clock abstraction, error types, **Budget Governor** (limits, profiles, kill switch) |
 | `meridian.schemas` | Pydantic contracts: claims, evidence, verification, agents, events, articles |
 | `meridian.verification` | Policy loader, evidence-strength maths, **verdict decision table (R1-R8)**, compound-claim aggregation |
-| `meridian.evidence` | Verbatim quote verification and location |
+| `meridian.evidence` | Verbatim quote verification; **lineage / independence analysis** (origin groups, circular sourcing) |
+| `meridian.synthesis` | Evidence records in, verdict out (quote filter, lineage, strength, decision table) |
 
 ## Setup
 
@@ -34,7 +35,7 @@ pip install -e ".[dev]"
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 117 passed)
+pytest                 # all tests (expected: 175 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -46,4 +47,6 @@ mypy                   # strict type check of src/
 - The verdict label is chosen by `meridian.verification.decide` (pure code). No LLM picks labels.
 - Evidence strength counts **origin groups**, never URLs (ten copies of one story = one group).
 - Evidence is only valid when its excerpt matches the stored snapshot text verbatim.
-- `schemas`, `core`, `verification`, `evidence` obey the layering rules (`tests/unit/test_architecture.py`).
+- `schemas`, `core`, `verification`, `evidence`, `synthesis` obey the layering rules (`tests/unit/test_architecture.py`).
+- Documents that merely repeat one report count as one origin; circular sourcing never gives strong support.
+- Budgets are reserved before spending and enforced hierarchically; a kill switch stops everything.
