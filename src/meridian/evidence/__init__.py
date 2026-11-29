@@ -1,5 +1,16 @@
-"""Evidence utilities (quote verification now; snapshots and lineage in later steps)."""
+"""Evidence utilities: quote verification and source lineage (independence) analysis."""
 
+from meridian.evidence.lineage import (
+    DerivationEdge,
+    LineagePolicy,
+    LineageResult,
+    OriginGroup,
+    SourceDocument,
+    analyze_lineage,
+    containment,
+    normalize_tokens,
+    shingles,
+)
 from meridian.evidence.quotes import (
     QuoteCheck,
     locate_quote,
@@ -8,4 +19,19 @@ from meridian.evidence.quotes import (
     verify_quote,
 )
 
-__all__ = ["QuoteCheck", "locate_quote", "normalize_text", "sha256_text", "verify_quote"]
+__all__ = [
+    "DerivationEdge",
+    "LineagePolicy",
+    "LineageResult",
+    "OriginGroup",
+    "QuoteCheck",
+    "SourceDocument",
+    "analyze_lineage",
+    "containment",
+    "locate_quote",
+    "normalize_text",
+    "normalize_tokens",
+    "sha256_text",
+    "shingles",
+    "verify_quote",
+]
