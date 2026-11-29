@@ -1,10 +1,34 @@
 """Core utilities (ids, clock, errors). No dependency on other meridian packages."""
 
+from meridian.core.budget import (
+    PROFILES,
+    BudgetError,
+    BudgetExceeded,
+    BudgetGovernor,
+    BudgetLimits,
+    BudgetSnapshot,
+    DeadlineExceeded,
+    KillSwitch,
+    KillSwitchEngaged,
+    Reservation,
+    Resource,
+)
 from meridian.core.clock import Clock, FixedClock, SystemClock
 from meridian.core.errors import DecisionError, MeridianError, PolicyError
 from meridian.core.ids import uuid7, uuid7_timestamp_ms
 
 __all__ = [
+    "PROFILES",
+    "BudgetError",
+    "BudgetExceeded",
+    "BudgetGovernor",
+    "BudgetLimits",
+    "BudgetSnapshot",
+    "DeadlineExceeded",
+    "KillSwitch",
+    "KillSwitchEngaged",
+    "Reservation",
+    "Resource",
     "Clock",
     "DecisionError",
     "FixedClock",
