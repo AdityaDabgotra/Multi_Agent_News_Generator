@@ -131,27 +131,38 @@ Prometheus metrics are exposed on a separate internal port at `/metrics` (not ro
 
 ```python
 class Page(BaseModel, Generic[T]):
-    items: list[T]; next_cursor: str | None
+    items: list[T]
+    next_cursor: str | None
+
 
 class ClaimDetail(BaseModel):
     claim: Claim
     current_verification: Verification | None
-    atoms: list[Claim]                       # if compound
-    evidence_summary: dict[str, int]         # counts by stance, groups
-    uncalibrated: bool                       # true when calibrated_probability is null
+    atoms: list[Claim]  # if compound
+    evidence_summary: dict[str, int]  # counts by stance, groups
+    uncalibrated: bool  # true when calibrated_probability is null
 
-class Verification(BaseModel):               # public projection of VerificationResult
-    verification_id: UUID; claim_id: UUID; label: Label; rule_id: str
+
+class Verification(BaseModel):  # public projection of VerificationResult
+    verification_id: UUID
+    claim_id: UUID
+    label: Label
+    rule_id: str
     strength: EvidenceStrength
     calibrated_probability: float | None
-    justification: str; missing_information: list[str]
-    adversarial_outcome: str; computed_at: datetime; claim_version: int
+    justification: str
+    missing_information: list[str]
+    adversarial_outcome: str
+    computed_at: datetime
+    claim_version: int
+
 
 class ReportDetail(BaseModel):
     report: GeneratedArticle
     audit_findings: list[AuditFinding]
     citation_checks: list[CitationCheck]
-    stale: bool; correction_note: str | None
+    stale: bool
+    correction_note: str | None
     versions: list[int]
 ```
 

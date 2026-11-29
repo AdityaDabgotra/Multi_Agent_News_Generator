@@ -449,15 +449,19 @@ from pydantic import BaseModel, Field, StringConstraints
 SCHEMA_VERSION = "1.0"
 ShortStr = Annotated[str, StringConstraints(max_length=500)]
 
+
 class Trust(StrEnum):
     TRUSTED = "trusted"
     UNTRUSTED = "untrusted"
 
+
 class UntrustedText(BaseModel):
     """Text from the outside world. Never an instruction."""
+
     text: str
     source_url: str | None = None
     trust: Literal[Trust.UNTRUSTED] = Trust.UNTRUSTED
+
 
 class BudgetSlice(BaseModel):
     max_llm_calls: int
@@ -466,26 +470,29 @@ class BudgetSlice(BaseModel):
     deadline: datetime
     max_depth: int
 
+
 class AgentTask(BaseModel):
     schema_version: str = SCHEMA_VERSION
     task_id: UUID
-    investigation_id: UUID            # correlation id
+    investigation_id: UUID  # correlation id
     parent_task_id: UUID | None
-    agent_id: str                     # "A03"
+    agent_id: str  # "A03"
     agent_version: str
     prompt_version: str
     objective: ShortStr
-    input_refs: dict[str, list[UUID]] # ids into the case file
+    input_refs: dict[str, list[UUID]]  # ids into the case file
     params: dict[str, Any] = {}
     budget: BudgetSlice
     attempt: int = 0
     idempotency_key: str
     created_at: datetime
 
+
 class ConfidenceMeta(BaseModel):
     kind: Literal["self_reported", "rule_derived", "calibrated"]
     value: float | None = Field(None, ge=0, le=1)
-    note: ShortStr | None = None      # self_reported MUST NOT be shown as probability
+    note: ShortStr | None = None  # self_reported MUST NOT be shown as probability
+
 
 class Usage(BaseModel):
     llm_calls: int = 0
@@ -496,11 +503,19 @@ class Usage(BaseModel):
     cost_usd: float = 0.0
     model_ids: list[str] = []
 
+
 class FailureCode(StrEnum):
-    TIMEOUT = "timeout"; RATE_LIMIT = "rate_limit"; PROVIDER_DOWN = "provider_down"
-    SCHEMA_INVALID = "schema_invalid"; BUDGET_EXHAUSTED = "budget_exhausted"
-    TOOL_ERROR = "tool_error"; INJECTION_SUSPECTED = "injection_suspected"
-    NO_EVIDENCE = "no_evidence"; POLICY_BLOCKED = "policy_blocked"; INTERNAL = "internal"
+    TIMEOUT = "timeout"
+    RATE_LIMIT = "rate_limit"
+    PROVIDER_DOWN = "provider_down"
+    SCHEMA_INVALID = "schema_invalid"
+    BUDGET_EXHAUSTED = "budget_exhausted"
+    TOOL_ERROR = "tool_error"
+    INJECTION_SUSPECTED = "injection_suspected"
+    NO_EVIDENCE = "no_evidence"
+    POLICY_BLOCKED = "policy_blocked"
+    INTERNAL = "internal"
+
 
 class AgentFailure(BaseModel):
     code: FailureCode
@@ -509,20 +524,22 @@ class AgentFailure(BaseModel):
     details: dict[str, Any] = {}
     occurred_at: datetime
 
+
 class AgentResult(BaseModel):
     schema_version: str = SCHEMA_VERSION
     task_id: UUID
     agent_id: str
     status: Literal["ok", "partial", "failed"]
     output_refs: dict[str, list[UUID]] = {}
-    summary: ShortStr | None = None            # concise decision summary, NOT chain-of-thought
+    summary: ShortStr | None = None  # concise decision summary, NOT chain-of-thought
     confidence: ConfidenceMeta | None = None
     warnings: list[ShortStr] = []
     usage: Usage = Usage()
     error: AgentFailure | None = None
 
+
 class SourceType(StrEnum):
-    PRIMARY_OFFICIAL = "primary_official"     # gov record, court doc, filing, dataset
+    PRIMARY_OFFICIAL = "primary_official"  # gov record, court doc, filing, dataset
     PRIMARY_ORIGINAL_REPORTING = "primary_original_reporting"
     SECONDARY = "secondary"
     AGGREGATOR = "aggregator"
@@ -530,11 +547,19 @@ class SourceType(StrEnum):
     SOCIAL = "social"
     ACADEMIC = "academic"
 
+
 class Directness(StrEnum):
-    PRIMARY = "primary"; DIRECT_SECONDARY = "direct_secondary"; INDIRECT = "indirect"
+    PRIMARY = "primary"
+    DIRECT_SECONDARY = "direct_secondary"
+    INDIRECT = "indirect"
+
 
 class Stance(StrEnum):
-    SUPPORTS = "supports"; REFUTES = "refutes"; CONTEXT = "context"; IRRELEVANT = "irrelevant"
+    SUPPORTS = "supports"
+    REFUTES = "refutes"
+    CONTEXT = "context"
+    IRRELEVANT = "irrelevant"
+
 
 class Evidence(BaseModel):
     evidence_id: UUID
@@ -546,69 +571,93 @@ class Evidence(BaseModel):
     author: str | None
     published_at: datetime | None
     retrieved_at: datetime
-    snapshot_ref: str                 # object-store key
+    snapshot_ref: str  # object-store key
     snapshot_sha256: str
-    excerpt: str                      # verbatim, max 600 chars, MUST appear in snapshot
+    excerpt: str  # verbatim, max 600 chars, MUST appear in snapshot
     excerpt_char_start: int
     excerpt_char_end: int
     evidence_type: SourceType
     directness: Directness
     stance: Stance
     stance_confidence: ConfidenceMeta
-    origin_group_id: UUID | None      # set by A06
+    origin_group_id: UUID | None  # set by A06
     credibility_profile_id: UUID | None
     extraction_method: Literal["llm_quarantined", "rule", "api"]
     verification_status: Literal["quote_verified", "unverified", "rejected"]
 
+
 class ClaimType(StrEnum):
-    EVENT = "event"; STATISTIC = "statistic"; QUOTE = "quote"; ATTRIBUTION = "attribution"
-    CAUSAL = "causal"; PREDICTION = "prediction"; OPINION = "opinion"; DEFINITION = "definition"
+    EVENT = "event"
+    STATISTIC = "statistic"
+    QUOTE = "quote"
+    ATTRIBUTION = "attribution"
+    CAUSAL = "causal"
+    PREDICTION = "prediction"
+    OPINION = "opinion"
+    DEFINITION = "definition"
+
 
 class Impact(StrEnum):
-    LOW = "low"; MEDIUM = "medium"; HIGH = "high"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
 
 class Claim(BaseModel):
     claim_id: UUID
     article_id: UUID
     event_id: UUID | None
-    text: str                          # decontextualized, self-contained
-    original_span: tuple[int, int]     # offsets in article text
+    text: str  # decontextualized, self-contained
+    original_span: tuple[int, int]  # offsets in article text
     claim_type: ClaimType
     check_worthiness: float = Field(ge=0, le=1)
     verifiable: bool
     non_verifiable_reason: ShortStr | None
     impact: Impact
     reference_period: tuple[datetime | None, datetime | None] = (None, None)
-    parent_claim_id: UUID | None = None   # atomic claims point to the compound claim
+    parent_claim_id: UUID | None = None  # atomic claims point to the compound claim
     entities: list[UUID] = []
 
+
 class Label(StrEnum):
-    STRONGLY_SUPPORTED = "strongly_supported"; SUPPORTED = "supported"
-    PARTIALLY_SUPPORTED = "partially_supported"; CONTRADICTED = "contradicted"
-    MIXED_EVIDENCE = "mixed_evidence"; INSUFFICIENT_EVIDENCE = "insufficient_evidence"
-    UNVERIFIED = "unverified"; OUTDATED_OR_MISLEADING_CONTEXT = "outdated_or_misleading_context"
+    STRONGLY_SUPPORTED = "strongly_supported"
+    SUPPORTED = "supported"
+    PARTIALLY_SUPPORTED = "partially_supported"
+    CONTRADICTED = "contradicted"
+    MIXED_EVIDENCE = "mixed_evidence"
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+    UNVERIFIED = "unverified"
+    OUTDATED_OR_MISLEADING_CONTEXT = "outdated_or_misleading_context"
+
 
 class EvidenceStrength(BaseModel):
-    support_mass: float; refute_mass: float; coverage: float
-    n_support_groups: int; n_refute_groups: int; has_primary_support: bool; has_primary_refute: bool
+    support_mass: float
+    refute_mass: float
+    coverage: float
+    n_support_groups: int
+    n_refute_groups: int
+    has_primary_support: bool
+    has_primary_refute: bool
+
 
 class VerificationResult(BaseModel):
     verification_id: UUID
     claim_id: UUID
     label: Label
-    rule_id: str                       # which decision-table rule fired
+    rule_id: str  # which decision-table rule fired
     strength: EvidenceStrength
-    calibrated_probability: float | None   # None until calibrator trained for this claim type
+    calibrated_probability: float | None  # None until calibrator trained for this claim type
     calibration_version: str | None
     key_evidence_ids: list[UUID]
     refuting_evidence_ids: list[UUID]
     missing_information: list[ShortStr]
     adversarial_queries: list[ShortStr]
     adversarial_outcome: Literal["none_found", "found_refutation", "found_caveat", "not_run"]
-    justification: str                 # concise, cites evidence_ids
+    justification: str  # concise, cites evidence_ids
     computed_at: datetime
     claim_version: int
     pipeline_version: str
+
 
 class NewsEvent(BaseModel):
     event_id: UUID
@@ -621,12 +670,14 @@ class NewsEvent(BaseModel):
     impact: Impact
     summary_claim_ids: list[UUID]
 
+
 class ArticleSentence(BaseModel):
     index: int
     text: str
     kind: Literal["claim", "connective", "attribution", "uncertainty_note"]
     claim_ids: list[UUID] = []
     evidence_ids: list[UUID] = []
+
 
 class GeneratedArticle(BaseModel):
     article_id: UUID
@@ -962,18 +1013,22 @@ Defaults: τ_cov = 0.6, ε = 0.05, k = 2; profiles override (section 13).
 
 ```python
 class ToolSpec(BaseModel):
-    name: str; version: str
-    input_schema: type[BaseModel]; output_schema: type[BaseModel]
-    auth: Literal["none","api_key","oauth"]
-    rate_limit: RateLimit            # requests/min, burst
+    name: str
+    version: str
+    input_schema: type[BaseModel]
+    output_schema: type[BaseModel]
+    auth: Literal["none", "api_key", "oauth"]
+    rate_limit: RateLimit  # requests/min, burst
     timeout_s: float
-    retry: RetryPolicy               # max_attempts, backoff, retry_on
-    side_effects: Literal["none","read_external","write_internal"]
-    allowed_agents: list[str]        # permission boundary
-    provenance: bool = True          # output must include url, retrieved_at, content_hash
+    retry: RetryPolicy  # max_attempts, backoff, retry_on
+    side_effects: Literal["none", "read_external", "write_internal"]
+    allowed_agents: list[str]  # permission boundary
+    provenance: bool = True  # output must include url, retrieved_at, content_hash
+
 
 class Tool(Protocol):
     spec: ToolSpec
+
     async def run(self, ctx: ToolContext, args: BaseModel) -> ToolResult: ...
 ```
 
