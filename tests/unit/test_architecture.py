@@ -3,7 +3,8 @@
 Rules checked now (more are added as packages appear):
  - schemas imports nothing else inside meridian.
  - core imports nothing else inside meridian.
- - verification and evidence are pure logic: they may import only schemas, core and each other.
+ - verification and evidence are pure logic: they may import only schemas and core.
+ - synthesis may additionally import evidence and verification (still no models/db/tools/agents).
 """
 
 import ast
@@ -18,6 +19,7 @@ ALLOWED: dict[str, set[str]] = {
     "core": {"core"},
     "verification": {"verification", "schemas", "core"},
     "evidence": {"evidence", "schemas", "core"},
+    "synthesis": {"synthesis", "evidence", "verification", "schemas", "core"},
 }
 
 
