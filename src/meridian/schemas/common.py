@@ -117,6 +117,19 @@ class Usage(MeridianModel):
     cost_usd: float = Field(default=0.0, ge=0)
     model_ids: list[str] = Field(default_factory=list)
 
+    def plus(self, other: "Usage") -> "Usage":
+        """Return the sum of two usage records (model ids are merged without duplicates)."""
+        merged = list(dict.fromkeys([*self.model_ids, *other.model_ids]))
+        return Usage(
+            llm_calls=self.llm_calls + other.llm_calls,
+            tokens_in=self.tokens_in + other.tokens_in,
+            tokens_out=self.tokens_out + other.tokens_out,
+            tool_calls=self.tool_calls + other.tool_calls,
+            latency_ms=self.latency_ms + other.latency_ms,
+            cost_usd=self.cost_usd + other.cost_usd,
+            model_ids=merged,
+        )
+
 
 class BudgetSlice(MeridianModel):
     max_llm_calls: int = Field(ge=0)
