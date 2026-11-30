@@ -1,0 +1,42 @@
+"""Input/output models for A03. LLM-facing models tolerate extra keys (models add fields)."""
+
+from uuid import UUID
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from meridian.schemas import Claim, ClaimType, MeridianModel
+
+
+class RawClaim(BaseModel):
+    """One claim as the model returns it (before deterministic post-checks)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    text: str
+    original_quote: str
+    claim_type: ClaimType
+    check_worthiness: float = Field(ge=0, le=1)
+    verifiable: bool
+    non_verifiable_reason: str | None = None
+    needs_context: bool = False
+    reference_period_start: str | None = None
+    reference_period_end: str | None = None
+
+
+class ExtractedClaims(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    claims: list[RawClaim] = Field(max_length=100)
+
+
+class ClaimExtractionInput(MeridianModel):
+    article_id: UUID
+    article_text: str = Field(min_length=1)
+    article_date: AwareDatetime
+    source_url: str | None = None
+    max_claims: int = Field(default=20, ge=1, le=100)
+
+
+class ClaimExtractionOutput(MeridianModel):
+    claims: list[Claim]
+    dropped: dict[str, int] = Field(default_factory=dict)  # reason -> count

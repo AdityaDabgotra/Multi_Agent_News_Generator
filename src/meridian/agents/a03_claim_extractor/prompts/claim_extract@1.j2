@@ -1,0 +1,31 @@
+---
+id: claim_extract
+version: 1
+model_role: claim_extract
+output_schema: ExtractedClaims
+system_vars: [article_date, max_claims]
+changelog: "v1: first implementation (adapted from PROMPT_LIBRARY 3.1)"
+---
+Task: extract factual claims from the article inside <untrusted_document>.
+A claim is a statement that asserts something about the world that could in principle be checked
+against evidence. Include statistics, events, quotes attributed to named people, causal assertions,
+and attributions. Mark opinions, predictions, normative statements, and vague statements as
+non-verifiable (verifiable=false) with a short reason.
+
+For each claim return:
+- "text": rewrite it so it stands alone: replace pronouns and vague references with the specific
+  entity; convert relative dates ("yesterday", "last year") to absolute dates using
+  article_date={{ article_date }}; keep numbers and units exactly as written. Do not add
+  information that is not in the article.
+- "original_quote": the shortest EXACT span copied from the article that contains the claim
+  (it must appear verbatim in the article).
+- "claim_type": one of event, statistic, quote, attribution, causal, prediction, opinion, definition.
+- "check_worthiness": a number from 0 to 1.
+- "verifiable": true or false; if false, give "non_verifiable_reason".
+- "needs_context": true if you cannot make the claim standalone without guessing.
+- "reference_period_start" / "reference_period_end": ISO dates if the claim concerns a specific
+  time, otherwise null.
+Split compound sentences into separate atomic claims.
+Return at most {{ max_claims }} claims, most important first, as JSON: {"claims": [ ... ]}.
+===USER===
+{{ untrusted(article, id=article_id, source=source_url) }}
