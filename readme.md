@@ -5,7 +5,7 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 and 2 of the build: **pure-logic foundations** (no database, no LLM, no network yet).
+Steps 1 to 3 of the build: pure logic, model router, prompt registry and the first agent. No database, no real LLM and no network access yet (a scripted fake model is used in tests).
 
 | Package | Purpose |
 |---|---|
@@ -13,6 +13,9 @@ Steps 1 and 2 of the build: **pure-logic foundations** (no database, no LLM, no 
 | `meridian.schemas` | Pydantic contracts: claims, evidence, verification, agents, events, articles |
 | `meridian.verification` | Policy loader, evidence-strength maths, **verdict decision table (R1-R8)**, compound-claim aggregation |
 | `meridian.evidence` | Verbatim quote verification; **lineage / independence analysis** (origin groups, circular sourcing) |
+| `meridian.models` | Model router: fallback chains, retries, circuit breakers, structured-output repair loop, fake and record/replay adapters |
+| `meridian.prompting` | Versioned prompt templates; untrusted-text wrapping (prompt-injection defence in depth) |
+| `meridian.agents` | Agent runtime contract and the first agent, A03 Claim Extractor |
 | `meridian.synthesis` | Evidence records in, verdict out (quote filter, lineage, strength, decision table) |
 
 ## Setup
@@ -29,13 +32,13 @@ python -m venv .venv
 #   macOS / Linux:         source .venv/bin/activate
 
 python -m pip install --upgrade pip
-pip install -e ".[dev]"
+pip install -e ".[dev]"      # re-run this after pulling a new step (new dependencies appear)
 ```
 
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 175 passed)
+pytest                 # all tests (expected: 287 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -49,4 +52,6 @@ mypy                   # strict type check of src/
 - Evidence is only valid when its excerpt matches the stored snapshot text verbatim.
 - `schemas`, `core`, `verification`, `evidence`, `synthesis` obey the layering rules (`tests/unit/test_architecture.py`).
 - Documents that merely repeat one report count as one origin; circular sourcing never gives strong support.
+- Model output is never trusted: it is parsed, validated, repaired a bounded number of times, and then post-checked (e.g. an extracted claim must quote the article verbatim).
+- Untrusted text can only enter the user part of a prompt, wrapped in delimiters; the system part cannot see it.
 - Budgets are reserved before spending and enforced hierarchically; a kill switch stops everything.
