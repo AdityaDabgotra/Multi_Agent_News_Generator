@@ -32,7 +32,7 @@ meridian = ["**/*.j2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra --import-mode=importlib"
 markers = [
   "network: test needs network access (excluded by default)",
   "live: test calls a live model (manual only)",
