@@ -232,3 +232,17 @@ def test_generated_article_sentence_indexes_must_be_sequential() -> None:
             status="draft",
             created_at=NOW,
         )
+
+
+def test_usage_plus_adds_counters_and_merges_model_ids() -> None:
+    from meridian.schemas import Usage
+
+    a = Usage(llm_calls=1, tokens_in=10, tokens_out=5, latency_ms=100, model_ids=["m1"])
+    b = Usage(
+        llm_calls=2, tokens_in=1, tokens_out=2, tool_calls=3, cost_usd=0.5, model_ids=["m1", "m2"]
+    )
+    total = a.plus(b)
+    assert (total.llm_calls, total.tokens_in, total.tokens_out) == (3, 11, 7)
+    assert (total.tool_calls, total.latency_ms, total.cost_usd) == (3, 100, 0.5)
+    assert total.model_ids == ["m1", "m2"]
+    assert a.llm_calls == 1  # inputs are not mutated
