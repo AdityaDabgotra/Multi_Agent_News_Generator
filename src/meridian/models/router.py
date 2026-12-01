@@ -141,7 +141,7 @@ class ModelRouter:
         max_tokens: int = 1024,
         temperature: float = 0.0,
         exclude_family: str | None = None,
-        timeout_s: float = 60.0,
+        timeout_s: float | None = None,
     ) -> RouterResult[T]:
         route = self._routes.get(role)
         if route is None:
@@ -216,7 +216,7 @@ class ModelRouter:
         max_tokens: int,
         temperature: float,
         json_schema: dict[str, object],
-        timeout_s: float,
+        timeout_s: float | None,
     ) -> T:
         provider_failures = 0
         repairs = 0

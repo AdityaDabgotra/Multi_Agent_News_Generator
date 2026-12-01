@@ -41,6 +41,10 @@ class ProviderBadRequest(ProviderError):
     code = FailureCode.INTERNAL
 
 
+class ProviderAuthError(ProviderBadRequest):
+    """Credentials were rejected (HTTP 401/403). Not retryable: fix the API key."""
+
+
 class OutputParseError(MeridianError):
     """The model's text could not be turned into JSON."""
 

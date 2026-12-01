@@ -17,11 +17,23 @@ from meridian.models.errors import OutputParseError
 T = TypeVar("T", bound=BaseModel)
 
 _FENCE = re.compile(r"```(?:json|JSON)?\s*(.*?)```", re.DOTALL)
+_THINK_CLOSED = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_THINK_OPEN = re.compile(r"<think>.*\Z", re.DOTALL | re.IGNORECASE)  # cut off before closing
 _PAIRS = {"{": "}", "[": "]"}
 
 
+def strip_reasoning(text: str) -> str:
+    """Remove ``<think>`` blocks (closed, or unterminated because the output was cut off)."""
+    return _THINK_OPEN.sub("", _THINK_CLOSED.sub("", text))
+
+
 def extract_json_text(text: str) -> str:
-    """Return the first balanced JSON object or array found in ``text``."""
+    """Return the first balanced JSON object or array found in ``text``.
+
+    Reasoning models (e.g. Qwen3) may emit ``<think>...</think>`` first; that block is removed
+    so JSON-looking text inside the reasoning is never mistaken for the answer.
+    """
+    text = strip_reasoning(text)
     candidates = [m.group(1) for m in _FENCE.finditer(text)] + [text]
     for candidate in candidates:
         found = _first_balanced(candidate)

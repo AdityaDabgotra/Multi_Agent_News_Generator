@@ -1,0 +1,108 @@
+"""Adapter for OpenAI-compatible chat APIs (``POST {base_url}/chat/completions``).
+
+Works with hosted providers and with local servers that mimic the API (LM Studio, llama.cpp
+server, vLLM). The API key is read by the caller (from an environment variable) and is only ever
+placed in the Authorization header: it is never logged and never included in error messages.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Literal
+
+import httpx
+
+from meridian.models.adapters.http_errors import (
+    error_detail,
+    map_status,
+    map_transport_error,
+    parse_retry_after,
+)
+from meridian.models.errors import ProviderUnavailable
+from meridian.models.types import CompletionRequest, RawCompletion
+
+JsonMode = Literal["json_schema", "json_object", "off"]
+
+
+class OpenAICompatibleAdapter:
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        api_key: str | None = None,
+        json_mode: JsonMode = "json_schema",
+        timeout_s: float = 60.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._base = base_url.rstrip("/")
+        self._api_key = api_key
+        self._json_mode = json_mode
+        self._timeout_s = timeout_s
+        self._client = httpx.AsyncClient(transport=transport)
+
+    def __repr__(self) -> str:  # never reveal the key
+        return f"OpenAICompatibleAdapter(base_url={self._base!r}, api_key=<hidden>)"
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    def _payload(self, request: CompletionRequest) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": request.model_id,
+            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens,
+            "stream": False,
+        }
+        if self._json_mode == "json_schema" and request.json_schema is not None:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "output", "schema": request.json_schema},
+            }
+        elif self._json_mode == "json_object":
+            payload["response_format"] = {"type": "json_object"}
+        return payload
+
+    async def complete(self, request: CompletionRequest) -> RawCompletion:
+        url = f"{self._base}/chat/completions"
+        headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
+        timeout = request.timeout_s if request.timeout_s is not None else self._timeout_s
+        started = time.perf_counter()
+        try:
+            response = await self._client.post(
+                url, json=self._payload(request), headers=headers, timeout=timeout
+            )
+        except httpx.RequestError as exc:
+            raise map_transport_error(exc, provider="the model API", url=url) from exc
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+
+        if response.status_code >= 400:
+            detail = error_detail(response)
+            if self._api_key:  # some providers echo (part of) a rejected key in the error text
+                detail = detail.replace(self._api_key, "<hidden>")
+            raise map_status(
+                response.status_code,
+                detail,
+                provider="the model API",
+                retry_after_s=parse_retry_after(response.headers.get("Retry-After")),
+            )
+
+        try:
+            data = response.json()
+            text = data["choices"][0]["message"]["content"]
+            if not isinstance(text, str):
+                raise TypeError("content is not a string")
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise ProviderUnavailable("the model API returned a malformed response") from exc
+
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        prompt_chars = sum(len(m.content) for m in request.messages)
+        tokens_in = usage.get("prompt_tokens")
+        tokens_out = usage.get("completion_tokens")
+        return RawCompletion(
+            text=text,
+            tokens_in=tokens_in if isinstance(tokens_in, int) else max(1, prompt_chars // 4),
+            tokens_out=tokens_out if isinstance(tokens_out, int) else max(1, len(text) // 4),
+            model_id=str(data.get("model") or request.model_id),
+            latency_ms=elapsed_ms,
+        )

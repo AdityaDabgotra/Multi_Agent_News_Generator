@@ -19,7 +19,7 @@ class CompletionRequest:
     max_tokens: int = 1024
     temperature: float = 0.0
     json_schema: dict[str, Any] | None = None
-    timeout_s: float = 60.0
+    timeout_s: float | None = None  # None: the adapter's own configured timeout applies
 
 
 @dataclass(frozen=True, slots=True)
