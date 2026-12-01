@@ -21,10 +21,22 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 1** pure-logic foundations (core, schemas, decision table, strength, aggregation, quote verifier) | **Done. Confirmed green on the owner's machine** |
 | **Step 2** lineage analysis, Budget Governor, claim assembly | **Done** (owner continued to Step 3 with no failures reported) |
 | **Step 3** model router, prompt registry, agent runtime, A03 Claim Extractor | **Done. Confirmed green on the owner's machine** (Windows, Python 3.13.5, 287 tests; one stray duplicate test file had to be deleted, see 8.1) |
-| **Step 4** real model adapters (Ollama, OpenAI-compatible), model config, live-check CLI | **Built. Verified in the author's sandbox. Owner confirmation pending** |
+| **Step 4** real model adapters (Ollama, OpenAI-compatible), model config, live-check CLI | **Built; owner's `pytest` result pending.** First live run by the owner FAILED (see 2.1); a diagnostics follow-up (Step 4.1) was built in response |
 | Step 5 onward | Not started |
 
-Verification evidence for Step 4 (author sandbox, Python 3.12.3):
+### 2.1 First live run and Step 4.1 (diagnostics)
+
+The owner ran `python -m meridian.cli.try_extractor ping` against a real local Ollama with `qwen3:4b`: the adapter connected, but the router failed with `schema_invalid` after two repair attempts (the raw output was invisible, which was itself a diagnostic gap). The same session also showed a typing slip (`extract.` with a trailing dot), not a bug. Hypothesis (unconfirmed): Qwen3 reasons before answering; with `max_tokens=50` in `ping` the budget was used up by reasoning, leaving no answer.
+
+Step 4.1 changes (all tested in the sandbox, 398 tests passing, mypy strict and ruff clean, six more mutation checks caught):
+- `RouterError.last_output` carries the last raw model text (clipped to 400 characters) when output validation fails; the CLI prints it, and prints a "thinking model" hint when it is empty or starts with `<think`.
+- `ping` now requests 512 tokens instead of 50.
+- `config/models.yaml` default now sets `think: false` for the example Qwen3 provider (comment explains how to remove it for non-thinking models).
+- New command `python -m meridian.cli.try_extractor diagnose [--quick]` (Ollama only): prints the server version and downloaded models, warns if the configured model is not downloaded, then makes real calls with four (json_mode, think) combinations, showing for each the HTTP status, time, raw content, size of any `thinking` field and whether it parses against the schema; it ends with a recommended config snippet or a statement that nothing worked.
+- `OllamaAdapter` gained `chat_raw`, `server_version`, `list_models` and a public `payload`; `complete` is built on `chat_raw`.
+- The root cause is still **unconfirmed** until the owner re-runs `ping` and `diagnose` and reports the output. Next session: ask for it first, record it in `docs/research/model_bench.md`.
+
+Verification evidence for Step 4 (author sandbox, Python 3.12.3; test counts in this paragraph are from before Step 4.1, now 398):
 - `pytest`: **379 passed** (Step 3's 287 plus 92 new). `mypy` strict on `src/`: no issues in 50 files. `ruff check` and `ruff format`: clean. Coverage 99% overall (adapters 97-100%, `models/config.py` 100%, `cli/try_extractor.py` 96%).
 - Eleven deliberate bugs were injected one at a time (schema not sent to Ollama, request timeout ignored, missing-model hint dropped, 429 mapped as non-retryable, 5xx mapped as bad request, API key not redacted from errors, API key printed in repr, reasoning block not stripped, unused providers requiring keys, API key not read from the environment, CLI failure hint dropped); the suite failed every time.
 - IMPORTANT: Step 4 adds the `httpx` dependency, so the owner must re-run `pip install -e ".[dev]"` before `pytest`. Expected result: `379 passed`.
@@ -91,7 +103,7 @@ meridian/
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (12)
 ```
-Totals: 379 tests across 26 test files; 50 Python source files plus one prompt template.
+Totals: 398 tests across 26 test files; 50 Python source files plus one prompt template.
 
 ### 4.2 Module reference
 
@@ -321,7 +333,7 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1   |  macOS/Linux: source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
-pytest                         # expect: 379 passed
+pytest                         # expect: 398 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -330,6 +342,7 @@ mypy
 Optional live check against a local model (needs Ollama installed and a model pulled; model name in `config/models.yaml` must match `ollama list`):
 
 ```bash
+python -m meridian.cli.try_extractor diagnose   # which settings work with your model (several real calls)
 python -m meridian.cli.try_extractor ping       # first call loads the model; run it 3 times
 python -m meridian.cli.try_extractor extract    # A03 on a synthetic sample; add --record golden.jsonl
 ```
@@ -368,7 +381,7 @@ After either, the blueprint order continues: persistence, ingestion (Phase 3), r
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 4 `pytest` output (remind them to run `pip install -e ".[dev]"` first because `httpx` is new; expected `379 passed`) and resolve any failures first. Steps 1 to 3 are confirmed green.
+1. Ask the owner for the Step 4 `pytest` output (remind them to run `pip install -e ".[dev]"` first because `httpx` is new; expected `398 passed`) and resolve any failures first. Steps 1 to 3 are confirmed green.
    Also ask whether they ran the live `ping`/`extract` commands, and for the output.
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.
