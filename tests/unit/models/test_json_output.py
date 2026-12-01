@@ -75,3 +75,29 @@ def test_describe_limits_number_of_lines() -> None:
         Many.model_validate({})
     text = describe_validation_errors(info.value, limit=2)
     assert "and 1 more" in text
+
+
+def test_reasoning_block_is_ignored_even_if_it_contains_json() -> None:
+    text = (
+        '<think>maybe {"answer": "WRONG", "score": 0} hmm</think>\n{"answer": "right", "score": 4}'
+    )
+    assert parse_structured(text, Answer) == Answer(answer="right", score=4)
+
+
+def test_reasoning_block_case_insensitive_and_multiline() -> None:
+    text = '<THINK>\nline one\nline two\n</THINK>{"answer": "x", "score": 1}'
+    assert parse_structured(text, Answer).score == 1
+
+
+def test_unterminated_reasoning_block_means_no_answer() -> None:
+    from meridian.models import strip_reasoning
+
+    assert strip_reasoning('<think>still thinking {"a": 1}') == ""
+    with pytest.raises(OutputParseError):
+        extract_json_text('<think>cut off by max tokens {"answer": "x", "score": 1}')
+
+
+def test_text_without_reasoning_is_untouched() -> None:
+    from meridian.models import strip_reasoning
+
+    assert strip_reasoning('{"a": 1}') == '{"a": 1}'
