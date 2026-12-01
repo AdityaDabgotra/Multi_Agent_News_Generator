@@ -1,0 +1,29 @@
+# Model configuration (blueprint section 8). Model names are EXAMPLES: check what you have with
+# `ollama list` and change them freely. API keys are never written here; use api_key_env.
+providers:
+  local:
+    kind: ollama
+    base_url: http://localhost:11434
+    json_mode: schema      # schema | json | off
+    num_ctx: 8192          # context window requested from Ollama (RAM use grows with it)
+    timeout_s: 300         # first call also loads the model into RAM, which can be slow
+    # think: false         # uncomment if your model prints its reasoning (e.g. Qwen3 on newer Ollama)
+    # keep_alive: 10m      # keep the model loaded between calls
+
+  # hosted:                # optional second provider for fail-over; needs an API key in the environment
+  #   kind: openai_compatible
+  #   base_url: https://api.example.com/v1
+  #   api_key_env: MERIDIAN_HOSTED_API_KEY
+  #   json_mode: json_schema   # json_schema | json_object | off
+
+roles:
+  claim_extract:
+    - {provider: local, model: "qwen3:4b", family: qwen}
+    # - {provider: hosted, model: "your-hosted-model", family: other}
+
+router:
+  max_repairs: 2
+  retry_max_attempts: 3
+  retry_base_delay_s: 2
+  retry_max_delay_s: 30
+  retry_jitter_s: 1
