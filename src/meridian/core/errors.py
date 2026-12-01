@@ -11,5 +11,9 @@ class PolicyError(MeridianError):
     """Raised when a policy file is missing, malformed or inconsistent."""
 
 
+class ConfigError(MeridianError):
+    """Raised when a configuration file is missing, malformed or inconsistent."""
+
+
 class DecisionError(MeridianError):
     """Raised when verdict logic receives input it cannot decide on."""

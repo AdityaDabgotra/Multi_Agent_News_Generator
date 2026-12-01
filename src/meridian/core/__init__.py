@@ -14,7 +14,7 @@ from meridian.core.budget import (
     Resource,
 )
 from meridian.core.clock import Clock, FixedClock, SystemClock
-from meridian.core.errors import DecisionError, MeridianError, PolicyError
+from meridian.core.errors import ConfigError, DecisionError, MeridianError, PolicyError
 from meridian.core.ids import uuid7, uuid7_timestamp_ms
 
 __all__ = [
@@ -30,6 +30,7 @@ __all__ = [
     "Reservation",
     "Resource",
     "Clock",
+    "ConfigError",
     "DecisionError",
     "FixedClock",
     "MeridianError",
