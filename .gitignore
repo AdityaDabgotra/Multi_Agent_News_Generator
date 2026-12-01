@@ -12,3 +12,6 @@ build/
 dist/
 htmlcov/
 .coverage
+
+# manual live-run recordings (may contain article text); commit only deliberately
+golden_*.jsonl

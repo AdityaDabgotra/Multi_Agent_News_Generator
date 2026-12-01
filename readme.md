@@ -5,7 +5,7 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 3 of the build: pure logic, model router, prompt registry and the first agent. No database, no real LLM and no network access yet (a scripted fake model is used in tests).
+Steps 1 to 4 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
@@ -13,9 +13,10 @@ Steps 1 to 3 of the build: pure logic, model router, prompt registry and the fir
 | `meridian.schemas` | Pydantic contracts: claims, evidence, verification, agents, events, articles |
 | `meridian.verification` | Policy loader, evidence-strength maths, **verdict decision table (R1-R8)**, compound-claim aggregation |
 | `meridian.evidence` | Verbatim quote verification; **lineage / independence analysis** (origin groups, circular sourcing) |
-| `meridian.models` | Model router: fallback chains, retries, circuit breakers, structured-output repair loop, fake and record/replay adapters |
+| `meridian.models` | Model router (fallback chains, retries, circuit breakers, structured-output repair loop), **Ollama and OpenAI-compatible adapters**, YAML model config, fake and record/replay adapters |
 | `meridian.prompting` | Versioned prompt templates; untrusted-text wrapping (prompt-injection defence in depth) |
 | `meridian.agents` | Agent runtime contract and the first agent, A03 Claim Extractor |
+| `meridian.cli` | `python -m meridian.cli.try_extractor ping|extract`: manual live check against your own model |
 | `meridian.synthesis` | Evidence records in, verdict out (quote filter, lineage, strength, decision table) |
 
 ## Setup
@@ -38,7 +39,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 287 passed)
+pytest                 # all tests (expected: 379 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -55,3 +56,12 @@ mypy                   # strict type check of src/
 - Model output is never trusted: it is parsed, validated, repaired a bounded number of times, and then post-checked (e.g. an extracted claim must quote the article verbatim).
 - Untrusted text can only enter the user part of a prompt, wrapped in delimiters; the system part cannot see it.
 - Budgets are reserved before spending and enforced hierarchically; a kill switch stops everything.
+
+## Try it with a real local model (optional, manual)
+
+1. Install Ollama from https://ollama.com and start it (the app, or `ollama serve`).
+2. Download a model and put its exact name in `config/models.yaml`
+   (check with `ollama list`; the default entry is only an example).
+3. `python -m meridian.cli.try_extractor ping` (first call loads the model and is slow).
+4. `python -m meridian.cli.try_extractor extract` (runs the Claim Extractor on a synthetic sample).
+5. Record what you measure in `docs/research/model_bench.md`.
