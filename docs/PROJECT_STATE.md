@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 3 | Written: 2026-11-10 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 4 | Written: 2026-11-10 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -18,20 +18,20 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | Item | Status |
 |---|---|
 | Planning, research, architecture, requirements | Done (blueprint, 7 files) |
-| **Step 1: pure-logic foundations** (core, schemas, decision table, strength, aggregation, quote verifier) | **Done. Confirmed green on the owner's machine** |
-| **Step 2: lineage analysis, Budget Governor, claim assembly** | **Done. The owner moved on to Step 3, which implies it was green** (no failures were reported) |
-| **Step 3: model router, prompt registry, agent runtime, first agent (A03 Claim Extractor)** | **Built. Verified in the author's sandbox. Owner confirmation pending** |
-| Step 4 onward | Not started |
+| **Step 1** pure-logic foundations (core, schemas, decision table, strength, aggregation, quote verifier) | **Done. Confirmed green on the owner's machine** |
+| **Step 2** lineage analysis, Budget Governor, claim assembly | **Done** (owner continued to Step 3 with no failures reported) |
+| **Step 3** model router, prompt registry, agent runtime, A03 Claim Extractor | **Done. Confirmed green on the owner's machine** (Windows, Python 3.13.5, 287 tests; one stray duplicate test file had to be deleted, see 8.1) |
+| **Step 4** real model adapters (Ollama, OpenAI-compatible), model config, live-check CLI | **Built. Verified in the author's sandbox. Owner confirmation pending** |
+| Step 5 onward | Not started |
 
-Verification evidence for Step 3 (author sandbox, Python 3.12.3):
-- `pytest`: **287 passed** (Step 2's 175 plus 112 new).
-- `mypy` strict on `src/`: no issues in 44 source files. `ruff check` and `ruff format`: clean.
-- Coverage 99% overall (new code: `models/router.py` 100%, `models/circuit.py` 100%, `agents/base.py` 100%, `prompting/untrusted.py` 100%, `prompting/registry.py` 95%, `agents/a03_claim_extractor/agent.py` 97%).
-- Nine deliberate bugs were injected one at a time (repair limit removed, family exclusion ignored, no failover, token usage not committed, delimiter tags not neutralized, system prompt sees all variables, quote check skipped, circuit probe not limited, exception text leaked); the suite failed every time. A real defect was also found and fixed by the tests: the circuit breaker's failure-rate check ran only after failures, not after successes.
-- Owner-machine result for Step 3: **pending**. IMPORTANT: Step 3 adds the `jinja2` dependency, so the owner must re-run `pip install -e ".[dev]"` before `pytest`.
-- Environment note: the author's sandbox was reset between sessions; the project was restored from `meridian_step02.zip` and re-verified (175 passed) before Step 3 work began. Always ship the full project zip.
+Verification evidence for Step 4 (author sandbox, Python 3.12.3):
+- `pytest`: **379 passed** (Step 3's 287 plus 92 new). `mypy` strict on `src/`: no issues in 50 files. `ruff check` and `ruff format`: clean. Coverage 99% overall (adapters 97-100%, `models/config.py` 100%, `cli/try_extractor.py` 96%).
+- Eleven deliberate bugs were injected one at a time (schema not sent to Ollama, request timeout ignored, missing-model hint dropped, 429 mapped as non-retryable, 5xx mapped as bad request, API key not redacted from errors, API key printed in repr, reasoning block not stripped, unused providers requiring keys, API key not read from the environment, CLI failure hint dropped); the suite failed every time.
+- IMPORTANT: Step 4 adds the `httpx` dependency, so the owner must re-run `pip install -e ".[dev]"` before `pytest`. Expected result: `379 passed`.
+- **No real model has been contacted yet.** The adapters are tested against simulated HTTP responses (`httpx.MockTransport`) and against a real local HTTP server on 127.0.0.1 that imitates Ollama (success, 404, 500, slow response, refused connection). Whether a particular local model produces valid JSON, how fast it is on the owner's CPU, and whether the Ollama request fields match the owner's installed Ollama version are all still unverified. The next session should ask the owner to run the `ping` and `extract` commands (section 9) and report the output, then record results in `docs/research/model_bench.md`.
+- Environment note: the author's sandbox is reset between sessions; the project is restored from the latest zip. Always ship the full project zip.
 
-Nothing built so far touches a database, network, real LLM or Docker. The only file reads are the policy YAML and the prompt templates.
+Nothing built so far touches a database or Docker. The only network code is the two adapters; tests never use the internet.
 
 ## 3. Architecture in brief (from the blueprint)
 
@@ -44,7 +44,7 @@ Nothing built so far touches a database, network, real LLM or Docker. The only f
 
 None of the infrastructure above exists yet. Step 1 implements only the portion that is pure logic.
 
-## 4. What Step 1 built
+## 4. What has been built (Steps 1 to 4)
 
 ### 4.1 Repository layout (as it exists)
 
@@ -54,14 +54,17 @@ meridian/
 ├─ README.md                           setup and run instructions
 ├─ .gitignore
 ├─ config/verification_policy.yaml     default thresholds for the decision table
+├─ config/models.yaml                  providers and per-role model chains (edit model names here)
 ├─ docs/
 │  ├─ PROJECT_STATE.md                 this file
+│  ├─ research/model_bench.md          EMPTY template for real model measurements
 │  └─ blueprint/                       the seven blueprint documents
 ├─ src/meridian/
 │  ├─ __init__.py                      __version__ = "0.1.0"
 │  ├─ core/        __init__, ids.py, clock.py, errors.py, budget.py
 │  ├─ models/      __init__, types.py, errors.py, json_output.py, retry.py, circuit.py, router.py,
-│  │               adapters/{__init__, base.py, fake.py, replay.py}
+│  │               config.py, adapters/{__init__, base.py, fake.py, replay.py, http_errors.py,
+│  │               ollama.py, openai_compat.py}
 │  ├─ prompting/   __init__, untrusted.py, registry.py
 │  ├─ agents/      __init__, base.py, a03_claim_extractor/{__init__, agent.py, schemas.py,
 │  │               impact.py, prompts/claim_extract@1.j2}
@@ -69,30 +72,33 @@ meridian/
 │  │               agents.py, events.py, articles.py
 │  ├─ verification/__init__, policy.py, strength.py, decision.py, aggregation.py
 │  ├─ evidence/    __init__, quotes.py, lineage.py
-│  └─ synthesis/   __init__, assembly.py
+│  ├─ synthesis/   __init__, assembly.py
+│  └─ cli/         __init__, try_extractor.py   (manual live check; nothing may import it)
 └─ tests/
    ├─ conftest.py                      fixtures: policy, make_item, make_features, repo_root
    └─ unit/
       ├─ core/          test_ids.py (7), test_clock.py (3), test_budget.py (21)
-      ├─ models/        test_json_output.py (11), test_retry_circuit.py (11), test_adapters.py (6),
-      │                 test_router.py (25)
+      ├─ models/        test_json_output.py (15), test_retry_circuit.py (11), test_adapters.py (6),
+      │                 test_router.py (25), test_http_errors.py (22), test_ollama.py (22),
+      │                 test_openai_compat.py (18), test_config.py (17)
       ├─ prompting/     test_untrusted.py (7), test_registry.py (14)
       ├─ agents/        test_base.py (9), test_claim_extractor.py (23)
+      ├─ cli/           test_try_extractor.py (8)
       ├─ schemas/       test_schemas.py (18)
       ├─ verification/  test_policy.py (8), test_strength.py (11), test_decision.py (25),
       │                 test_aggregation.py (21), test_properties.py (7)
       ├─ evidence/      test_quotes.py (13), test_lineage.py (23)
       ├─ synthesis/     test_assembly.py (13)
-      └─ test_architecture.py (11)
+      └─ test_architecture.py (12)
 ```
-Totals: 287 tests across 21 test files; 44 Python source files plus one prompt template.
+Totals: 379 tests across 26 test files; 50 Python source files plus one prompt template.
 
 ### 4.2 Module reference
 
 **`meridian.core`**
 - `uuid7(timestamp_ms=None) -> UUID`: RFC 9562 UUIDv7 (48-bit ms timestamp, version 7, RFC variant, 74 random bits). `uuid7_timestamp_ms(uuid)` extracts the timestamp and rejects non-v7 values. Time-ordered IDs keep database indexes compact.
 - `Clock` protocol, `SystemClock` (UTC now), `FixedClock(at)` (requires a timezone-aware datetime; has `advance(delta)`). Time-dependent logic must take a `Clock`.
-- Errors: `MeridianError` (base), `PolicyError`, `DecisionError`.
+- Errors: `MeridianError` (base), `PolicyError`, `ConfigError` (added in Step 4), `DecisionError`.
 - `budget.py` (Budget Governor, service S09): `BudgetLimits`, `PROFILES` (lightweight, standard, breaking, deep), `BudgetGovernor`, `Reservation`, `KillSwitch`, `Resource`, `BudgetSnapshot`, errors `BudgetError`, `BudgetExceeded`, `DeadlineExceeded`, `KillSwitchEngaged`. See section 5.5.
 
 **`meridian.schemas`** (Pydantic v2; every model forbids unknown fields; all datetimes must be timezone-aware)
@@ -124,7 +130,11 @@ Totals: 287 tests across 21 test files; 44 Python source files plus one prompt t
 - `retry.py`: `RetryPolicy` (default 3 attempts, base 2 s, cap 30 s, jitter 1 s) and `backoff_delay` (exponential, honours `retry_after_s`, injectable RNG).
 - `circuit.py`: `CircuitBreaker` (closed, open, half-open; opens after 5 consecutive failures or a failure rate of at least 50% over a 20-call window with at least 10 calls; half-open after 30 s lets exactly one probe through).
 - `adapters/`: `ModelAdapter` protocol (async `complete`), `FakeAdapter` (scripted text, exceptions or callables, records calls), `RecordingAdapter` and `ReplayAdapter` (JSONL golden fixtures keyed by `request_fingerprint`).
-- `router.py`: `ModelRouter.complete(role, messages, schema, governor, ...) -> RouterResult` (see section 5.7).
+- `router.py`: `ModelRouter.complete(role, messages, schema, governor, ...) -> RouterResult` (see section 5.7). `timeout_s` is now optional (`None` means the adapter's own configured timeout applies).
+- `adapters/http_errors.py`, `adapters/ollama.py`, `adapters/openai_compat.py`, `config.py`: real providers and configuration (see section 5.11). The HTTP library `httpx` may be imported only inside `models/adapters/` (enforced by a test).
+
+**`meridian.cli`** (top layer: may import anything; nothing may import it)
+- `try_extractor.py`: `python -m meridian.cli.try_extractor ping|extract` (see section 5.12).
 
 **`meridian.prompting`** (may import only `schemas` and `core`)
 - `untrusted.py`: `sanitize_text`, `wrap_untrusted` (see section 5.8).
@@ -235,6 +245,18 @@ Order of behaviour:
 
 Flow: render `claim_extract@1` (article wrapped as untrusted data in the user part only; article date and claim limit in the system part) then `router.complete(role="claim_extract", schema=ExtractedClaims, max_tokens=3000)` then deterministic post-checks. The model's output is never trusted. A model-proposed claim survives only if: its text (whitespace-normalized) is 10 to 600 characters; it is not a case-insensitive duplicate; and its `original_quote` is found in the article (`locate_quote`: exact, then whitespace-flexible), which sets `original_span`. Surviving claims beyond `max_claims` are counted as `over_limit`. Dropped counts are returned in `output.dropped` and as warnings; repairs are reported as a warning. Non-verifiable claims (opinion, prediction) are kept with a reason (default "not verifiable"). Reference-period strings are parsed as ISO dates (date-only values become UTC); unparseable or reversed periods are ignored, not fatal. Claim ids come from `ctx.new_id` (UUIDv7 by default). Impact uses a **placeholder** heuristic (`impact.py`: high-impact keywords such as election or vaccine give HIGH; statistic, causal, quote, attribution give MEDIUM; else LOW) until the real `impact_policy.yaml` exists. Check-worthiness is the model's self-reported value for now (the blueprint wants a rule-derived ensemble). Prompt version note: the blueprint's `claim_extract@3` is an aspiration; the implemented prompt is `@1`.
 
+### 5.11 Real adapters, HTTP error mapping and model config (`models/adapters/`, `models/config.py`)
+
+- **Ollama adapter** (`POST {base_url}/api/chat`, non-streaming). Request: `model`, `messages`, `stream: false`, `options` (`temperature`, `num_predict` = max tokens, `num_ctx` default 8192 unless set to null), and `format`: the JSON schema when `json_mode="schema"` (default), the string `"json"` when `json_mode="json"`, absent when `"off"`. `think` and `keep_alive` are sent only if configured. Response: `message.content` is the text; `prompt_eval_count` and `eval_count` are the token counts (estimated as chars/4 if missing); latency is measured wall-clock. Default timeout 300 s (the first call loads the model). A 404 whose text contains "not found" becomes a non-retryable error telling the user to run `ollama pull <model>`; a refused connection says "is Ollama running (`ollama serve`)?".
+- **OpenAI-compatible adapter** (`POST {base_url}/chat/completions`): works with hosted APIs and local servers imitating them. `response_format` is `json_schema` (default), `json_object` or off. The API key goes only into the `Authorization: Bearer` header; it is redacted (`<hidden>`) from error details because some providers echo rejected keys, and `repr()` hides it. Default timeout 60 s.
+- **HTTP error mapping** (`http_errors.py`): 401/403 give `ProviderAuthError` (not retryable, does not count against the breaker); 408/504 give `ProviderTimeout`; 429 gives `ProviderRateLimited` (carries `Retry-After` seconds); 5xx gives `ProviderUnavailable`; other 4xx give `ProviderBadRequest`. Transport errors: timeouts to `ProviderTimeout`, everything else (connection refused and so on) to `ProviderUnavailable`; messages name only the exception class, never headers or bodies. Malformed 200 responses are `ProviderUnavailable` ("malformed response", retryable). Error text is whitespace-collapsed and clipped to 300 characters.
+- **Reasoning output:** `json_output.extract_json_text` first removes `<think>...</think>` blocks (case-insensitive, multi-line, and unterminated ones cut off by the token limit) so JSON-looking text inside a model's reasoning is never taken as the answer.
+- **Config (`config/models.yaml`, loaded by `load_models_config`):** `providers` (kind `ollama` or `openai_compatible`, discriminated union, unknown keys rejected), `roles` (ordered fallback list of `{provider, model, family}`; empty lists and unknown provider references rejected), optional `router` settings (repairs, retry attempts and delays). API keys are never in the file: `api_key_env` names an environment variable, read at build time; a missing variable raises a clear `ConfigError`, but only for providers that some role actually uses. `build_router(config, environ=, clock=, transport=, wrap=, sleep=, rng=)` returns a `RouterBundle` (router, adapters, `aclose()`); `wrap` decorates each adapter (used for `--record`), `transport` injects a simulated server in tests.
+
+### 5.12 Live-check CLI (`cli/try_extractor.py`)
+
+`python -m meridian.cli.try_extractor ping [--config PATH] [--profile standard] [--record FILE] [--role claim_extract]` sends one tiny structured request (`{"ok": true}`) and prints model, wall time, tokens in/out, approximate tokens per second, repairs, failovers. `extract [--article FILE] [--max-claims N] [--json]` runs A03 on a built-in **synthetic** sample (or a UTF-8 file) and prints each claim with its type, impact, verifiability and the verbatim quote span, then warnings (dropped claims, repairs) and usage. `--record FILE` appends every raw model response to a JSONL file for offline replay tests. Exit codes: 0 success, 1 failure (the failure code, message and a plain-language hint such as "start `ollama serve`" or "raise `timeout_s`"), 2 configuration or input problem. The default budget profile is `standard` (600 s deadline) because the `lightweight` 120 s deadline is too short for slow local models. Output is forced to UTF-8 so Windows consoles do not crash on non-ASCII text.
+
 ## 6. Invariants the tests protect
 
 1. Ten copies of one origin count as exactly one group (`test_strength.py`).
@@ -253,6 +275,8 @@ Flow: render `claim_extract@1` (article wrapped as untrusted data in the user pa
 14. Router: structured output is repaired at most `max_repairs` times per model; exhausted repairs fail over; retryable errors are retried with growing backoff and honour `retry_after`; non-retryable errors are not retried and do not trip the breaker; open circuits are skipped and recover through a single probe; `exclude_family` is enforced; budget failures never call the provider and never leak reservations; token usage is committed from actual counts.
 15. Prompts: article text never appears in the system prompt; the system part cannot see undeclared variables or call `untrusted()`; the sandbox blocks template attribute tricks; for arbitrary input a wrapped block has exactly one opening and one closing delimiter.
 16. A03: invented claims (quote not in the article) are removed even if a model is "fooled" by injected instructions; spans always point at the verbatim quote; expected failures become structured failed results.
+17. Adapters: the JSON schema reaches the server as `format`; the per-request timeout overrides the adapter default; 429 and 5xx are retryable and 401/403/400 are not; the API key never appears in error messages or `repr`; reasoning blocks never contaminate parsing; the HTTP library is confined to `models/adapters/`; nothing outside `cli/` imports `cli`; real-socket tests cover success, HTTP errors, timeouts and refused connections.
+18. Config: unknown keys, unknown providers, empty chains and missing API-key variables are clear `ConfigError`s; the shipped `config/models.yaml` always loads and builds without secrets; failover from a failing local provider to a hosted one works through config (simulated).
 
 ## 7. Differences from the blueprint (decisions made while building)
 
@@ -263,6 +287,9 @@ Flow: render `claim_extract@1` (article wrapped as untrusted data in the user pa
 | R2 requires some support | implied | requires support mass >= 0.25 | otherwise flags alone would label unsupported claims as "outdated" |
 | Rule IDs | "R1 to R9" in an early draft | R1 to R8 (patched in the blueprint) | eight rules |
 | `claim_version` on `Claim`, `version` on `NewsEvent` | in DB design only | present in the Pydantic models | verdict reuse invalidation needs them |
+| `CompletionRequest.timeout_s` default `None` | 60 s default in router | `None` = adapter's own timeout | local CPU models need minutes; timeouts are per provider in the config |
+| Config builder in `models/config.py`, httpx only in `models/adapters/` | not specified | as stated, with an architecture test | keeps HTTP details out of the router |
+| CLI under `meridian.cli` run with `python -m` | blueprint lists a Typer CLI | plain `argparse` module, no new dependency | enough for manual checks; a full CLI can come later |
 | Prompt files named `@1` | blueprint examples show `claim_extract@3` | implemented version is `claim_extract@1` | versions start at 1 for the first real implementation |
 | Prompt registry lives in `meridian.prompting`; templates sit next to their agent | blueprint put all prompts under each agent | registry is a shared package, templates stay in `agents/<agent>/prompts/` | one loader, per-agent ownership of prompts |
 | Jinja2 dependency added | blueprint listed Jinja2 | added to `pyproject.toml` (`jinja2>=3.1`) | needs `pip install -e ".[dev]"` again |
@@ -283,6 +310,10 @@ Flow: render `claim_extract@1` (article wrapped as untrusted data in the user pa
 - Defaults in the policy YAML are hypotheses: tune them on a dev split only, never on the locked test split, and keep the YAML and `default_policy()` identical.
 - Avoid shell brace expansion and POSIX-only commands in instructions; the owner may be on Windows. Prefer shipping files (zip) over long copy-paste steps.
 
+### 8.1 Gotcha: duplicate test file names
+
+Test folders have no `__init__.py`, so pytest's default import mode requires every test file to have a unique base name; two files both called `test_schemas.py` in different folders caused a collection error on the owner's machine (a stray duplicate file was present). `pyproject.toml` now sets `--import-mode=importlib`, which removes that restriction. Still keep test file names unique and never copy a test file into another folder. If the error text mentions "import file mismatch", look for a duplicated test file and delete `__pycache__` folders.
+
 ## 9. How to run
 
 ```bash
@@ -290,10 +321,17 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1   |  macOS/Linux: source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
-pytest                         # expect: 287 passed
+pytest                         # expect: 379 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
+```
+
+Optional live check against a local model (needs Ollama installed and a model pulled; model name in `config/models.yaml` must match `ollama list`):
+
+```bash
+python -m meridian.cli.try_extractor ping       # first call loads the model; run it 3 times
+python -m meridian.cli.try_extractor extract    # A03 on a synthetic sample; add --record golden.jsonl
 ```
 
 ## 10. Known limitations and open items
@@ -308,25 +346,30 @@ mypy
 - The blueprint's Phase 0 re-verification checklist (versions, licences, model benchmarks, search-provider terms) has not been performed. Dependency pins in `pyproject.toml` are minimum versions only.
 - Owner-machine test results for Step 2 are pending.
 - The Budget Governor is wired to the router and agents but no orchestrator exists yet; its profile numbers are unvalidated design defaults.
-- **No real LLM adapter exists.** The router has only the fake and record/replay adapters. Nothing has been run against a real model, so prompt quality, JSON reliability of local models and token estimates are all untested.
+- **No real model has been contacted.** Adapters exist and are tested against simulated and local fake servers only. The Ollama request fields (`format` with a JSON schema, `options.num_ctx`, optional `think`) follow the documented API as the author understands it but are unverified against the owner's installed Ollama version; model names in `config/models.yaml` (`qwen3:4b`) are examples that may not match what the owner has pulled. Prompt quality, JSON reliability of local models, speed on the owner's CPU and token estimates are all untested.
+- Only non-streaming completions are supported; there is no connection pooling tuning, no streaming and no tool-calling support in the adapters.
+- Hosted-provider support is generic (OpenAI-compatible); provider-specific features (rate-limit headers other than `Retry-After` seconds, vendor error codes) are not handled.
 - The A03 prompt is a first draft (version 1), unevaluated; single-pass extraction truncates articles over 60,000 characters (no chunking); impact and check-worthiness are placeholders; there is no coreference or decontextualization verification beyond the model's own output.
 - The router estimates tokens as chars/4 plus `max_tokens`; this is an approximation and may over-reserve.
 - Circuit-breaker and router state live in process memory only (no sharing across workers).
 - Agents are not persisted: no database rows, idempotency keys or message log yet.
 
-## 11. Recommended next step (Step 4)
+## 11. Recommended next step (Step 5)
 
-Two options; the owner chooses (default: 4a, because it is the first contact with a real model and the biggest remaining risk):
+First, if the owner has Ollama available, ask for the output of `ping` and `extract` and record it in `docs/research/model_bench.md`; fix adapter or prompt issues that real output reveals (for example reasoning text, schema rejection by the server, or slow timeouts) before building more on top.
 
-**4a. Real model adapters and the first live run.** Add an Ollama adapter (local, JSON-schema `format`, HTTP via `httpx`) and an OpenAI-compatible adapter, both implementing `ModelAdapter` and mapping HTTP failures to the `Provider*` errors (timeouts, 429 with `Retry-After`, 5xx, connection refused). Add `httpx` as a dependency and relax the "no network libraries" architecture test to allow it only inside `models/adapters/`. Unit-test the adapters against a local fake HTTP server (no internet). Add a manual script `scripts/try_claim_extractor.py` (marked `@pytest.mark.live`-style, not in default test runs) that runs A03 on a sample article against the owner's local model, plus a `docs/research/model_bench.md` template to record real measurements (tokens per second on the 16 GB laptop, JSON validity rate, repair rate). Use `RecordingAdapter` to capture golden fixtures from the real model for offline regression tests.
+Then choose one:
 
-**4b. Database and queue skeleton** (blueprint Phase 2): Docker Compose with Postgres and pgvector, Alembic baseline migration from `docs/blueprint/DATA_AND_DATABASE_DESIGN.md`, repositories, the SKIP LOCKED task queue and outbox, and a LangGraph hello-graph with a Postgres checkpointer and a kill-and-resume test. Requires Docker on the owner's laptop.
+**5a. Retrieval tools and the evidence agents (recommended; no database or Docker needed).** The verification pipeline still lacks evidence. Build, in memory first: the unified `Tool` interface with permission checks; the Fetch Gateway (SSRF guard that blocks private/loopback/link-local addresses and re-checks every redirect, response size and content-type limits, robots.txt handling, per-domain rate limits) with a thorough adversarial test suite using a local fake server; a search-provider abstraction with one adapter chosen by the owner (open decision D1; a free option such as a self-hosted metasearch or a news API key) behind the same HTTP mapping used for models; page text extraction (trafilatura or similar) with NFC normalization and snapshot hashing so quote verification works; the quarantined reader and **A05 Evidence Analyst** (stance, verbatim quote, directness, with the existing `verify_quote` as a hard filter); then a minimal **A04 Research Agent** loop with the Budget Governor and adaptive stopping. Everything tested with recorded fixtures; no internet in the default test run.
 
-After Step 4 the blueprint order continues with ingestion (Phase 3), research and evidence retrieval (A04, A05, Phase 5), the remaining Phase 6 agents (A06, A09, A10 around the existing pure logic), then the editorial plane.
+**5b. Database and queue skeleton** (blueprint Phase 2): Docker Compose with Postgres and pgvector, Alembic baseline from `docs/blueprint/DATA_AND_DATABASE_DESIGN.md`, repositories, SKIP LOCKED task queue and outbox, LangGraph hello-graph with a Postgres checkpointer and a kill-and-resume test. On Windows this needs Docker Desktop (WSL2), which may be friction on a 16 GB laptop; do it when the owner is ready.
+
+After either, the blueprint order continues: persistence, ingestion (Phase 3), remaining Phase 6 agents (A06, A09, A10 around the existing pure logic), the editorial plane, then evaluation.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 3 `pytest` output (remind them to run `pip install -e ".[dev]"` first because `jinja2` is new) and resolve any failures first. Steps 1 and 2 are treated as green.
+1. Ask the owner for the Step 4 `pytest` output (remind them to run `pip install -e ".[dev]"` first because `httpx` is new; expected `379 passed`) and resolve any failures first. Steps 1 to 3 are confirmed green.
+   Also ask whether they ran the live `ping`/`extract` commands, and for the output.
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.
 4. After the owner confirms green tests, update this file: status table, module reference, invariants, deviations, limitations and next step.
