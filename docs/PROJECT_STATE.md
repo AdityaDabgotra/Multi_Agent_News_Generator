@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 4 | Written: 2026-11-10 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 4.2 | Written: 2026-11-10 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -21,26 +21,34 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 1** pure-logic foundations (core, schemas, decision table, strength, aggregation, quote verifier) | **Done. Confirmed green on the owner's machine** |
 | **Step 2** lineage analysis, Budget Governor, claim assembly | **Done** (owner continued to Step 3 with no failures reported) |
 | **Step 3** model router, prompt registry, agent runtime, A03 Claim Extractor | **Done. Confirmed green on the owner's machine** (Windows, Python 3.13.5, 287 tests; one stray duplicate test file had to be deleted, see 8.1) |
-| **Step 4** real model adapters (Ollama, OpenAI-compatible), model config, live-check CLI | **Built; owner's `pytest` result pending.** First live run by the owner FAILED (see 2.1); a diagnostics follow-up (Step 4.1) was built in response |
+| **Step 4** real model adapters (Ollama, OpenAI-compatible), model config, live-check CLI | **Done. Confirmed on the owner's machine: 398 tests passed, and the live `diagnose`, `ping` and `extract` commands work with `qwen3:4b`** (see 2.1) |
+| **Step 4.2** quote re-anchoring, `extract --verbose`, `diagnose` recommends the fastest setting | **Built (411 tests). Verified in the author's sandbox. Owner confirmation pending** |
 | Step 5 onward | Not started |
 
-### 2.1 First live run and Step 4.1 (diagnostics)
+### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
 The owner ran `python -m meridian.cli.try_extractor ping` against a real local Ollama with `qwen3:4b`: the adapter connected, but the router failed with `schema_invalid` after two repair attempts (the raw output was invisible, which was itself a diagnostic gap). The same session also showed a typing slip (`extract.` with a trailing dot), not a bug. Hypothesis (unconfirmed): Qwen3 reasons before answering; with `max_tokens=50` in `ping` the budget was used up by reasoning, leaving no answer.
 
-Step 4.1 changes (all tested in the sandbox, 398 tests passing, mypy strict and ruff clean, six more mutation checks caught):
-- `RouterError.last_output` carries the last raw model text (clipped to 400 characters) when output validation fails; the CLI prints it, and prints a "thinking model" hint when it is empty or starts with `<think`.
-- `ping` now requests 512 tokens instead of 50.
-- `config/models.yaml` default now sets `think: false` for the example Qwen3 provider (comment explains how to remove it for non-thinking models).
-- New command `python -m meridian.cli.try_extractor diagnose [--quick]` (Ollama only): prints the server version and downloaded models, warns if the configured model is not downloaded, then makes real calls with four (json_mode, think) combinations, showing for each the HTTP status, time, raw content, size of any `thinking` field and whether it parses against the schema; it ends with a recommended config snippet or a statement that nothing worked.
-- `OllamaAdapter` gained `chat_raw`, `server_version`, `list_models` and a public `payload`; `complete` is built on `chat_raw`.
-- The root cause is still **unconfirmed** until the owner re-runs `ping` and `diagnose` and reports the output. Next session: ask for it first, record it in `docs/research/model_bench.md`.
+Step 4.1 changes (tested; 398 tests):
+- `RouterError.last_output` carries the last raw model text (clipped to 400 characters) when output validation fails; the CLI prints it, with a "thinking model" hint when it is empty or starts with `<think`.
+- `ping` requests 512 tokens instead of 50; `config/models.yaml` sets `think: false` for the example Qwen3 provider.
+- New command `diagnose [--quick]` (Ollama only): server version, downloaded models, warning if the configured model is missing, then real calls with four `(json_mode, think)` combinations showing status, time, raw content, thinking size and validity.
+- `OllamaAdapter` gained `chat_raw`, `server_version`, `list_models` and a public `payload`.
 
-Verification evidence for Step 4 (author sandbox, Python 3.12.3; test counts in this paragraph are from before Step 4.1, now 398):
+**Confirmed live results (owner's machine, 2026-12-01; details in `docs/research/model_bench.md`):** with `qwen3:4b` the default settings spent 21.3 s and 711 characters on hidden reasoning, while `think: false` took 1.1 s; `json_mode: off` made the model print reasoning prose, so constrained `schema` mode is kept as default. After the fix `ping` took 1.34 s and `extract` on the synthetic sample took 81.3 s (603 tokens in, 575 out, about 7 output tokens/s on that CPU). The Ollama server reported version `0.40.16`, accepted the `think` field and returned a separate `thinking` field, so the request format is verified against that version.
+
+**Quality issue found in the first real `extract` run:** 4 claims kept, 1 dropped as `quote_not_in_article`, and the headline claim (the 25 basis point rate rise) was missing because the 4B model did not copy the quote exactly.
+
+Step 4.2 changes (tested; 411 tests, mypy strict and ruff clean, six more mutation checks caught, one survivor found and fixed by strengthening a test):
+- `evidence/quotes.py`: `sentence_spans(text)` (split on newlines and on `. ! ?` followed by space, closing quotes included, spans trimmed) and `anchor_to_sentence(text, quote, min_overlap=0.8, min_tokens=4)`: if a quote is not an exact copy, return the span of the article sentence that contains at least 80% of the quote's distinct words (case and punctuation ignored); quotes with fewer than 4 distinct words never anchor; words scattered across several sentences do not combine; the span is always real, verbatim article text.
+- A03 now tries exact/whitespace-flexible matching first, then this anchoring, and only then drops the claim as `quote_not_in_article`. Output gained `reanchored` (count, also reported as a warning) and `dropped_details` (reason, claim text and the model's quote, each clipped to 200 characters). Design note: anchoring weakens the guarantee from "the model copied these words" to "the claim is anchored to a real sentence containing almost all of the quoted words"; whether the sentence actually *supports* the claim is a job for the Evidence Analyst and NLI checks later.
+- CLI: `extract --verbose` lists dropped claims with reasons and the model's quote. `diagnose` now recommends the **fastest** valid setting (settings within 25% plus 0.5 s of the fastest keep the preference order schema before json before off, default think before `think=false`) and prints a note when valid settings differ greatly in speed. The previous behaviour (first valid setting wins) wrongly recommended the 20x slower default for the owner's model.
+
+Verification evidence for the original Step 4 build (author sandbox, Python 3.12.3; later totals: 398 after Step 4.1, 411 after Step 4.2):
 - `pytest`: **379 passed** (Step 3's 287 plus 92 new). `mypy` strict on `src/`: no issues in 50 files. `ruff check` and `ruff format`: clean. Coverage 99% overall (adapters 97-100%, `models/config.py` 100%, `cli/try_extractor.py` 96%).
 - Eleven deliberate bugs were injected one at a time (schema not sent to Ollama, request timeout ignored, missing-model hint dropped, 429 mapped as non-retryable, 5xx mapped as bad request, API key not redacted from errors, API key printed in repr, reasoning block not stripped, unused providers requiring keys, API key not read from the environment, CLI failure hint dropped); the suite failed every time.
 - IMPORTANT: Step 4 adds the `httpx` dependency, so the owner must re-run `pip install -e ".[dev]"` before `pytest`. Expected result: `379 passed`.
-- **No real model has been contacted yet.** The adapters are tested against simulated HTTP responses (`httpx.MockTransport`) and against a real local HTTP server on 127.0.0.1 that imitates Ollama (success, 404, 500, slow response, refused connection). Whether a particular local model produces valid JSON, how fast it is on the owner's CPU, and whether the Ollama request fields match the owner's installed Ollama version are all still unverified. The next session should ask the owner to run the `ping` and `extract` commands (section 9) and report the output, then record results in `docs/research/model_bench.md`.
+- (Historical: at the time of the original Step 4 build no real model had been contacted; this changed on 2026-12-01, see above.)
 - Environment note: the author's sandbox is reset between sessions; the project is restored from the latest zip. Always ship the full project zip.
 
 Nothing built so far touches a database or Docker. The only network code is the two adapters; tests never use the internet.
@@ -103,7 +111,7 @@ meridian/
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (12)
 ```
-Totals: 398 tests across 26 test files; 50 Python source files plus one prompt template.
+Totals: 411 tests across 26 test files; 50 Python source files plus one prompt template.
 
 ### 4.2 Module reference
 
@@ -333,7 +341,7 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1   |  macOS/Linux: source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
-pytest                         # expect: 398 passed
+pytest                         # expect: 411 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -359,7 +367,7 @@ python -m meridian.cli.try_extractor extract    # A03 on a synthetic sample; add
 - The blueprint's Phase 0 re-verification checklist (versions, licences, model benchmarks, search-provider terms) has not been performed. Dependency pins in `pyproject.toml` are minimum versions only.
 - Owner-machine test results for Step 2 are pending.
 - The Budget Governor is wired to the router and agents but no orchestrator exists yet; its profile numbers are unvalidated design defaults.
-- **No real model has been contacted.** Adapters exist and are tested against simulated and local fake servers only. The Ollama request fields (`format` with a JSON schema, `options.num_ctx`, optional `think`) follow the documented API as the author understands it but are unverified against the owner's installed Ollama version; model names in `config/models.yaml` (`qwen3:4b`) are examples that may not match what the owner has pulled. Prompt quality, JSON reliability of local models, speed on the owner's CPU and token estimates are all untested.
+- **Only one real model has been tried** (`qwen3:4b` through Ollama 0.40.16 on the owner's machine, one `extract` run on one synthetic article). Quality across articles, other models (e.g. `gemma3:4b`, already downloaded by the owner), the OpenAI-compatible adapter against a real server, and long articles are all untested. Speed is about 7 output tokens/s on the owner's CPU, so extracting one short article takes over a minute.
 - Only non-streaming completions are supported; there is no connection pooling tuning, no streaming and no tool-calling support in the adapters.
 - Hosted-provider support is generic (OpenAI-compatible); provider-specific features (rate-limit headers other than `Retry-After` seconds, vendor error codes) are not handled.
 - The A03 prompt is a first draft (version 1), unevaluated; single-pass extraction truncates articles over 60,000 characters (no chunking); impact and check-worthiness are placeholders; there is no coreference or decontextualization verification beyond the model's own output.
@@ -369,7 +377,7 @@ python -m meridian.cli.try_extractor extract    # A03 on a synthetic sample; add
 
 ## 11. Recommended next step (Step 5)
 
-First, if the owner has Ollama available, ask for the output of `ping` and `extract` and record it in `docs/research/model_bench.md`; fix adapter or prompt issues that real output reveals (for example reasoning text, schema rejection by the server, or slow timeouts) before building more on top.
+First ask the owner to confirm `411 passed` and to run `extract --verbose` three to five times (and optionally repeat with `gemma3:4b`), then record the drop and re-anchor rates in `docs/research/model_bench.md`. If the headline claim is still often lost or invented claims get through, tune the prompt (version 2) before building on A03.
 
 Then choose one:
 
@@ -381,8 +389,8 @@ After either, the blueprint order continues: persistence, ingestion (Phase 3), r
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 4 `pytest` output (remind them to run `pip install -e ".[dev]"` first because `httpx` is new; expected `398 passed`) and resolve any failures first. Steps 1 to 3 are confirmed green.
-   Also ask whether they ran the live `ping`/`extract` commands, and for the output.
+1. Ask the owner for the Step 4.2 `pytest` output (expected `411 passed`; no new dependencies) and resolve any failures first. Steps 1 to 4 are confirmed green on their machine. Then ask for several `extract --verbose` outputs.
+   (The owner already ran `diagnose`, `ping` and `extract` once; results are in section 2.1.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.
 4. After the owner confirms green tests, update this file: status table, module reference, invariants, deviations, limitations and next step.
