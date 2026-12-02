@@ -208,3 +208,10 @@ def test_wrap_hook_can_record_every_response(tmp_path: Path) -> None:
     asyncio.run(go())
     lines = record.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1 and json.loads(lines[0])["text"] == '{"answer": "x"}'
+
+
+def test_default_config_disables_thinking_for_the_example_qwen3_model() -> None:
+    """Regression for the first real-world failure: thinking models returned empty answers."""
+    config = load_models_config(REPO_ROOT / "config" / "models.yaml")
+    provider = config.providers["local"]
+    assert provider.kind == "ollama" and provider.think is False  # type: ignore[union-attr]

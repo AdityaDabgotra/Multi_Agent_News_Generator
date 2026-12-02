@@ -39,7 +39,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 379 passed)
+pytest                 # all tests (expected: 398 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -62,6 +62,7 @@ mypy                   # strict type check of src/
 1. Install Ollama from https://ollama.com and start it (the app, or `ollama serve`).
 2. Download a model and put its exact name in `config/models.yaml`
    (check with `ollama list`; the default entry is only an example).
-3. `python -m meridian.cli.try_extractor ping` (first call loads the model and is slow).
+3. `python -m meridian.cli.try_extractor diagnose` (checks the server, that the model is downloaded, and which settings work; it prints a recommended config).
+   Then `python -m meridian.cli.try_extractor ping` (first call loads the model and is slow).
 4. `python -m meridian.cli.try_extractor extract` (runs the Claim Extractor on a synthetic sample).
 5. Record what you measure in `docs/research/model_bench.md`.

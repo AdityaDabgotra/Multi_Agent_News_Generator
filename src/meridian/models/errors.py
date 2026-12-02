@@ -52,7 +52,15 @@ class OutputParseError(MeridianError):
 class RouterError(MeridianError):
     """No model in the chain could produce a valid result."""
 
-    def __init__(self, code: FailureCode, message: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        code: FailureCode,
+        message: str,
+        *,
+        retryable: bool = False,
+        last_output: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.retryable = retryable
+        self.last_output = last_output  # clipped raw model text, for debugging only

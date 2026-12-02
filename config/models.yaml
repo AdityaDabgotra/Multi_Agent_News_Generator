@@ -7,7 +7,8 @@ providers:
     json_mode: schema      # schema | json | off
     num_ctx: 8192          # context window requested from Ollama (RAM use grows with it)
     timeout_s: 300         # first call also loads the model into RAM, which can be slow
-    # think: false         # uncomment if your model prints its reasoning (e.g. Qwen3 on newer Ollama)
+    think: false           # Qwen3-style models otherwise spend the token budget on hidden reasoning;
+                           # remove this line for models without a thinking mode if Ollama rejects it
     # keep_alive: 10m      # keep the model loaded between calls
 
   # hosted:                # optional second provider for fail-over; needs an API key in the environment

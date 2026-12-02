@@ -299,3 +299,80 @@ def test_real_socket_connection_refused() -> None:
         port = sock.getsockname()[1]  # free port with nothing listening once closed
     with pytest.raises(ProviderUnavailable, match="ollama serve"):
         real_call(port)
+
+
+def test_chat_raw_returns_error_responses_instead_of_raising() -> None:
+    adapter = OllamaAdapter(
+        transport=httpx.MockTransport(lambda r: httpx.Response(500, text="boom"))
+    )
+
+    async def go() -> tuple[httpx.Response, int]:
+        try:
+            return await adapter.chat_raw(make_request())
+        finally:
+            await adapter.aclose()
+
+    response, elapsed_ms = asyncio.run(go())
+    assert response.status_code == 500 and response.text == "boom" and elapsed_ms >= 0
+
+
+def test_server_version_and_model_listing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/version":
+            return httpx.Response(200, json={"version": "0.9.9"})
+        return httpx.Response(
+            200, json={"models": [{"name": "a:1"}, {"name": "b:latest"}, {"x": 1}]}
+        )
+
+    adapter = OllamaAdapter(transport=httpx.MockTransport(handler))
+
+    async def go() -> tuple[str, list[str]]:
+        try:
+            return await adapter.server_version(), await adapter.list_models()
+        finally:
+            await adapter.aclose()
+
+    assert asyncio.run(go()) == ("0.9.9", ["a:1", "b:latest"])
+
+
+@pytest.mark.parametrize(
+    ("response", "cls"),
+    [
+        (httpx.Response(500, json={"error": "x"}), ProviderUnavailable),
+        (httpx.Response(200, text="not json"), ProviderUnavailable),
+    ],
+)
+def test_server_info_errors_are_mapped(response: httpx.Response, cls: type) -> None:
+    adapter = OllamaAdapter(transport=httpx.MockTransport(lambda r: response))
+
+    async def go() -> str:
+        try:
+            return await adapter.server_version()
+        finally:
+            await adapter.aclose()
+
+    with pytest.raises(cls):
+        asyncio.run(go())
+
+
+def test_server_info_connection_error_mentions_ollama() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    adapter = OllamaAdapter(transport=httpx.MockTransport(refuse))
+
+    async def go() -> list[str]:
+        try:
+            return await adapter.list_models()
+        finally:
+            await adapter.aclose()
+
+    with pytest.raises(ProviderUnavailable, match="cannot reach"):
+        asyncio.run(go())
+
+
+def test_payload_is_public_and_matches_what_is_sent() -> None:
+    adapter = OllamaAdapter(think=False)
+    body = adapter.payload(make_request())
+    assert body["think"] is False and body["options"]["num_predict"] == 77
+    asyncio.run(adapter.aclose())

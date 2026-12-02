@@ -48,7 +48,7 @@ class OllamaAdapter:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    def _payload(self, request: CompletionRequest) -> dict[str, Any]:
+    def payload(self, request: CompletionRequest) -> dict[str, Any]:
         options: dict[str, Any] = {
             "temperature": request.temperature,
             "num_predict": request.max_tokens,
@@ -71,18 +71,50 @@ class OllamaAdapter:
             payload["keep_alive"] = self._keep_alive
         return payload
 
-    async def complete(self, request: CompletionRequest) -> RawCompletion:
+    async def chat_raw(self, request: CompletionRequest) -> tuple[httpx.Response, int]:
+        """POST the chat request and return (response, elapsed_ms) whatever the HTTP status.
+
+        Transport failures are mapped to Provider* errors. Used by ``complete`` and by the
+        diagnostic CLI, which needs to see the raw server answer.
+        """
         url = f"{self._base}/api/chat"
         timeout = request.timeout_s if request.timeout_s is not None else self._timeout_s
         started = time.perf_counter()
         try:
-            response = await self._client.post(url, json=self._payload(request), timeout=timeout)
+            response = await self._client.post(url, json=self.payload(request), timeout=timeout)
         except httpx.RequestError as exc:
             error = map_transport_error(exc, provider="Ollama", url=url)
             if isinstance(error, ProviderUnavailable):
                 raise ProviderUnavailable(f"{error} - is Ollama running (`ollama serve`)?") from exc
             raise error from exc
-        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        return response, int((time.perf_counter() - started) * 1000)
+
+    async def server_version(self) -> str:
+        """The Ollama server version (``GET /api/version``)."""
+        data = await self._get_json("/api/version")
+        return str(data.get("version", "unknown")) if isinstance(data, dict) else "unknown"
+
+    async def list_models(self) -> list[str]:
+        """Names of the models downloaded on the server (``GET /api/tags``)."""
+        data = await self._get_json("/api/tags")
+        models = data.get("models", []) if isinstance(data, dict) else []
+        return [str(m["name"]) for m in models if isinstance(m, dict) and "name" in m]
+
+    async def _get_json(self, path: str) -> Any:
+        url = f"{self._base}{path}"
+        try:
+            response = await self._client.get(url, timeout=min(self._timeout_s, 15.0))
+        except httpx.RequestError as exc:
+            raise map_transport_error(exc, provider="Ollama", url=url) from exc
+        if response.status_code >= 400:
+            raise map_status(response.status_code, error_detail(response), provider="Ollama")
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ProviderUnavailable("Ollama returned a malformed response") from exc
+
+    async def complete(self, request: CompletionRequest) -> RawCompletion:
+        response, elapsed_ms = await self.chat_raw(request)
 
         if response.status_code >= 400:
             detail = error_detail(response)

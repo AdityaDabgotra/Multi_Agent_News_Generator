@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from meridian.agents import AgentContext
 from meridian.agents.a03_claim_extractor import (
@@ -33,13 +33,19 @@ from meridian.agents.a03_claim_extractor import (
 from meridian.core import PROFILES, BudgetError, BudgetGovernor, SystemClock, uuid7
 from meridian.core.errors import ConfigError
 from meridian.models import (
+    CompletionRequest,
     Message,
     ModelAdapter,
+    OllamaAdapter,
+    OutputParseError,
+    ProviderError,
     RecordingAdapter,
     RouterError,
     build_router,
     load_models_config,
+    parse_structured,
 )
+from meridian.models.config import OllamaProvider
 from meridian.prompting import PromptRegistry
 from meridian.schemas import AgentTask, BudgetSlice, FailureCode
 
@@ -74,6 +80,14 @@ HINTS: dict[FailureCode, str] = {
 }
 
 
+THINKING_HINT = (
+    "The model returned no usable JSON. Reasoning ('thinking') models such as Qwen3 can spend the "
+    "whole token budget thinking and leave the answer empty. Set `think: false` for this provider "
+    "in config/models.yaml, or run `python -m meridian.cli.try_extractor diagnose` to test which "
+    "settings work with your model."
+)
+
+
 class Pong(BaseModel):
     ok: bool
 
@@ -84,12 +98,16 @@ def _build_parser() -> argparse.ArgumentParser:
     for name, help_text in (
         ("ping", "tiny structured request; latency and tokens/s"),
         ("extract", "run the Claim Extractor on an article"),
+        ("diagnose", "Ollama only: test which settings (json mode, think) work with your model"),
     ):
         cmd = sub.add_parser(name, help=help_text)
         cmd.add_argument("--config", default="config/models.yaml")
         cmd.add_argument("--profile", default="standard", choices=sorted(PROFILES))
         cmd.add_argument("--record", help="append raw model responses to this JSONL file")
         cmd.add_argument("--role", default="claim_extract")
+    sub.choices["diagnose"].add_argument(
+        "--quick", action="store_true", help="test only two settings instead of four"
+    )
     extract = sub.choices["extract"]
     extract.add_argument("--article", help="UTF-8 text file (default: built-in synthetic sample)")
     extract.add_argument("--max-claims", type=int, default=10)
@@ -101,8 +119,14 @@ def _print(out: TextIO, text: str = "") -> None:
     out.write(text + "\n")
 
 
-def _failure(out: TextIO, code: FailureCode, message: str) -> int:
+def _failure(out: TextIO, code: FailureCode, message: str, last_output: str | None = None) -> int:
     _print(out, f"FAILED [{code.value}]: {message}")
+    if code is FailureCode.SCHEMA_INVALID and last_output is not None:
+        shown = last_output.strip()
+        _print(out, f"Last model output (first {len(last_output)} chars): {shown!r}")
+        if not shown or shown.lower().startswith("<think"):
+            _print(out, f"Hint: {THINKING_HINT}")
+            return 1
     hint = HINTS.get(code)
     if hint:
         _print(out, f"Hint: {hint}")
@@ -121,10 +145,10 @@ async def _ping(args: argparse.Namespace, bundle: Any, out: TextIO) -> int:
             ],
             Pong,
             governor,
-            max_tokens=50,
+            max_tokens=512,
         )
     except RouterError as exc:
-        return _failure(out, exc.code, str(exc))
+        return _failure(out, exc.code, str(exc), exc.last_output)
     except BudgetError as exc:
         return _failure(out, FailureCode.BUDGET_EXHAUSTED, str(exc))
     elapsed = time.perf_counter() - started
@@ -207,6 +231,110 @@ async def _extract(args: argparse.Namespace, bundle: Any, out: TextIO) -> int:
     return 0
 
 
+# (json_mode, think) combinations tried by `diagnose`, in order of preference.
+_VARIANTS: list[tuple[str, bool | None]] = [
+    ("schema", None),
+    ("schema", False),
+    ("json", False),
+    ("off", False),
+]
+
+
+async def _diagnose(
+    args: argparse.Namespace, config: Any, transport: Any | None, out: TextIO
+) -> int:
+    entry = config.roles[args.role][0]
+    provider = config.providers[entry.provider]
+    if not isinstance(provider, OllamaProvider):
+        _print(
+            out, "diagnose only supports Ollama providers (the first model of this role is not)."
+        )
+        return 2
+    model = entry.model
+    base = OllamaAdapter(provider.base_url, timeout_s=provider.timeout_s, transport=transport)
+    try:
+        _print(out, f"Checking Ollama at {provider.base_url} for model '{model}' ...")
+        try:
+            _print(out, f"  server version: {await base.server_version()}")
+            names = await base.list_models()
+        except ProviderError as exc:
+            return _failure(out, FailureCode.PROVIDER_DOWN, str(exc))
+        _print(out, f"  downloaded models: {', '.join(names) if names else '(none)'}")
+        if model not in names and f"{model}:latest" not in names:
+            _print(out, f"  WARNING: '{model}' is not downloaded. Run: ollama pull {model}")
+            _print(out, "  (or change the model name in config/models.yaml to one listed above)")
+            return 1
+    finally:
+        await base.aclose()
+
+    variants = _VARIANTS[:2] if args.quick else _VARIANTS
+    _print(out, f"Trying {len(variants)} settings; each is one real model call (can be slow).")
+    working: list[tuple[str, bool | None]] = []
+    for mode, think in variants:
+        adapter = OllamaAdapter(
+            provider.base_url,
+            json_mode=mode,  # type: ignore[arg-type]
+            num_ctx=provider.num_ctx,
+            think=think,
+            timeout_s=provider.timeout_s,
+            transport=transport,
+        )
+        request = CompletionRequest(
+            messages=(
+                Message("system", "Reply with JSON only."),
+                Message("user", 'Return exactly this JSON object: {"ok": true}'),
+            ),
+            model_id=model,
+            max_tokens=512,
+            json_schema=Pong.model_json_schema(),
+        )
+        label = f"json_mode={mode}, think={think}"
+        try:
+            response, elapsed_ms = await adapter.chat_raw(request)
+        except ProviderError as exc:
+            _print(out, f"- {label}: FAILED to call ({exc})")
+            continue
+        finally:
+            await adapter.aclose()
+        if response.status_code >= 400:
+            _print(out, f"- {label}: HTTP {response.status_code}: {response.text[:200]!r}")
+            continue
+        try:
+            message = response.json()["message"]
+            content = str(message.get("content", ""))
+            thinking = str(message.get("thinking") or "")
+        except (ValueError, KeyError, AttributeError, TypeError):
+            _print(out, f"- {label}: unreadable response: {response.text[:200]!r}")
+            continue
+        try:
+            parse_structured(content, Pong)
+            valid = True
+        except (OutputParseError, ValidationError):
+            valid = False
+        _print(
+            out,
+            f"- {label}: {elapsed_ms / 1000:.1f}s, content={content.strip()[:150]!r}"
+            f"{', thinking=' + str(len(thinking)) + ' chars' if thinking else ''}"
+            f" -> {'VALID' if valid else 'not valid'}",
+        )
+        if valid:
+            working.append((mode, think))
+
+    if not working:
+        _print(
+            out,
+            "No setting produced valid JSON. Try a larger or different model, update Ollama, "
+            "or send this output to the project assistant.",
+        )
+        return 1
+    mode, think = working[0]
+    _print(out, "Recommended settings for this provider in config/models.yaml:")
+    _print(out, f"    json_mode: {mode}")
+    if think is not None:
+        _print(out, f"    think: {str(think).lower()}")
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -235,6 +363,8 @@ def main(
 
     async def run() -> int:
         try:
+            if args.command == "diagnose":
+                return await _diagnose(args, config, transport, stream)
             if args.command == "ping":
                 return await _ping(args, bundle, stream)
             return await _extract(args, bundle, stream)

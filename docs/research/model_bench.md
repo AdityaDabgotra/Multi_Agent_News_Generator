@@ -1,6 +1,6 @@
 # Model benchmark notes (to be filled in by running real measurements)
 
-**Status: EMPTY. No measurement below exists yet.** Do not copy numbers from the internet into the
+**Status: one real observation recorded (see below); no speed measurements yet.** Do not copy numbers from the internet into the
 "measured" columns; only record what you ran on your own machine. Blueprint section 8 requires
 that local throughput is measured, not assumed.
 
@@ -30,6 +30,12 @@ that local throughput is measured, not assumed.
 | Date | Model (exact tag) | Quantization | `ping` tokens/s (run 2-3) | `ping` repairs | `extract` wall time (s) | Claims kept / dropped | Invented claims dropped | Repairs needed (5 runs) | RAM while loaded | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | | | | | | | | | | | |
+
+## Real observations so far
+
+| Date | Model | Setting | What happened | Cause |
+|---|---|---|---|---|
+| 2026-12-01 | `qwen3:4b` (as pulled by the owner, Windows) | defaults (`json_mode: schema`, `think` not set, ping `max_tokens` 50) | `ping` failed: `schema_invalid` after 2 repair attempts. The model's raw output was not shown at the time | **Not confirmed.** Leading hypothesis: Qwen3 is a reasoning model and spent the 50-token budget on hidden thinking, leaving an empty answer. Fixes shipped: ping budget raised to 512, `think: false` in the default config, the CLI now prints the model's last raw output, and `diagnose` tests the setting combinations. Re-run `ping` and `diagnose` and record what they show. |
 
 ## What to look at
 

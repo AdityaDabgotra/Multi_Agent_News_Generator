@@ -330,3 +330,26 @@ def test_route_requires_a_model() -> None:
 def test_invalid_max_repairs() -> None:
     with pytest.raises(ValueError):
         ModelRouter({}, {}, max_repairs=-1)
+
+
+def test_schema_invalid_error_carries_the_last_raw_output_clipped() -> None:
+    long_garbage = "x" * 1000
+    h = Harness({"pa": FakeAdapter(["first bad", "second bad", long_garbage])}, [A])
+    with pytest.raises(RouterError) as info:
+        h.complete()
+    assert info.value.code is FailureCode.SCHEMA_INVALID
+    assert info.value.last_output == "x" * 400  # most recent reply, clipped
+
+
+def test_empty_model_output_is_reported_as_empty_not_missing() -> None:
+    h = Harness({"pa": FakeAdapter(["", "", ""])}, [A])
+    with pytest.raises(RouterError) as info:
+        h.complete()
+    assert info.value.last_output == ""
+
+
+def test_non_schema_failures_have_no_last_output() -> None:
+    h = Harness({"pa": FakeAdapter([ProviderBadRequest("x")])}, [A])
+    with pytest.raises(RouterError) as info:
+        h.complete()
+    assert info.value.last_output is None

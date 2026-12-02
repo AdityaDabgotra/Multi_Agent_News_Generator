@@ -38,6 +38,7 @@ from meridian.schemas.agents import FailureCode
 from meridian.schemas.common import Usage
 
 T = TypeVar("T", bound=BaseModel)
+_LAST_OUTPUT_LIMIT = 400
 Sleeper = Callable[[float], Awaitable[None]]
 
 
@@ -90,10 +91,13 @@ class _Stats:
 class _ModelFailed(Exception):
     """Internal: this model is done (retries or repairs exhausted); try the next one."""
 
-    def __init__(self, code: FailureCode, message: str, retryable: bool) -> None:
+    def __init__(
+        self, code: FailureCode, message: str, retryable: bool, last_output: str | None = None
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.retryable = retryable
+        self.last_output = last_output
 
 
 class ModelRouter:
@@ -199,7 +203,10 @@ class ModelRouter:
                 retryable=True,
             )
         raise RouterError(
-            last.code, f"all models failed for role '{role}': {last}", retryable=last.retryable
+            last.code,
+            f"all models failed for role '{role}': {last}",
+            retryable=last.retryable,
+            last_output=last.last_output,
         )
 
     # ---- one model: retries and repairs ------------------------------------------------------
@@ -281,6 +288,7 @@ class ModelRouter:
                         FailureCode.SCHEMA_INVALID,
                         f"{model.key}: output invalid after {repairs} repair attempts",
                         False,
+                        last_output=raw.text[:_LAST_OUTPUT_LIMIT],
                     ) from exc
                 repairs += 1
                 stats.repairs += 1

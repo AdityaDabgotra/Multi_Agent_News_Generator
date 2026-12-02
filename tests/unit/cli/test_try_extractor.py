@@ -154,3 +154,113 @@ def test_builtin_sample_is_synthetic_and_contains_the_expected_quotes() -> None:
     assert (
         Q1 in SAMPLE_ARTICLE and Q2 in SAMPLE_ARTICLE and "Northern Reserve Bank" in SAMPLE_ARTICLE
     )
+
+
+# ---- diagnostics for the real-world failure: a "thinking" model returns an empty answer -------
+
+
+def ollama_diag_handler(
+    *,
+    thinking_breaks_unless_think_false: bool = True,
+    tags: list[str] | None = None,
+    all_fail: bool = False,
+):  # type: ignore[no-untyped-def]
+    names = ["test-model:latest"] if tags is None else tags
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/version":
+            return httpx.Response(200, json={"version": "0.9.9"})
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": n} for n in names]})
+        body = json.loads(request.content)
+        if all_fail:
+            return httpx.Response(200, json=reply("I cannot comply"))
+        if thinking_breaks_unless_think_false and body.get("think") is not False:
+            message = {"role": "assistant", "content": "", "thinking": "hmm " * 50}
+            return httpx.Response(200, json={"model": "test-model", "message": message})
+        return httpx.Response(200, json=reply('{"ok": true}'))
+
+    return handler
+
+
+def test_ping_uses_a_token_budget_big_enough_for_thinking_models(tmp_path: Path) -> None:
+    seen: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["num_predict"] = json.loads(request.content)["options"]["num_predict"]
+        return httpx.Response(200, json=reply('{"ok": true}'))
+
+    code, _ = run(["ping", "--config", config_file(tmp_path)], handler)
+    assert code == 0 and seen["num_predict"] >= 512
+
+
+def test_ping_failure_shows_the_models_last_output_and_the_thinking_hint(tmp_path: Path) -> None:
+    code, text = run(
+        ["ping", "--config", config_file(tmp_path)], lambda r: httpx.Response(200, json=reply(""))
+    )
+    assert code == 1
+    assert "schema_invalid" in text and "Last model output" in text and "''" in text
+    assert "think: false" in text
+
+
+def test_ping_failure_with_garbage_shows_the_garbage(tmp_path: Path) -> None:
+    code, text = run(
+        ["ping", "--config", config_file(tmp_path)],
+        lambda r: httpx.Response(200, json=reply("Sure! I would be happy to help.")),
+    )
+    assert code == 1 and "Sure! I would be happy to help." in text
+
+
+def test_diagnose_finds_that_think_false_fixes_an_empty_answer(tmp_path: Path) -> None:
+    code, text = run(["diagnose", "--config", config_file(tmp_path)], ollama_diag_handler())
+    assert code == 0
+    assert "server version: 0.9.9" in text and "test-model:latest" in text
+    assert "think=None" in text and "not valid" in text and "thinking=200 chars" in text
+    assert "think=False" in text and "VALID" in text
+    assert "json_mode: schema" in text and "think: false" in text  # the recommendation
+
+
+def test_diagnose_recommends_no_think_line_when_default_works(tmp_path: Path) -> None:
+    handler = ollama_diag_handler(thinking_breaks_unless_think_false=False)
+    code, text = run(["diagnose", "--config", config_file(tmp_path), "--quick"], handler)
+    assert (
+        code == 0 and "json_mode: schema" in text and "think:" not in text.split("Recommended")[1]
+    )
+
+
+def test_diagnose_reports_when_nothing_works(tmp_path: Path) -> None:
+    code, text = run(
+        ["diagnose", "--config", config_file(tmp_path)], ollama_diag_handler(all_fail=True)
+    )
+    assert code == 1 and "No setting produced valid JSON" in text
+
+
+def test_diagnose_detects_a_model_that_is_not_downloaded(tmp_path: Path) -> None:
+    code, text = run(
+        ["diagnose", "--config", config_file(tmp_path)], ollama_diag_handler(tags=["other:1b"])
+    )
+    assert (
+        code == 1
+        and "not downloaded" in text
+        and "ollama pull test-model" in text
+        and "other:1b" in text
+    )
+
+
+def test_diagnose_when_server_is_down(tmp_path: Path) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    code, text = run(["diagnose", "--config", config_file(tmp_path)], refuse)
+    assert code == 1 and "ollama serve" in text
+
+
+def test_diagnose_rejects_non_ollama_providers(tmp_path: Path) -> None:
+    path = tmp_path / "hosted.yaml"
+    path.write_text(
+        "providers: {h: {kind: openai_compatible, base_url: 'https://x.test/v1'}}\n"
+        "roles: {claim_extract: [{provider: h, model: m, family: f}]}\n",
+        encoding="utf-8",
+    )
+    code, text = run(["diagnose", "--config", str(path)], lambda r: httpx.Response(200, json={}))
+    assert code == 2 and "only supports Ollama" in text
