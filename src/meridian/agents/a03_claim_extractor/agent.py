@@ -2,9 +2,10 @@
 
 Pipeline: render prompt (article wrapped as untrusted data in the USER part only) -> router
 (structured output with repair) -> deterministic post-checks. The post-checks are the point:
-the model's output is never trusted. A claim survives only if its ``original_quote`` appears
-verbatim in the article (so invented claims are dropped), its text has a sane length, and it is
-not a duplicate.
+the model's output is never trusted. A claim survives only if its ``original_quote`` appears in
+the article (exactly, or anchored to one real sentence; invented claims are dropped), every digit
+number in its text also appears in that quoted span (distorted figures are dropped), its text has
+a sane length, and it is not a duplicate.
 """
 
 from __future__ import annotations
@@ -21,15 +22,16 @@ from meridian.agents.a03_claim_extractor.schemas import (
     DroppedClaim,
     ExtractedClaims,
     RawClaim,
+    ReanchoredClaim,
 )
 from meridian.agents.base import AgentContext, AgentOutput, BaseAgent
-from meridian.evidence import anchor_to_sentence, locate_quote
+from meridian.evidence import anchor_to_sentence, locate_quote, ungrounded_numbers
 from meridian.models import Message
 from meridian.schemas import Claim
 
 PROMPT_NAME = "claim_extract"
 MIN_TEXT, MAX_TEXT = 10, 600
-DETAIL_LIMIT = 200  # characters of a dropped claim kept for debugging
+DETAIL_LIMIT = 200  # characters of a dropped/re-anchored claim kept for debugging
 
 
 def _parse_dt(value: str | None) -> datetime | None:
@@ -44,7 +46,7 @@ def _parse_dt(value: str | None) -> datetime | None:
 
 class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]):
     agent_id = "A03"
-    agent_version = "0.1.0"
+    agent_version = "0.2.0"
     quarantined = True
 
     async def run(
@@ -52,6 +54,7 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
     ) -> AgentOutput[ClaimExtractionOutput]:
         rendered = ctx.prompts.render(
             PROMPT_NAME,
+            version=inp.prompt_version,
             article=inp.article_text,
             article_id=str(inp.article_id),
             source_url=inp.source_url,
@@ -65,7 +68,8 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
             ctx.governor,
             max_tokens=3000,
         )
-        claims, dropped, details, reanchored = self._postprocess(result.value, inp, ctx)
+        claims, dropped, details, anchored = self._postprocess(result.value, inp, ctx)
+        reanchored = len(anchored)
         non_verifiable = sum(1 for c in claims if not c.verifiable)
         warnings = [f"dropped {n} claim(s): {reason}" for reason, n in sorted(dropped.items())]
         if reanchored:
@@ -81,6 +85,7 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
                 dropped=dict(dropped),
                 dropped_details=details,
                 reanchored=reanchored,
+                reanchored_details=anchored,
             ),
             usage=result.usage,
             summary=(
@@ -93,20 +98,21 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
 
     def _postprocess(
         self, extracted: ExtractedClaims, inp: ClaimExtractionInput, ctx: AgentContext
-    ) -> tuple[list[Claim], Counter[str], list[DroppedClaim], int]:
+    ) -> tuple[list[Claim], Counter[str], list[DroppedClaim], list[ReanchoredClaim]]:
         dropped: Counter[str] = Counter()
         details: list[DroppedClaim] = []
-        reanchored = 0
         seen: set[str] = set()
-        accepted: list[tuple[RawClaim, str, tuple[int, int]]] = []
+        # (raw claim, normalized text, span in article, was the quote re-anchored?)
+        accepted: list[tuple[RawClaim, str, tuple[int, int], bool]] = []
 
-        def drop(reason: str, raw: RawClaim, text: str) -> None:
+        def drop(reason: str, raw: RawClaim, text: str, detail: str = "") -> None:
             dropped[reason] += 1
             details.append(
                 DroppedClaim(
                     reason=reason,
                     text=text[:DETAIL_LIMIT],
                     quote=raw.original_quote[:DETAIL_LIMIT],
+                    detail=detail[:DETAIL_LIMIT],
                 )
             )
 
@@ -120,6 +126,7 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
                 drop("duplicate", raw, text)
                 continue
             span = locate_quote(inp.article_text, raw.original_quote)
+            anchored = False
             if span is None:
                 # Not an exact copy (small models paraphrase). Accept only if nearly all of the
                 # quote's words sit in ONE real article sentence; anchor the claim to it.
@@ -127,17 +134,37 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
                 if span is None:
                     drop("quote_not_in_article", raw, text)
                     continue
-                reanchored += 1
+                anchored = True
+            # Every digit number in the claim must occur in the quoted span (dates excepted).
+            bad_numbers = ungrounded_numbers(text, inp.article_text[span[0] : span[1]])
+            if bad_numbers:
+                drop(
+                    "number_not_in_quote",
+                    raw,
+                    text,
+                    "numbers not found in the quoted text: " + ", ".join(bad_numbers),
+                )
+                continue
             seen.add(key)
-            accepted.append((raw, text, span))
+            accepted.append((raw, text, span, anchored))
 
         if len(accepted) > inp.max_claims:
-            for raw, text, _span in accepted[inp.max_claims :]:
+            for raw, text, _span, _anchored in accepted[inp.max_claims :]:
                 drop("over_limit", raw, text)
             accepted = accepted[: inp.max_claims]
 
+        reanchored = [
+            ReanchoredClaim(
+                text=text[:DETAIL_LIMIT],
+                model_quote=raw.original_quote[:DETAIL_LIMIT],
+                anchored_to=inp.article_text[span[0] : span[1]][:DETAIL_LIMIT],
+            )
+            for raw, text, span, anchored in accepted
+            if anchored
+        ]
+
         claims: list[Claim] = []
-        for raw, text, span in accepted:
+        for raw, text, span, _anchored in accepted:
             start, end = _parse_dt(raw.reference_period_start), _parse_dt(raw.reference_period_end)
             if start and end and end < start:
                 start = end = None

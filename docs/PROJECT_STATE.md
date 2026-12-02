@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 4.2 | Written: 2026-11-10 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 4.3 | Written: 2026-12-02 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -22,7 +22,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 2** lineage analysis, Budget Governor, claim assembly | **Done** (owner continued to Step 3 with no failures reported) |
 | **Step 3** model router, prompt registry, agent runtime, A03 Claim Extractor | **Done. Confirmed green on the owner's machine** (Windows, Python 3.13.5, 287 tests; one stray duplicate test file had to be deleted, see 8.1) |
 | **Step 4** real model adapters (Ollama, OpenAI-compatible), model config, live-check CLI | **Done. Confirmed on the owner's machine: 398 tests passed, and the live `diagnose`, `ping` and `extract` commands work with `qwen3:4b`** (see 2.1) |
-| **Step 4.2** quote re-anchoring, `extract --verbose`, `diagnose` recommends the fastest setting | **Built (411 tests). Verified in the author's sandbox. Owner confirmation pending** |
+| **Step 4.2** quote re-anchoring, `extract --verbose`, `diagnose` recommends the fastest setting | **Done. Confirmed on the owner's machine 2026-12-02: 411 passed, ruff and mypy clean, `extract --verbose` run 4 times** (see 2.2) |
+| **Step 4.3** number-grounding check, typography-tolerant quote location, re-anchoring diagnostics, prompt `claim_extract@2`, `--prompt-version` | **Built (462 tests). Verified in the author's sandbox. Owner confirmation pending** |
 | Step 5 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
@@ -52,6 +53,22 @@ Verification evidence for the original Step 4 build (author sandbox, Python 3.12
 - Environment note: the author's sandbox is reset between sessions; the project is restored from the latest zip. Always ship the full project zip.
 
 Nothing built so far touches a database or Docker. The only network code is the two adapters; tests never use the internet.
+
+### 2.2 Step 4.2 live results and Step 4.3
+
+The owner ran the Step 4.2 build on 2026-12-02: `pytest` gave 411 passed (coverage 99%), `ruff check`, `ruff format --check` and `mypy` were clean, and four `extract --verbose` runs with `qwen3:4b` on the synthetic sample took 77 to 96 s each (about 6.3 to 7.7 output tokens/s). Full table in `docs/research/model_bench.md`. Findings:
+
+- The Step 4.2 anchoring fix works: the headline claim (25 basis point rise) was kept in 4 of 4 runs and nothing was dropped.
+- **Defect 1 (run 4): a distorted number passed.** The claim said "2.5 percentage points" while the article (and the quote) said "25 basis points". The quote check cannot detect this.
+- **Defect 2: every run warned that one claim was re-anchored**, but the CLI printed the matched sentence, not what the model wrote, so the cause was undeterminable. Typographic quotes are not the cause (the sample uses straight quotes).
+- Observation: the model left the pronoun "they" in claim 4 in 3 of 4 runs (not decontextualized), and outputs differ between runs of the same input.
+
+Step 4.3 changes (462 tests: 51 new; mypy strict clean on 51 source files, ruff clean, coverage 99%; 16 deliberate bugs injected one at a time, all caught):
+- `evidence/numbers.py` (new, pure): `extract_numbers`, `strip_dates`, `ungrounded_numbers(claim_text, source_text)`; see section 5.13. A03 drops a claim as `number_not_in_quote` when a digit number in its text is not in the quoted article span.
+- `evidence/quotes.py`: `locate_quote` gained a third stage that folds typographic quotes, dashes and special spaces to ASCII (strictly 1:1 character mapping, so offsets stay valid) before the exact and whitespace-flexible match. `verify_quote` is unchanged and still strictly exact.
+- A03: output gained `reanchored_details` (the claim, the model's quote and the article sentence it was anchored to) and `DroppedClaim.detail`; `reanchored` now counts only claims that were kept (previously it also counted re-anchored claims that were later dropped). `ClaimExtractionInput.prompt_version` selects a template version. Agent version 0.2.0.
+- Prompt `claim_extract@2` (the new default, **unevaluated**): never convert or rescale numbers and units, resolve "they/it/the bank" to the full name, copy quotes character by character. `@1` is kept for comparison.
+- CLI: `extract --prompt-version N`, prints the prompt used; `--verbose` now also lists re-anchored claims (model quote vs anchored sentence) and the numbers that caused a `number_not_in_quote` drop.
 
 ## 3. Architecture in brief (from the blueprint)
 
@@ -87,11 +104,11 @@ meridian/
 │  │               ollama.py, openai_compat.py}
 │  ├─ prompting/   __init__, untrusted.py, registry.py
 │  ├─ agents/      __init__, base.py, a03_claim_extractor/{__init__, agent.py, schemas.py,
-│  │               impact.py, prompts/claim_extract@1.j2}
+│  │               impact.py, prompts/{claim_extract@1.j2, claim_extract@2.j2}}
 │  ├─ schemas/     __init__, common.py, claims.py, evidence.py, verification.py,
 │  │               agents.py, events.py, articles.py
 │  ├─ verification/__init__, policy.py, strength.py, decision.py, aggregation.py
-│  ├─ evidence/    __init__, quotes.py, lineage.py
+│  ├─ evidence/    __init__, quotes.py, numbers.py, lineage.py
 │  ├─ synthesis/   __init__, assembly.py
 │  └─ cli/         __init__, try_extractor.py   (manual live check; nothing may import it)
 └─ tests/
@@ -99,19 +116,19 @@ meridian/
    └─ unit/
       ├─ core/          test_ids.py (7), test_clock.py (3), test_budget.py (21)
       ├─ models/        test_json_output.py (15), test_retry_circuit.py (11), test_adapters.py (6),
-      │                 test_router.py (25), test_http_errors.py (22), test_ollama.py (22),
-      │                 test_openai_compat.py (18), test_config.py (17)
+      │                 test_router.py (28), test_http_errors.py (22), test_ollama.py (28),
+      │                 test_openai_compat.py (18), test_config.py (18)
       ├─ prompting/     test_untrusted.py (7), test_registry.py (14)
-      ├─ agents/        test_base.py (9), test_claim_extractor.py (23)
-      ├─ cli/           test_try_extractor.py (8)
+      ├─ agents/        test_base.py (9), test_claim_extractor.py (38)
+      ├─ cli/           test_try_extractor.py (22)
       ├─ schemas/       test_schemas.py (18)
       ├─ verification/  test_policy.py (8), test_strength.py (11), test_decision.py (25),
       │                 test_aggregation.py (21), test_properties.py (7)
-      ├─ evidence/      test_quotes.py (13), test_lineage.py (23)
+      ├─ evidence/      test_quotes.py (27), test_numbers.py (30), test_lineage.py (23)
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (12)
 ```
-Totals: 411 tests across 26 test files; 50 Python source files plus one prompt template.
+Totals: 462 tests across 27 test files; 51 Python source files plus two prompt templates.
 
 ### 4.2 Module reference
 
@@ -136,9 +153,9 @@ Totals: 411 tests across 26 test files; 50 Python source files plus one prompt t
 - `decision.py`: `decide(features, policy) -> Decision(label, rule_id, reason)`; see section 5.2.
 - `aggregation.py`: `aggregate_compound(labels)`; see section 5.3.
 
-**`meridian.evidence.quotes`** (also in package `meridian.evidence`, together with `lineage.py`, section 5.4)
-- `normalize_text` (Unicode NFC only), `sha256_text`, `verify_quote(snapshot, excerpt, start, end) -> QuoteCheck`, `locate_quote(snapshot, excerpt) -> (start, end) | None`.
-- Convention: snapshots are stored NFC-normalized by the future extractor (S03), so offsets are stable. `verify_quote` requires `snapshot[start:end]` to equal the excerpt exactly after NFC; there is no fuzzy matching. `locate_quote` tries an exact match, then a whitespace-flexible match (line wraps), and returns offsets into the original text.
+**`meridian.evidence.quotes`** and **`meridian.evidence.numbers`** (also in package `meridian.evidence`, together with `lineage.py`, section 5.4; numbers: section 5.13)
+- `normalize_text` (Unicode NFC only), `sha256_text`, `verify_quote(snapshot, excerpt, start, end) -> QuoteCheck`, `locate_quote(snapshot, excerpt) -> (start, end) | None`, `fold_typography(text)` (same-length ASCII folding), `sentence_spans`, `anchor_to_sentence`.
+- Convention: snapshots are stored NFC-normalized by the future extractor (S03), so offsets are stable. `verify_quote` requires `snapshot[start:end]` to equal the excerpt exactly after NFC; there is no fuzzy matching. `locate_quote` tries an exact match, then a whitespace-flexible match (line wraps), then both again after folding typographic quotes, dashes and special spaces to ASCII on both sides; it returns offsets into the original text, so the text at the span is always verbatim.
 
 **`meridian.synthesis.assembly`** (pure glue for the future Verdict Synthesizer A10; may import `evidence`, `verification`, `schemas`, `core`)
 - `EvidenceRecord` (evidence id, `SourceDocument`, stance, directness, reliability, temporal relevance, stance quality, `quote_verified`) and `assess_claim(records, coverage=..., impact=..., needs_context=..., temporal_flags=..., scope_mismatch=..., adversarial=..., policy=..., lineage_policy=...) -> ClaimAssessment` (label, rule id, reason, strength, features, lineage, counted and excluded evidence ids). See section 5.6.
@@ -162,7 +179,7 @@ Totals: 411 tests across 26 test files; 50 Python source files plus one prompt t
 
 **`meridian.agents`** (may import models, prompting, evidence, verification, synthesis, schemas, core)
 - `base.py`: `AgentContext` (router, prompts, governor, clock, id factory), `AgentOutput`, `AgentOutcome`, `BaseAgent` with `run` (abstract) and `execute` (wraps `run`; see section 5.9).
-- `a03_claim_extractor/`: `ClaimExtractorAgent` (agent id `A03`, `quarantined = True`), its input/output models, a placeholder impact heuristic and the prompt `claim_extract@1`. See section 5.10.
+- `a03_claim_extractor/`: `ClaimExtractorAgent` (agent id `A03`, version 0.2.0, `quarantined = True`), its input/output models, a placeholder impact heuristic and the prompts `claim_extract@1` and `@2`. See section 5.10.
 
 ## 5. Core algorithms (exact behaviour)
 
@@ -263,7 +280,7 @@ Order of behaviour:
 
 ### 5.10 A03 Claim Extractor (`agents/a03_claim_extractor/`)
 
-Flow: render `claim_extract@1` (article wrapped as untrusted data in the user part only; article date and claim limit in the system part) then `router.complete(role="claim_extract", schema=ExtractedClaims, max_tokens=3000)` then deterministic post-checks. The model's output is never trusted. A model-proposed claim survives only if: its text (whitespace-normalized) is 10 to 600 characters; it is not a case-insensitive duplicate; and its `original_quote` is found in the article (`locate_quote`: exact, then whitespace-flexible), which sets `original_span`. Surviving claims beyond `max_claims` are counted as `over_limit`. Dropped counts are returned in `output.dropped` and as warnings; repairs are reported as a warning. Non-verifiable claims (opinion, prediction) are kept with a reason (default "not verifiable"). Reference-period strings are parsed as ISO dates (date-only values become UTC); unparseable or reversed periods are ignored, not fatal. Claim ids come from `ctx.new_id` (UUIDv7 by default). Impact uses a **placeholder** heuristic (`impact.py`: high-impact keywords such as election or vaccine give HIGH; statistic, causal, quote, attribution give MEDIUM; else LOW) until the real `impact_policy.yaml` exists. Check-worthiness is the model's self-reported value for now (the blueprint wants a rule-derived ensemble). Prompt version note: the blueprint's `claim_extract@3` is an aspiration; the implemented prompt is `@1`.
+Flow: render `claim_extract@1` (article wrapped as untrusted data in the user part only; article date and claim limit in the system part) then `router.complete(role="claim_extract", schema=ExtractedClaims, max_tokens=3000)` then deterministic post-checks. The model's output is never trusted. A model-proposed claim survives only if: its text (whitespace-normalized) is 10 to 600 characters; it is not a case-insensitive duplicate; its `original_quote` is found in the article (`locate_quote`: exact, whitespace-flexible, typography-folded; else `anchor_to_sentence`), which sets `original_span`; and every digit number in its text also occurs in the text of that span (`ungrounded_numbers`, section 5.13; drop reason `number_not_in_quote`, with the offending numbers in `DroppedClaim.detail`). `reanchored_details` lists, for each KEPT claim whose quote was not found by `locate_quote`, the model's quote and the sentence it was anchored to. Surviving claims beyond `max_claims` are counted as `over_limit`. Dropped counts are returned in `output.dropped` and as warnings; repairs are reported as a warning. Non-verifiable claims (opinion, prediction) are kept with a reason (default "not verifiable"). Reference-period strings are parsed as ISO dates (date-only values become UTC); unparseable or reversed periods are ignored, not fatal. Claim ids come from `ctx.new_id` (UUIDv7 by default). Impact uses a **placeholder** heuristic (`impact.py`: high-impact keywords such as election or vaccine give HIGH; statistic, causal, quote, attribution give MEDIUM; else LOW) until the real `impact_policy.yaml` exists. Check-worthiness is the model's self-reported value for now (the blueprint wants a rule-derived ensemble). Prompt version note: the blueprint's `claim_extract@3` is an aspiration; implemented prompts are `@1` and `@2` (`@2` is the default since Step 4.3 and is unevaluated; select with `ClaimExtractionInput.prompt_version` or `extract --prompt-version N`).
 
 ### 5.11 Real adapters, HTTP error mapping and model config (`models/adapters/`, `models/config.py`)
 
@@ -275,7 +292,18 @@ Flow: render `claim_extract@1` (article wrapped as untrusted data in the user pa
 
 ### 5.12 Live-check CLI (`cli/try_extractor.py`)
 
-`python -m meridian.cli.try_extractor ping [--config PATH] [--profile standard] [--record FILE] [--role claim_extract]` sends one tiny structured request (`{"ok": true}`) and prints model, wall time, tokens in/out, approximate tokens per second, repairs, failovers. `extract [--article FILE] [--max-claims N] [--json]` runs A03 on a built-in **synthetic** sample (or a UTF-8 file) and prints each claim with its type, impact, verifiability and the verbatim quote span, then warnings (dropped claims, repairs) and usage. `--record FILE` appends every raw model response to a JSONL file for offline replay tests. Exit codes: 0 success, 1 failure (the failure code, message and a plain-language hint such as "start `ollama serve`" or "raise `timeout_s`"), 2 configuration or input problem. The default budget profile is `standard` (600 s deadline) because the `lightweight` 120 s deadline is too short for slow local models. Output is forced to UTF-8 so Windows consoles do not crash on non-ASCII text.
+`python -m meridian.cli.try_extractor ping [--config PATH] [--profile standard] [--record FILE] [--role claim_extract]` sends one tiny structured request (`{"ok": true}`) and prints model, wall time, tokens in/out, approximate tokens per second, repairs, failovers. `extract [--article FILE] [--max-claims N] [--prompt-version N] [--verbose] [--json]` runs A03 on a built-in **synthetic** sample (or a UTF-8 file) and prints the prompt used, each claim with its type, impact, verifiability and the verbatim quote span, then warnings (dropped claims, repairs) and usage. With `--verbose` it also lists dropped claims (reason, claim, the model's quote, extra detail such as the ungrounded numbers) and re-anchored claims (the model's quote versus the sentence it was anchored to). `--record FILE` appends every raw model response to a JSONL file for offline replay tests. Exit codes: 0 success, 1 failure (the failure code, message and a plain-language hint such as "start `ollama serve`" or "raise `timeout_s`"), 2 configuration or input problem. The default budget profile is `standard` (600 s deadline) because the `lightweight` 120 s deadline is too short for slow local models. Output is forced to UTF-8 so Windows consoles do not crash on non-ASCII text.
+
+### 5.13 Number grounding (`evidence/numbers.py`)
+
+Purpose: a claim may not contain a figure that its quoted source does not contain (real defect: "25 basis points" became "2.5 percentage points" while the quote stayed correct).
+
+`ungrounded_numbers(claim_text, source_text)` returns the digit numbers of the claim that are absent from the source, in order of first appearance, without duplicates.
+1. Dates are removed from the CLAIM first (`strip_dates`): ISO dates, "10 November 2026", "November 10, 2026", "10th of November", "October 2026", abbreviated months (capitalized), and bare years 1900 to 2100. Reason: the extraction prompt converts relative dates ("Tuesday") into absolute ones, which legitimately adds numbers. Consequence: a wrong day or year is NOT caught, and a count such as "2000 troops" is treated as a year and ignored.
+2. Numbers are matched by value after canonicalisation: thousands commas removed, trailing zeros removed (`1,000` = `1000`, `4.10` = `4.1`); `25` is not `2.5`. Digits inside identifiers (`COVID19`, `Q3`) are not numbers; ordinals (`3rd`) count as `3`.
+3. The SOURCE's numbers are all its digit numbers (with and without dates stripped) plus the number words `zero` to `twenty` (a claim writing "3" is grounded by a source saying "three"). Number words in the CLAIM are never checked (words like "one" are too ambiguous).
+4. A03 grounds against the text of the quoted span only, not the whole article, so a figure borrowed from another sentence is dropped (re-anchored spans are the whole sentence).
+Known limits: unit conversion ("25 basis points" = "0.25 percent") and magnitude words ("2 million" vs "2,000,000") are not understood and count as ungrounded (a visible false drop, never a silent pass); the check proves a number is present, not that the phrase refers to the right figure when the span holds several.
 
 ## 6. Invariants the tests protect
 
@@ -297,6 +325,8 @@ Flow: render `claim_extract@1` (article wrapped as untrusted data in the user pa
 16. A03: invented claims (quote not in the article) are removed even if a model is "fooled" by injected instructions; spans always point at the verbatim quote; expected failures become structured failed results.
 17. Adapters: the JSON schema reaches the server as `format`; the per-request timeout overrides the adapter default; 429 and 5xx are retryable and 401/403/400 are not; the API key never appears in error messages or `repr`; reasoning blocks never contaminate parsing; the HTTP library is confined to `models/adapters/`; nothing outside `cli/` imports `cli`; real-socket tests cover success, HTTP errors, timeouts and refused connections.
 18. Config: unknown keys, unknown providers, empty chains and missing API-key variables are clear `ConfigError`s; the shipped `config/models.yaml` always loads and builds without secrets; failover from a failing local provider to a hosted one works through config (simulated).
+19. Number grounding: the observed defect (25 bp to 2.5 pp) is a regression test; equal numbers in different notation match, different numbers never do; dates from date conversion are exempt but never hide a neighbouring wrong figure; a text is always grounded against itself and results are unique (hypothesis); A03 grounds against the quoted span, not the article; a dropped bad-number claim does not block a later correct duplicate.
+20. Quote location: typographic differences are tolerated by `locate_quote` only through a same-length fold (offsets valid, returned text verbatim); different words never match through the fold; `verify_quote` stays strictly exact. `reanchored` counts only kept claims and equals the length of `reanchored_details`. Prompt versions: both render, the untrusted article (with a canary) never reaches the system part, an unknown version is a structured failure, and the CLI rejects it with exit code 2.
 
 ## 7. Differences from the blueprint (decisions made while building)
 
@@ -310,6 +340,7 @@ Flow: render `claim_extract@1` (article wrapped as untrusted data in the user pa
 | `CompletionRequest.timeout_s` default `None` | 60 s default in router | `None` = adapter's own timeout | local CPU models need minutes; timeouts are per provider in the config |
 | Config builder in `models/config.py`, httpx only in `models/adapters/` | not specified | as stated, with an architecture test | keeps HTTP details out of the router |
 | CLI under `meridian.cli` run with `python -m` | blueprint lists a Typer CLI | plain `argparse` module, no new dependency | enough for manual checks; a full CLI can come later |
+| Default prompt is `claim_extract@2` (unevaluated) | blueprint draft is `@3` | `@2` targets defects seen in real runs; `@1` kept for A/B comparison via `--prompt-version 1` | 
 | Prompt files named `@1` | blueprint examples show `claim_extract@3` | implemented version is `claim_extract@1` | versions start at 1 for the first real implementation |
 | Prompt registry lives in `meridian.prompting`; templates sit next to their agent | blueprint put all prompts under each agent | registry is a shared package, templates stay in `agents/<agent>/prompts/` | one loader, per-agent ownership of prompts |
 | Jinja2 dependency added | blueprint listed Jinja2 | added to `pyproject.toml` (`jinja2>=3.1`) | needs `pip install -e ".[dev]"` again |
@@ -341,7 +372,7 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1   |  macOS/Linux: source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
-pytest                         # expect: 411 passed
+pytest                         # expect: 462 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -352,7 +383,8 @@ Optional live check against a local model (needs Ollama installed and a model pu
 ```bash
 python -m meridian.cli.try_extractor diagnose   # which settings work with your model (several real calls)
 python -m meridian.cli.try_extractor ping       # first call loads the model; run it 3 times
-python -m meridian.cli.try_extractor extract    # A03 on a synthetic sample; add --record golden.jsonl
+python -m meridian.cli.try_extractor extract --verbose   # A03 on a synthetic sample; add --record golden.jsonl
+python -m meridian.cli.try_extractor extract --verbose --prompt-version 1   # compare with the older prompt
 ```
 
 ## 10. Known limitations and open items
@@ -365,8 +397,9 @@ python -m meridian.cli.try_extractor extract    # A03 on a synthetic sample; add
 - All thresholds are untested defaults, not tuned values. No benchmark has been run; no performance claim is made anywhere.
 - Quote verification assumes snapshots are NFC-normalized at storage time; that contract is not enforced until S03 exists.
 - The blueprint's Phase 0 re-verification checklist (versions, licences, model benchmarks, search-provider terms) has not been performed. Dependency pins in `pyproject.toml` are minimum versions only.
-- Owner-machine test results for Step 2 are pending.
 - The Budget Governor is wired to the router and agents but no orchestrator exists yet; its profile numbers are unvalidated design defaults.
+- **Number grounding is conservative and partial** (section 5.13): wrong years or days, unit conversions and magnitude words are not handled; whether `number_not_in_quote` fires too often on real articles is unmeasured.
+- The cause of the one re-anchored claim per run seen on 2026-12-02 is unknown until `extract --verbose` (Step 4.3) is run; pronouns left in claim texts ("they") are not detected by any check; prompt `@2` is unevaluated.
 - **Only one real model has been tried** (`qwen3:4b` through Ollama 0.40.16 on the owner's machine, one `extract` run on one synthetic article). Quality across articles, other models (e.g. `gemma3:4b`, already downloaded by the owner), the OpenAI-compatible adapter against a real server, and long articles are all untested. Speed is about 7 output tokens/s on the owner's CPU, so extracting one short article takes over a minute.
 - Only non-streaming completions are supported; there is no connection pooling tuning, no streaming and no tool-calling support in the adapters.
 - Hosted-provider support is generic (OpenAI-compatible); provider-specific features (rate-limit headers other than `Retry-After` seconds, vendor error codes) are not handled.
@@ -375,22 +408,26 @@ python -m meridian.cli.try_extractor extract    # A03 on a synthetic sample; add
 - Circuit-breaker and router state live in process memory only (no sharing across workers).
 - Agents are not persisted: no database rows, idempotency keys or message log yet.
 
-## 11. Recommended next step (Step 5)
+## 11. Recommended next step (Step 5, split into small slices)
 
-First ask the owner to confirm `411 passed` and to run `extract --verbose` three to five times (and optionally repeat with `gemma3:4b`), then record the drop and re-anchor rates in `docs/research/model_bench.md`. If the headline claim is still often lost or invented claims get through, tune the prompt (version 2) before building on A03.
+First ask the owner to confirm `462 passed` and to run `extract --verbose` 3 to 5 times with the default prompt (`@2`) and 3 to 5 times with `--prompt-version 1`, then record the results in `docs/research/model_bench.md` (what to record is listed there). Do not block on this: A03 is good enough to build on, and the number check protects the claim text.
 
-Then choose one:
+Then build the retrieval side in slices, each shipped as a full zip with tests and no internet in the default test run:
 
-**5a. Retrieval tools and the evidence agents (recommended; no database or Docker needed).** The verification pipeline still lacks evidence. Build, in memory first: the unified `Tool` interface with permission checks; the Fetch Gateway (SSRF guard that blocks private/loopback/link-local addresses and re-checks every redirect, response size and content-type limits, robots.txt handling, per-domain rate limits) with a thorough adversarial test suite using a local fake server; a search-provider abstraction with one adapter chosen by the owner (open decision D1; a free option such as a self-hosted metasearch or a news API key) behind the same HTTP mapping used for models; page text extraction (trafilatura or similar) with NFC normalization and snapshot hashing so quote verification works; the quarantined reader and **A05 Evidence Analyst** (stance, verbatim quote, directness, with the existing `verify_quote` as a hard filter); then a minimal **A04 Research Agent** loop with the Budget Governor and adaptive stopping. Everything tested with recorded fixtures; no internet in the default test run.
+- **Step 5.1 Fetch Gateway (recommended next).** The SSRF-safe HTTP fetcher every tool must use: reject non-http(s) schemes, credentials in URLs, private/loopback/link-local/multicast/metadata addresses (IPv4 and IPv6, including IPv4-mapped IPv6 and DNS names that resolve to them), re-validate every redirect hop (cap the number of hops), pin the resolved IP for the connection (DNS rebinding), response size and content-type limits, timeouts, robots.txt handling and per-domain rate limiting. Adversarial tests against a local fake server and a mock transport. Pure policy logic in a separate module so it can be tested without sockets.
+- **Step 5.2 Search provider abstraction** with one adapter behind the same HTTP error mapping as the model adapters (open decision D1: the owner chooses a provider; ask for it at that point; a free or self-hosted option is preferred).
+- **Step 5.3 Page extraction and snapshots** (trafilatura or similar), NFC normalization, sha256 snapshot hashing, snapshot store interface (in-memory and file system implementations).
+- **Step 5.4 Quarantined reader and A05 Evidence Analyst** (stance, verbatim quote, directness; `verify_quote` as a hard filter; number grounding for statistic claims).
+- **Step 5.5 Minimal A04 Research Agent** loop with the Budget Governor and adaptive stopping.
 
-**5b. Database and queue skeleton** (blueprint Phase 2): Docker Compose with Postgres and pgvector, Alembic baseline from `docs/blueprint/DATA_AND_DATABASE_DESIGN.md`, repositories, SKIP LOCKED task queue and outbox, LangGraph hello-graph with a Postgres checkpointer and a kill-and-resume test. On Windows this needs Docker Desktop (WSL2), which may be friction on a 16 GB laptop; do it when the owner is ready.
+Alternative path (blueprint Phase 2, "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph. On Windows this needs Docker Desktop (WSL2), which may be friction on a 16 GB laptop; do it when the owner is ready.
 
 After either, the blueprint order continues: persistence, ingestion (Phase 3), remaining Phase 6 agents (A06, A09, A10 around the existing pure logic), the editorial plane, then evaluation.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 4.2 `pytest` output (expected `411 passed`; no new dependencies) and resolve any failures first. Steps 1 to 4 are confirmed green on their machine. Then ask for several `extract --verbose` outputs.
-   (The owner already ran `diagnose`, `ping` and `extract` once; results are in section 2.1.)
+1. Ask the owner for the Step 4.3 `pytest` output (expected `462 passed`; no new dependencies, no reinstall needed) and resolve any failures first. Steps 1 to 4.2 are confirmed green on their machine (section 2.2). Ask for `extract --verbose` outputs with prompt `@2` and `--prompt-version 1` when convenient, but do not block on them.
+   (Live results so far: sections 2.1 and 2.2 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.
 4. After the owner confirms green tests, update this file: status table, module reference, invariants, deviations, limitations and next step.

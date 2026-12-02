@@ -312,3 +312,57 @@ def test_diagnose_prefers_the_fast_setting_even_when_the_default_is_also_valid(
     recommended = text.split("Recommended settings")[1]
     assert "think: false" in recommended and "json_mode: schema" in recommended
     assert "differ a lot in speed" in text
+
+
+def test_extract_verbose_explains_reanchored_and_number_drops(tmp_path: Path) -> None:
+    distorted = {
+        "text": "The Northern Reserve Bank raised its interest rate by 2.5 percentage points.",
+        "original_quote": "raised its benchmark interest rate by 25 basis points on Tuesday",
+        "claim_type": "event",
+        "check_worthiness": 0.9,
+        "verifiable": True,
+    }
+    paraphrased = {
+        "text": "Inflation reached 4.1 percent in October.",
+        "original_quote": "Inflation hit 4.1 percent in October the finance ministry said",
+        "claim_type": "statistic",
+        "check_worthiness": 0.8,
+        "verifiable": True,
+    }
+    body = reply(json.dumps({"claims": [distorted, paraphrased]}))
+    handler = lambda r: httpx.Response(200, json=body)  # noqa: E731
+    code, text = run(["extract", "--config", config_file(tmp_path), "--verbose"], handler)
+    assert code == 0
+    assert "[number_not_in_quote]" in text and "numbers not found in the quoted text: 2.5" in text
+    assert "Re-anchored claims" in text
+    assert "model's quote: 'Inflation hit 4.1 percent in October the finance ministry said'" in text
+    assert (
+        "anchored to:   'Inflation reached 4.1 percent in October, the finance ministry said"
+        in text
+    )
+    quiet_code, quiet = run(["extract", "--config", config_file(tmp_path)], handler)
+    assert quiet_code == 0 and "Re-anchored claims" not in quiet
+
+
+def test_extract_prompt_version_flag_is_applied_and_reported(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content)["messages"][0]["content"])
+        return httpx.Response(200, json=reply(claims_json()))
+
+    code, text = run(["extract", "--config", config_file(tmp_path)], handler)
+    code_v1, text_v1 = run(
+        ["extract", "--config", config_file(tmp_path), "--prompt-version", "1"], handler
+    )
+    assert code == code_v1 == 0
+    assert "Prompt: claim_extract@2" in text and "Prompt: claim_extract@1" in text_v1
+    assert "NUMBERS AND UNITS" in seen[0] and "NUMBERS AND UNITS" not in seen[1]
+
+
+def test_extract_unknown_prompt_version_is_a_clear_configuration_error(tmp_path: Path) -> None:
+    handler = lambda r: httpx.Response(500)  # noqa: E731  (must not be called)
+    code, text = run(
+        ["extract", "--config", config_file(tmp_path), "--prompt-version", "42"], handler
+    )
+    assert code == 2 and "Prompt problem" in text and "version 42" in text

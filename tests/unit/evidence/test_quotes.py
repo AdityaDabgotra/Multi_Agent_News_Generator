@@ -147,3 +147,43 @@ def test_anchor_is_case_and_punctuation_insensitive() -> None:
 
     span = anchor_to_sentence(ARTICLE, "THE COMMITTEE WILL MEET AGAIN!!")
     assert span is not None and ARTICLE[span[0] : span[1]] == "The committee will meet again."
+
+
+CURLY = (
+    "The bank\u2019s governor told reporters, \u201cWe acted decisively \u2013 for stability.\u201d"
+)
+
+
+@pytest.mark.parametrize(
+    "excerpt",
+    [
+        "The bank's governor told reporters",  # straight apostrophe vs typographic
+        '"We acted decisively - for stability."',  # straight quotes and hyphen vs typographic
+        "bank\u2019s governor",  # exact typographic form still matches
+    ],
+)
+def test_locate_tolerates_typographic_quote_differences(excerpt: str) -> None:
+    span = locate_quote(CURLY, excerpt)
+    assert span is not None
+    assert span[1] - span[0] == len(excerpt)  # 1:1 folding keeps lengths and offsets valid
+
+
+def test_typographic_match_returns_verbatim_article_text_not_the_model_variant() -> None:
+    span = locate_quote(CURLY, "The bank's governor")
+    assert span is not None and CURLY[span[0] : span[1]] == "The bank\u2019s governor"
+
+
+def test_typographic_fold_still_combines_with_whitespace_flexibility() -> None:
+    text = "He said:\u00a0\u201cwe\nwill act\u201d"
+    span = locate_quote(text, '"we will act"')
+    assert span is not None and text[span[0] : span[1]] == "\u201cwe\nwill act\u201d"
+
+
+def test_typographic_fold_does_not_make_different_words_match() -> None:
+    assert locate_quote(CURLY, "The bank's governor told journalists") is None
+
+
+def test_verify_quote_stays_strict_about_typography() -> None:
+    start = CURLY.index("bank")
+    assert not verify_quote(CURLY, "bank's", start, start + 6).ok
+    assert verify_quote(CURLY, "bank\u2019s", start, start + 6).ok

@@ -9,6 +9,7 @@ from meridian.agents.a03_claim_extractor.schemas import (
     DroppedClaim,
     ExtractedClaims,
     RawClaim,
+    ReanchoredClaim,
 )
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
@@ -21,4 +22,5 @@ __all__ = [
     "DroppedClaim",
     "ExtractedClaims",
     "RawClaim",
+    "ReanchoredClaim",
 ]

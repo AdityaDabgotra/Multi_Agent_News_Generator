@@ -1,6 +1,6 @@
 # Model benchmark notes (to be filled in by running real measurements)
 
-**Status: one real observation recorded (see below); no speed measurements yet.** Do not copy numbers from the internet into the
+**Status: real observations recorded for `qwen3:4b` (single-run diagnostics on 2026-12-01 and four repeat `extract` runs on 2026-12-02); no other model measured yet.** Do not copy numbers from the internet into the
 "measured" columns; only record what you ran on your own machine. Blueprint section 8 requires
 that local throughput is measured, not assumed.
 
@@ -21,9 +21,9 @@ that local throughput is measured, not assumed.
 
 | Item | Value |
 |---|---|
-| CPU / GPU | (fill in) |
-| RAM | (fill in) |
-| OS, Python, Ollama version | (fill in) |
+| CPU / GPU | Intel Core i5 (12th gen) / Intel Iris Xe integrated graphics, no dedicated NVIDIA GPU (CPU-only inference); as stated by the owner |
+| RAM | 16 GB (as stated by the owner; RAM use while a model is loaded not yet recorded) |
+| OS, Python, Ollama version | Windows, Python 3.13.5, Ollama 0.40.16 |
 
 ## Real observations so far (all from the owner's machine, Windows, Python 3.13.5)
 
@@ -60,16 +60,32 @@ can be observed. Also noted: the model labelled "The committee will meet again i
 verifiable event although it concerns the future (acceptable for a scheduled meeting, but worth
 watching).
 
-**To do:** re-run `extract --verbose` 3 to 5 times with the new version and record how often the
-headline claim is kept, how many claims are re-anchored, and the wall time. Then repeat with
-`gemma3:4b` (a non-thinking model already downloaded; change the model name and, if Ollama rejects
-`think`, remove that line) and compare speed and drop rates.
+**`extract --verbose` repeat runs (2026-12-02; `qwen3:4b`, `think: false`, `json_mode: schema`, prompt `claim_extract@1`, Step 4.2 code, built-in synthetic sample; owner's machine):**
+
+| Run | Wall time (s) | Tokens in/out | Kept / dropped | Non-verifiable | Re-anchored warning | Headline claim (25 bp) kept | Problems seen |
+|---|---|---|---|---|---|---|---|
+| 1 | 95.6 | 602 / 605 | 5 / 0 | 1 | yes (1 claim) | yes | claim 4 kept the pronoun: "...stated that **they** acted decisively..." (not decontextualized) |
+| 2 | 77.4 | 605 / 597 | 5 / 0 | 1 | yes (1 claim) | yes | same pronoun problem in claim 4 |
+| 3 | 92.9 | 605 / 615 | 5 / 0 | 1 | yes (1 claim) | yes | same pronoun problem in claim 4; claim 5 became a `prediction` about December |
+| 4 | 77.8 | 603 / 602 | 5 / 0 | 1 | yes (1 claim) | yes, **but the claim text said "2.5 percentage points" instead of the article's "25 basis points"** | distorted number passed every check that existed at the time |
+
+Reading of these runs (no more than the data supports):
+
+- The Step 4.2 anchoring fix works for the case it targeted: the headline claim was kept in 4 of 4 runs (it was lost in the first run before the fix).
+- Outputs differ between runs of the same input, even with temperature 0 in the request (claim 4's quote, claim 5's type, the wording of claim texts all changed). Treat single runs as anecdotes; compare prompts over several runs.
+- One of four runs produced a claim whose number was wrong while its quote was correct. The quote check cannot see that. Step 4.3 added a number-grounding check (`evidence/numbers.py`) for this exact case.
+- Every run reported exactly one re-anchored claim. The CLI at that time printed the matched article sentence, not what the model had written, so which claim was re-anchored and why could not be determined from these logs. Step 4.3 adds `reanchored_details` (shown by `extract --verbose`) to answer this. Typographic quotes are NOT the explanation for this sample (it uses straight quotes).
+- Speed: about 6.3 to 7.7 output tokens/s end to end (605 output tokens in 77 to 96 s). One short article takes more than a minute on this CPU.
+- Not yet recorded: RAM while loaded, quantization, `gemma3:4b` comparison, results on real articles.
+
+**To do:** (1) run `python -m meridian.cli.try_extractor extract --verbose` 3 to 5 times with the Step 4.3 code and prompt `claim_extract@2`, then 3 to 5 times with `--prompt-version 1`, and record per run: wall time, claims kept/dropped, drop reasons (especially `number_not_in_quote`), the re-anchored details, pronouns left in claim texts. (2) Repeat with `gemma3:4b` (non-thinking; if Ollama rejects `think`, remove that line from `config/models.yaml`). (3) Note RAM in Task Manager while the model is loaded.
 
 ## Results table
 
 | Date | Model (exact tag) | Quantization | `ping` tokens/s (run 2-3) | `ping` repairs | `extract` wall time (s) | Claims kept / dropped | Invented claims dropped | Repairs needed (5 runs) | RAM while loaded | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-01 | qwen3:4b | (not recorded) | ~6.7 (single run) | 0 | 81.3 (1 run) | 4 / 1 | n/a (1 dropped, not inspected) | 0 (1 run) | (not recorded) | `think: false`; headline claim lost before Step 4.2 |
+| 2026-12-02 | qwen3:4b | (not recorded) | 6.3 to 7.7 (extract, 4 runs, includes everything) | not measured | 77.4 to 95.6 (4 runs) | 5 / 0 in every run | 0 dropped; 1 of 4 runs had a distorted number in an accepted claim | 0 (4 runs) | (not recorded) | prompt v1, Step 4.2 code; 1 re-anchored claim per run (cause unknown); pronoun left in a claim in 3 of 4 runs |
 | | | | | | | | | | | |
 
 ## What to look at

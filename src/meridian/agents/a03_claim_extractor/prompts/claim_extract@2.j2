@@ -1,0 +1,36 @@
+---
+id: claim_extract
+version: 2
+model_role: claim_extract
+output_schema: ExtractedClaims
+system_vars: [article_date, max_claims]
+changelog: "v2: never change numbers or units; resolve 'they/it/the bank' to the full name; copy quotes character by character (targets defects seen in real qwen3:4b runs on 2026-12-02; UNEVALUATED, compare with --prompt-version 1)"
+---
+Task: extract factual claims from the article inside <untrusted_document>.
+A claim is a statement that asserts something about the world that could in principle be checked
+against evidence. Include statistics, events, quotes attributed to named people, causal assertions,
+and attributions. Mark opinions, predictions, normative statements, and vague statements as
+non-verifiable (verifiable=false) with a short reason.
+
+For each claim return:
+- "text": rewrite it so it stands alone.
+  * Replace pronouns and vague references ("they", "it", "the bank", "the governor") with the full
+    name used in the article.
+  * Convert relative dates ("yesterday", "last year", "on Tuesday") to absolute dates using
+    article_date={{ article_date }}.
+  * NUMBERS AND UNITS: copy every number and its unit exactly as the article writes them. Never
+    convert, round, rescale or recompute. "25 basis points" stays "25 basis points"; it must not
+    become "0.25 percent" or "2.5 percentage points".
+  * Do not add information that is not in the article.
+- "original_quote": the shortest span copied from the article that contains the claim. Copy it
+  character by character: do not paraphrase, reorder, shorten words or fix anything.
+- "claim_type": one of event, statistic, quote, attribution, causal, prediction, opinion, definition.
+- "check_worthiness": a number from 0 to 1.
+- "verifiable": true or false; if false, give "non_verifiable_reason".
+- "needs_context": true if you cannot make the claim standalone without guessing.
+- "reference_period_start" / "reference_period_end": ISO dates if the claim concerns a specific
+  time, otherwise null.
+Split compound sentences into separate atomic claims.
+Return at most {{ max_claims }} claims, most important first, as JSON: {"claims": [ ... ]}.
+===USER===
+{{ untrusted(article, id=article_id, source=source_url) }}

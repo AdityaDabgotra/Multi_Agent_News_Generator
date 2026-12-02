@@ -39,24 +39,60 @@ def verify_quote(snapshot_text: str, excerpt: str, start: int, end: int) -> Quot
     return QuoteCheck(True, "verbatim match")
 
 
-def locate_quote(snapshot_text: str, excerpt: str) -> tuple[int, int] | None:
-    """Find an excerpt in a snapshot. Exact match first; then whitespace-flexible match.
+# Typographic variants that models and article text routinely disagree on. Every entry maps ONE
+# character to ONE character, so folding never changes string length and offsets stay valid.
+_FOLD = str.maketrans(
+    {
+        "\u2018": "'",  # left single quotation mark
+        "\u2019": "'",  # right single quotation mark / typographic apostrophe
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u201c": '"',  # left double quotation mark
+        "\u201d": '"',  # right double quotation mark
+        "\u201e": '"',
+        "\u2010": "-",  # hyphen
+        "\u2011": "-",  # non-breaking hyphen
+        "\u2013": "-",  # en dash
+        "\u2014": "-",  # em dash
+        "\u2212": "-",  # minus sign
+        "\u00a0": " ",  # no-break space
+        "\u2009": " ",  # thin space
+        "\u202f": " ",  # narrow no-break space
+    }
+)
 
-    Whitespace-flexible means runs of whitespace in the excerpt may match any run of whitespace
-    in the snapshot (line wraps). Returned offsets always refer to the original snapshot text.
+
+def fold_typography(text: str) -> str:
+    """Map typographic quotes, dashes and special spaces to plain ASCII (same length)."""
+    return text.translate(_FOLD)
+
+
+def _find(snapshot_text: str, needle: str) -> tuple[int, int] | None:
+    index = snapshot_text.find(needle)
+    if index >= 0:
+        return index, index + len(needle)
+    pattern = r"\s+".join(re.escape(token) for token in needle.split())
+    match = re.search(pattern, snapshot_text)
+    return None if match is None else (match.start(), match.end())
+
+
+def locate_quote(snapshot_text: str, excerpt: str) -> tuple[int, int] | None:
+    """Find an excerpt in a snapshot.
+
+    Tried in order: exact match; whitespace-flexible match (runs of whitespace in the excerpt may
+    match any run of whitespace in the snapshot, e.g. line wraps); then the same two after folding
+    typographic quotes, dashes and special spaces to ASCII on both sides (a model typing ``bank's``
+    for an article that says ``bank\u2019s``). Returned offsets always refer to the original
+    snapshot text, so ``snapshot_text[start:end]`` is verbatim article text. ``verify_quote`` stays
+    strictly exact; callers store the text found at the returned span, not the model's variant.
     """
     needle = excerpt.strip()
     if not needle:
         return None
-    index = snapshot_text.find(needle)
-    if index >= 0:
-        return index, index + len(needle)
-    tokens = needle.split()
-    pattern = r"\s+".join(re.escape(token) for token in tokens)
-    match = re.search(pattern, snapshot_text)
-    if match is None:
-        return None
-    return match.start(), match.end()
+    found = _find(snapshot_text, needle)
+    if found is not None:
+        return found
+    return _find(fold_typography(snapshot_text), fold_typography(needle))
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])(?P<q>[\"')\]\u201d\u2019]*)(?P<ws>\s+)")

@@ -1,4 +1,4 @@
-"""Evidence utilities: quote verification and source lineage (independence) analysis."""
+"""Evidence utilities: quote verification, number grounding and source lineage analysis."""
 
 from meridian.evidence.lineage import (
     DerivationEdge,
@@ -11,9 +11,11 @@ from meridian.evidence.lineage import (
     normalize_tokens,
     shingles,
 )
+from meridian.evidence.numbers import extract_numbers, strip_dates, ungrounded_numbers
 from meridian.evidence.quotes import (
     QuoteCheck,
     anchor_to_sentence,
+    fold_typography,
     locate_quote,
     normalize_text,
     sentence_spans,
@@ -31,11 +33,15 @@ __all__ = [
     "analyze_lineage",
     "anchor_to_sentence",
     "containment",
+    "extract_numbers",
+    "fold_typography",
     "locate_quote",
     "normalize_text",
     "normalize_tokens",
     "sentence_spans",
     "sha256_text",
     "shingles",
+    "strip_dates",
+    "ungrounded_numbers",
     "verify_quote",
 ]

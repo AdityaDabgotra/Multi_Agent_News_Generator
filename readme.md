@@ -5,14 +5,14 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 4 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
+Steps 1 to 4.3 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
 | `meridian.core` | UUIDv7 ids, clock abstraction, error types, **Budget Governor** (limits, profiles, kill switch) |
 | `meridian.schemas` | Pydantic contracts: claims, evidence, verification, agents, events, articles |
 | `meridian.verification` | Policy loader, evidence-strength maths, **verdict decision table (R1-R8)**, compound-claim aggregation |
-| `meridian.evidence` | Verbatim quote verification; **lineage / independence analysis** (origin groups, circular sourcing) |
+| `meridian.evidence` | Verbatim quote verification; **number grounding** (a claim's figures must appear in its quote); **lineage / independence analysis** (origin groups, circular sourcing) |
 | `meridian.models` | Model router (fallback chains, retries, circuit breakers, structured-output repair loop), **Ollama and OpenAI-compatible adapters**, YAML model config, fake and record/replay adapters |
 | `meridian.prompting` | Versioned prompt templates; untrusted-text wrapping (prompt-injection defence in depth) |
 | `meridian.agents` | Agent runtime contract and the first agent, A03 Claim Extractor |
@@ -39,7 +39,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 411 passed)
+pytest                 # all tests (expected: 462 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -64,5 +64,5 @@ mypy                   # strict type check of src/
    (check with `ollama list`; the default entry is only an example).
 3. `python -m meridian.cli.try_extractor diagnose` (checks the server, that the model is downloaded, and which settings work; it prints a recommended config).
    Then `python -m meridian.cli.try_extractor ping` (first call loads the model and is slow).
-4. `python -m meridian.cli.try_extractor extract --verbose` (runs the Claim Extractor on a synthetic sample and also lists any claims it dropped and why).
+4. `python -m meridian.cli.try_extractor extract --verbose` (runs the Claim Extractor on a synthetic sample and also lists any claims it dropped or re-anchored, and why). Compare prompt versions with `--prompt-version 1`.
 5. Record what you measure in `docs/research/model_bench.md`.

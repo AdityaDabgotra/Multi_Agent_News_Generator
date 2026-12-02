@@ -46,7 +46,7 @@ from meridian.models import (
     parse_structured,
 )
 from meridian.models.config import OllamaProvider
-from meridian.prompting import PromptRegistry
+from meridian.prompting import PromptError, PromptRegistry
 from meridian.schemas import AgentTask, BudgetSlice, FailureCode
 
 # SYNTHETIC sample text written for this project. It describes no real event.
@@ -111,6 +111,12 @@ def _build_parser() -> argparse.ArgumentParser:
     extract = sub.choices["extract"]
     extract.add_argument("--article", help="UTF-8 text file (default: built-in synthetic sample)")
     extract.add_argument("--max-claims", type=int, default=10)
+    extract.add_argument(
+        "--prompt-version",
+        type=int,
+        default=None,
+        help="claim_extract prompt version to use (default: newest); e.g. 1 to compare with v1",
+    )
     extract.add_argument("--json", action="store_true", help="also print claims as JSON")
     extract.add_argument(
         "--verbose", action="store_true", help="also list the claims that were dropped, and why"
@@ -183,13 +189,18 @@ async def _extract(args: argparse.Namespace, bundle: Any, out: TextIO) -> int:
         governor=BudgetGovernor(PROFILES[args.profile], name="extract", clock=clock),
         clock=clock,
     )
+    try:
+        prompt = ctx.prompts.get("claim_extract", args.prompt_version)
+    except PromptError as exc:
+        _print(out, f"Prompt problem: {exc}")
+        return 2
     now = datetime.now(UTC)
     task = AgentTask(
         task_id=uuid7(),
         investigation_id=uuid7(),
         agent_id="A03",
         agent_version=ClaimExtractorAgent.agent_version,
-        prompt_version="claim_extract@1",
+        prompt_version=prompt.prompt_id,
         objective="manual live check",
         budget=BudgetSlice(
             max_llm_calls=10, max_tokens=100_000, max_tool_calls=0, deadline=now, max_depth=1
@@ -198,7 +209,11 @@ async def _extract(args: argparse.Namespace, bundle: Any, out: TextIO) -> int:
         created_at=now,
     )
     inp = ClaimExtractionInput(
-        article_id=uuid7(), article_text=article, article_date=now, max_claims=args.max_claims
+        article_id=uuid7(),
+        article_text=article,
+        article_date=now,
+        max_claims=args.max_claims,
+        prompt_version=args.prompt_version,
     )
     started = time.perf_counter()
     outcome = await ClaimExtractorAgent().execute(task, inp, ctx)
@@ -209,6 +224,7 @@ async def _extract(args: argparse.Namespace, bundle: Any, out: TextIO) -> int:
         return _failure(out, result.error.code, result.error.message)
     assert outcome.output is not None
     _print(out, f"Article: {source} ({len(article)} characters)")
+    _print(out, f"Prompt: {prompt.prompt_id}")
     _print(out, f"Result: {result.summary}")
     for number, claim in enumerate(outcome.output.claims, start=1):
         flag = "verifiable    " if claim.verifiable else "NOT verifiable"
@@ -225,6 +241,14 @@ async def _extract(args: argparse.Namespace, bundle: Any, out: TextIO) -> int:
         for item in outcome.output.dropped_details:
             _print(out, f"  - [{item.reason}] claim: {item.text!r}")
             _print(out, f"      model's quote: {item.quote!r}")
+            if item.detail:
+                _print(out, f"      {item.detail}")
+    if args.verbose and outcome.output.reanchored_details:
+        _print(out, "Re-anchored claims (the model's quote was not an exact copy):")
+        for moved in outcome.output.reanchored_details:
+            _print(out, f"  - claim: {moved.text!r}")
+            _print(out, f"      model's quote: {moved.model_quote!r}")
+            _print(out, f"      anchored to:   {moved.anchored_to!r}")
     for warning in result.warnings:
         _print(out, f"Warning: {warning}")
     usage = result.usage

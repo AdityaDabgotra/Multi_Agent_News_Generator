@@ -35,6 +35,7 @@ class ClaimExtractionInput(MeridianModel):
     article_date: AwareDatetime
     source_url: str | None = None
     max_claims: int = Field(default=20, ge=1, le=100)
+    prompt_version: int | None = Field(default=None, ge=1)  # None = newest registered version
 
 
 class DroppedClaim(MeridianModel):
@@ -43,10 +44,20 @@ class DroppedClaim(MeridianModel):
     reason: str
     text: str
     quote: str
+    detail: str = ""  # reason-specific extra, e.g. the numbers that were not in the quote
+
+
+class ReanchoredClaim(MeridianModel):
+    """A kept claim whose quote was not an exact copy (what the model wrote vs. what we matched)."""
+
+    text: str
+    model_quote: str
+    anchored_to: str
 
 
 class ClaimExtractionOutput(MeridianModel):
     claims: list[Claim]
     dropped: dict[str, int] = Field(default_factory=dict)  # reason -> count
     dropped_details: list[DroppedClaim] = Field(default_factory=list)
-    reanchored: int = 0  # claims whose quote was not an exact copy and was anchored to a sentence
+    reanchored: int = 0  # kept claims whose quote was not an exact copy (anchored to a sentence)
+    reanchored_details: list[ReanchoredClaim] = Field(default_factory=list)
