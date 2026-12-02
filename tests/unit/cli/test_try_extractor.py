@@ -264,3 +264,51 @@ def test_diagnose_rejects_non_ollama_providers(tmp_path: Path) -> None:
     )
     code, text = run(["diagnose", "--config", str(path)], lambda r: httpx.Response(200, json={}))
     assert code == 2 and "only supports Ollama" in text
+
+
+def test_extract_verbose_lists_dropped_claims_and_reanchoring(tmp_path: Path) -> None:
+    paraphrased = {
+        "text": "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points.",
+        "original_quote": "Northern Reserve Bank raised the benchmark interest rate by 25 basis",
+        "claim_type": "event",
+        "check_worthiness": 0.9,
+        "verifiable": True,
+    }
+    invented = {
+        "text": "The governor resigned on Wednesday.",
+        "original_quote": "The governor resigned on Wednesday",
+        "claim_type": "event",
+        "check_worthiness": 0.5,
+        "verifiable": True,
+    }
+    body = reply(json.dumps({"claims": [paraphrased, invented]}))
+    handler = lambda r: httpx.Response(200, json=body)  # noqa: E731
+    quiet_code, quiet = run(["extract", "--config", config_file(tmp_path)], handler)
+    code, text = run(["extract", "--config", config_file(tmp_path), "--verbose"], handler)
+    assert code == quiet_code == 0
+    assert "Dropped claims" not in quiet and "Dropped claims" in text
+    assert "[quote_not_in_article]" in text and "The governor resigned on Wednesday." in text
+    assert "anchored to the closest article sentence" in text
+    assert "Northern Reserve Bank raised its benchmark" in text  # the rescued claim is listed
+
+
+def test_diagnose_prefers_the_fast_setting_even_when_the_default_is_also_valid(
+    tmp_path: Path,
+) -> None:
+    """Real-world case: default (thinking) was valid but ~20x slower than think=False."""
+    import time
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/version":
+            return httpx.Response(200, json={"version": "0.9.9"})
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "test-model:latest"}]})
+        if json.loads(request.content).get("think") is not False:
+            time.sleep(1.3)  # slow thinking variant, still valid JSON in the end
+        return httpx.Response(200, json=reply('{"ok": true}'))
+
+    code, text = run(["diagnose", "--config", config_file(tmp_path), "--quick"], handler)
+    assert code == 0
+    recommended = text.split("Recommended settings")[1]
+    assert "think: false" in recommended and "json_mode: schema" in recommended
+    assert "differ a lot in speed" in text

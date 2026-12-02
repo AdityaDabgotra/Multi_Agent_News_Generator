@@ -25,17 +25,52 @@ that local throughput is measured, not assumed.
 | RAM | (fill in) |
 | OS, Python, Ollama version | (fill in) |
 
-## Results (one row per model and run date)
+## Real observations so far (all from the owner's machine, Windows, Python 3.13.5)
+
+Server: Ollama reported version `0.40.16`; downloaded models: `qwen3:4b`, `qwen2.5vl:7b`,
+`dolphin-llama3:latest`, `gemma3:4b`. CPU, GPU and RAM details were not recorded: fill in the
+Machine table above.
+
+**`diagnose` with `qwen3:4b` (2026-12-01):**
+
+| json_mode | think | time | result |
+|---|---|---|---|
+| schema | not set | 21.3 s | VALID, but the server returned 711 characters of hidden "thinking" first |
+| schema | false | 1.1 s | VALID (about 20x faster) |
+| json | false | 1.1 s | VALID |
+| off | false | 35.3 s | VALID only because JSON could be extracted: the content began with reasoning prose ("Okay, the user wants me to return exactly ...") |
+
+Conclusions: (1) the earlier `ping` failure is explained: with a 50-token budget the model spent it on
+reasoning and returned no answer (confirmed by the 711-character thinking field and by the
+fix working); (2) `think: false` is essential for speed with this model; (3) `json_mode: schema`
+(constrained decoding) matters: without a format constraint the model rambles; keep `schema` as
+default.
+
+**`ping` (after `think: false` and 512 tokens):** OK in 1.34 s, tokens in/out 31/9 (~6.7 output
+tokens/s including overhead).
+
+**`extract` on the built-in synthetic sample (first run):** 81.3 s wall time, tokens in/out 603/575
+(about 7 output tokens/s), 4 claims kept (1 non-verifiable opinion), 1 claim dropped as
+`quote_not_in_article`. **Quality issue found:** the most important claim (the 25 basis point rate
+rise) was missing. It was dropped because the model's "quote" was not an exact copy of the article
+(a small model paraphrasing). Fix shipped (Step 4.2): quotes that are not exact copies are now
+anchored to the closest real article sentence when almost all of their words occur in one sentence
+(`anchor_to_sentence`), and `extract --verbose` lists dropped claims with the model's quote so this
+can be observed. Also noted: the model labelled "The committee will meet again in December" as a
+verifiable event although it concerns the future (acceptable for a scheduled meeting, but worth
+watching).
+
+**To do:** re-run `extract --verbose` 3 to 5 times with the new version and record how often the
+headline claim is kept, how many claims are re-anchored, and the wall time. Then repeat with
+`gemma3:4b` (a non-thinking model already downloaded; change the model name and, if Ollama rejects
+`think`, remove that line) and compare speed and drop rates.
+
+## Results table
 
 | Date | Model (exact tag) | Quantization | `ping` tokens/s (run 2-3) | `ping` repairs | `extract` wall time (s) | Claims kept / dropped | Invented claims dropped | Repairs needed (5 runs) | RAM while loaded | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-01 | qwen3:4b | (not recorded) | ~6.7 (single run) | 0 | 81.3 (1 run) | 4 / 1 | n/a (1 dropped, not inspected) | 0 (1 run) | (not recorded) | `think: false`; headline claim lost before Step 4.2 |
 | | | | | | | | | | | |
-
-## Real observations so far
-
-| Date | Model | Setting | What happened | Cause |
-|---|---|---|---|---|
-| 2026-12-01 | `qwen3:4b` (as pulled by the owner, Windows) | defaults (`json_mode: schema`, `think` not set, ping `max_tokens` 50) | `ping` failed: `schema_invalid` after 2 repair attempts. The model's raw output was not shown at the time | **Not confirmed.** Leading hypothesis: Qwen3 is a reasoning model and spent the 50-token budget on hidden thinking, leaving an empty answer. Fixes shipped: ping budget raised to 512, `think: false` in the default config, the CLI now prints the model's last raw output, and `diagnose` tests the setting combinations. Re-run `ping` and `diagnose` and record what they show. |
 
 ## What to look at
 

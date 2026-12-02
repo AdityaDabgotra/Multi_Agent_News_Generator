@@ -13,8 +13,10 @@ from meridian.evidence.lineage import (
 )
 from meridian.evidence.quotes import (
     QuoteCheck,
+    anchor_to_sentence,
     locate_quote,
     normalize_text,
+    sentence_spans,
     sha256_text,
     verify_quote,
 )
@@ -27,10 +29,12 @@ __all__ = [
     "QuoteCheck",
     "SourceDocument",
     "analyze_lineage",
+    "anchor_to_sentence",
     "containment",
     "locate_quote",
     "normalize_text",
     "normalize_tokens",
+    "sentence_spans",
     "sha256_text",
     "shingles",
     "verify_quote",

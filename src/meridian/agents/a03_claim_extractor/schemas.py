@@ -37,6 +37,16 @@ class ClaimExtractionInput(MeridianModel):
     max_claims: int = Field(default=20, ge=1, le=100)
 
 
+class DroppedClaim(MeridianModel):
+    """A model-proposed claim that failed a post-check (kept for debugging, clipped)."""
+
+    reason: str
+    text: str
+    quote: str
+
+
 class ClaimExtractionOutput(MeridianModel):
     claims: list[Claim]
     dropped: dict[str, int] = Field(default_factory=dict)  # reason -> count
+    dropped_details: list[DroppedClaim] = Field(default_factory=list)
+    reanchored: int = 0  # claims whose quote was not an exact copy and was anchored to a sentence

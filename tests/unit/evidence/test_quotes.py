@@ -73,3 +73,77 @@ def test_locate_then_verify_roundtrip(excerpt: str) -> None:
     span = locate_quote(TEXT, excerpt)
     assert span is not None
     assert verify_quote(TEXT, excerpt, *span).ok
+
+
+ARTICLE = (
+    "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points on Tuesday, "
+    "according to a statement. Inflation reached 4.1 percent in October, the ministry said. "
+    'The governor told reporters, "We acted decisively." The committee will meet again.\n'
+    "A second paragraph starts here and says something else entirely."
+)
+
+
+def test_sentence_spans_split_on_punctuation_quotes_and_newlines() -> None:
+    from meridian.evidence import sentence_spans
+
+    pieces = [ARTICLE[a:b] for a, b in sentence_spans(ARTICLE)]
+    assert pieces == [
+        "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points on "
+        "Tuesday, according to a statement.",
+        "Inflation reached 4.1 percent in October, the ministry said.",
+        'The governor told reporters, "We acted decisively."',
+        "The committee will meet again.",
+        "A second paragraph starts here and says something else entirely.",
+    ]
+
+
+def test_sentence_spans_are_trimmed_and_cover_real_text() -> None:
+    from meridian.evidence import sentence_spans
+
+    text = "  Leading space.   Two   spaces.\n\n  Third one here.  "
+    for start, end in sentence_spans(text):
+        assert text[start:end] == text[start:end].strip() and end > start
+    assert sentence_spans("") == [] and sentence_spans("   \n  ") == []
+
+
+def test_paraphrased_quote_is_anchored_to_the_real_sentence() -> None:
+    from meridian.evidence import anchor_to_sentence
+
+    quote = "Northern Reserve Bank raised the benchmark interest rate by 25 basis points Tuesday"
+    span = anchor_to_sentence(ARTICLE, quote)
+    assert span is not None
+    assert ARTICLE[span[0] : span[1]].startswith("The Northern Reserve Bank raised its benchmark")
+    assert ARTICLE[span[0] : span[1]].endswith("statement.")
+
+
+def test_invented_quotes_do_not_anchor() -> None:
+    from meridian.evidence import anchor_to_sentence
+
+    assert anchor_to_sentence(ARTICLE, "The president resigned yesterday after a scandal") is None
+    # words scattered across different sentences must not combine into a match
+    assert anchor_to_sentence(ARTICLE, "bank inflation governor committee second paragraph") is None
+
+
+def test_short_quotes_never_anchor() -> None:
+    from meridian.evidence import anchor_to_sentence
+
+    # all three words occur in one sentence, but 3 distinct words is too little to judge
+    assert anchor_to_sentence(ARTICLE, "committee will meet") is None
+    assert anchor_to_sentence(ARTICLE, "committee will meet again") is not None  # 4 words: allowed
+
+
+def test_best_sentence_wins_and_threshold_is_respected() -> None:
+    from meridian.evidence import anchor_to_sentence
+
+    quote = "Inflation reached 4.2 percent in October according to the ministry"
+    strict = anchor_to_sentence(ARTICLE, quote, min_overlap=0.95)
+    loose = anchor_to_sentence(ARTICLE, quote, min_overlap=0.7)
+    assert strict is None
+    assert loose is not None and ARTICLE[loose[0] : loose[1]].startswith("Inflation reached 4.1")
+
+
+def test_anchor_is_case_and_punctuation_insensitive() -> None:
+    from meridian.evidence import anchor_to_sentence
+
+    span = anchor_to_sentence(ARTICLE, "THE COMMITTEE WILL MEET AGAIN!!")
+    assert span is not None and ARTICLE[span[0] : span[1]] == "The committee will meet again."

@@ -112,6 +112,9 @@ def _build_parser() -> argparse.ArgumentParser:
     extract.add_argument("--article", help="UTF-8 text file (default: built-in synthetic sample)")
     extract.add_argument("--max-claims", type=int, default=10)
     extract.add_argument("--json", action="store_true", help="also print claims as JSON")
+    extract.add_argument(
+        "--verbose", action="store_true", help="also list the claims that were dropped, and why"
+    )
     return parser
 
 
@@ -217,6 +220,11 @@ async def _extract(args: argparse.Namespace, bundle: Any, out: TextIO) -> int:
         _print(out, f"    quote: {article[start:end]!r}")
         if claim.non_verifiable_reason:
             _print(out, f"    reason: {claim.non_verifiable_reason}")
+    if args.verbose and outcome.output.dropped_details:
+        _print(out, "Dropped claims (model output that failed a check):")
+        for item in outcome.output.dropped_details:
+            _print(out, f"  - [{item.reason}] claim: {item.text!r}")
+            _print(out, f"      model's quote: {item.quote!r}")
     for warning in result.warnings:
         _print(out, f"Warning: {warning}")
     usage = result.usage
@@ -269,7 +277,7 @@ async def _diagnose(
 
     variants = _VARIANTS[:2] if args.quick else _VARIANTS
     _print(out, f"Trying {len(variants)} settings; each is one real model call (can be slow).")
-    working: list[tuple[str, bool | None]] = []
+    working: list[tuple[str, bool | None, int]] = []
     for mode, think in variants:
         adapter = OllamaAdapter(
             provider.base_url,
@@ -318,7 +326,7 @@ async def _diagnose(
             f" -> {'VALID' if valid else 'not valid'}",
         )
         if valid:
-            working.append((mode, think))
+            working.append((mode, think, elapsed_ms))
 
     if not working:
         _print(
@@ -327,7 +335,18 @@ async def _diagnose(
             "or send this output to the project assistant.",
         )
         return 1
-    mode, think = working[0]
+    # Prefer the FASTEST valid setting; among settings within 25% (+0.5 s) of the fastest, keep the
+    # order of preference (schema before json before off, default think before think=False).
+    fastest = min(ms for _, _, ms in working)
+    close = [(m, t) for m, t, ms in working if ms <= fastest * 1.25 + 500]
+    mode, think = close[0]
+    slowest_valid = max(ms for _, _, ms in working)
+    if slowest_valid > fastest * 2 + 1000:
+        _print(
+            out,
+            f"Note: valid settings differ a lot in speed ({fastest / 1000:.1f}s to "
+            f"{slowest_valid / 1000:.1f}s); the recommendation below is the fast one.",
+        )
     _print(out, "Recommended settings for this provider in config/models.yaml:")
     _print(out, f"    json_mode: {mode}")
     if think is not None:

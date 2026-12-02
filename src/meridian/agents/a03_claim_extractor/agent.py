@@ -18,16 +18,18 @@ from meridian.agents.a03_claim_extractor.impact import default_impact
 from meridian.agents.a03_claim_extractor.schemas import (
     ClaimExtractionInput,
     ClaimExtractionOutput,
+    DroppedClaim,
     ExtractedClaims,
     RawClaim,
 )
 from meridian.agents.base import AgentContext, AgentOutput, BaseAgent
-from meridian.evidence import locate_quote
+from meridian.evidence import anchor_to_sentence, locate_quote
 from meridian.models import Message
 from meridian.schemas import Claim
 
 PROMPT_NAME = "claim_extract"
 MIN_TEXT, MAX_TEXT = 10, 600
+DETAIL_LIMIT = 200  # characters of a dropped claim kept for debugging
 
 
 def _parse_dt(value: str | None) -> datetime | None:
@@ -63,13 +65,23 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
             ctx.governor,
             max_tokens=3000,
         )
-        claims, dropped = self._postprocess(result.value, inp, ctx)
+        claims, dropped, details, reanchored = self._postprocess(result.value, inp, ctx)
         non_verifiable = sum(1 for c in claims if not c.verifiable)
         warnings = [f"dropped {n} claim(s): {reason}" for reason, n in sorted(dropped.items())]
+        if reanchored:
+            warnings.append(
+                f"{reanchored} claim(s) had a quote that was not an exact copy and were anchored "
+                "to the closest article sentence"
+            )
         if result.repairs:
             warnings.append(f"model output needed {result.repairs} repair attempt(s)")
         return AgentOutput(
-            output=ClaimExtractionOutput(claims=claims, dropped=dict(dropped)),
+            output=ClaimExtractionOutput(
+                claims=claims,
+                dropped=dict(dropped),
+                dropped_details=details,
+                reanchored=reanchored,
+            ),
             usage=result.usage,
             summary=(
                 f"Extracted {len(claims)} claims ({non_verifiable} non-verifiable); "
@@ -81,28 +93,47 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
 
     def _postprocess(
         self, extracted: ExtractedClaims, inp: ClaimExtractionInput, ctx: AgentContext
-    ) -> tuple[list[Claim], Counter[str]]:
+    ) -> tuple[list[Claim], Counter[str], list[DroppedClaim], int]:
         dropped: Counter[str] = Counter()
+        details: list[DroppedClaim] = []
+        reanchored = 0
         seen: set[str] = set()
         accepted: list[tuple[RawClaim, str, tuple[int, int]]] = []
+
+        def drop(reason: str, raw: RawClaim, text: str) -> None:
+            dropped[reason] += 1
+            details.append(
+                DroppedClaim(
+                    reason=reason,
+                    text=text[:DETAIL_LIMIT],
+                    quote=raw.original_quote[:DETAIL_LIMIT],
+                )
+            )
+
         for raw in extracted.claims:
             text = " ".join(raw.text.split())
             if not MIN_TEXT <= len(text) <= MAX_TEXT:
-                dropped["invalid_length"] += 1
+                drop("invalid_length", raw, text)
                 continue
             key = text.casefold()
             if key in seen:
-                dropped["duplicate"] += 1
+                drop("duplicate", raw, text)
                 continue
             span = locate_quote(inp.article_text, raw.original_quote)
             if span is None:
-                dropped["quote_not_in_article"] += 1
-                continue
+                # Not an exact copy (small models paraphrase). Accept only if nearly all of the
+                # quote's words sit in ONE real article sentence; anchor the claim to it.
+                span = anchor_to_sentence(inp.article_text, raw.original_quote)
+                if span is None:
+                    drop("quote_not_in_article", raw, text)
+                    continue
+                reanchored += 1
             seen.add(key)
             accepted.append((raw, text, span))
 
         if len(accepted) > inp.max_claims:
-            dropped["over_limit"] += len(accepted) - inp.max_claims
+            for raw, text, _span in accepted[inp.max_claims :]:
+                drop("over_limit", raw, text)
             accepted = accepted[: inp.max_claims]
 
         claims: list[Claim] = []
@@ -129,4 +160,4 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
                 )
             except ValidationError:
                 dropped["invalid_claim"] += 1
-        return claims, +dropped  # unary + removes zero counts
+        return claims, +dropped, details, reanchored  # unary + removes zero counts

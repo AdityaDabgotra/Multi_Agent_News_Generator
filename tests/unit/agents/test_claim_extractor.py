@@ -335,3 +335,61 @@ def test_claim_ids_come_from_the_injected_factory() -> None:
 )
 def test_placeholder_impact_heuristic(claim_type: ClaimType, text: str, expected: Impact) -> None:
     assert default_impact(claim_type, text) is expected
+
+
+def test_paraphrased_quote_is_reanchored_instead_of_losing_the_claim() -> None:
+    """Real-world case: a small model paraphrased the quote of the most important claim."""
+    paraphrased = raw(
+        "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points.",
+        "Northern Reserve Bank raised the benchmark interest rate by 25 basis points Tuesday",
+    )
+    article = SAMPLE_FOR_ANCHOR
+    outcome = run(make_ctx({"pa": FakeAdapter([reply(paraphrased)])}), make_input(article))
+    assert outcome.output is not None and len(outcome.output.claims) == 1
+    start, end = outcome.output.claims[0].original_span
+    assert article[start:end].startswith("The Northern Reserve Bank raised its benchmark")
+    assert outcome.output.reanchored == 1 and outcome.output.dropped == {}
+    assert any("anchored" in w for w in outcome.result.warnings)
+
+
+SAMPLE_FOR_ANCHOR = (
+    "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points on Tuesday, "
+    "according to a statement from its committee. Inflation reached 4.1 percent in October."
+)
+
+
+def test_exact_quotes_are_not_counted_as_reanchored() -> None:
+    outcome = run(make_ctx({"pa": FakeAdapter([reply(*GOOD_CLAIMS)])}))
+    assert outcome.output is not None and outcome.output.reanchored == 0
+
+
+def test_invented_claim_stays_dropped_and_is_listed_with_details() -> None:
+    invented = raw(
+        "The president resigned yesterday afternoon after a scandal.",
+        "The president resigned yesterday after a scandal " + "x" * 400,
+    )
+    outcome = run(make_ctx({"pa": FakeAdapter([reply(GOOD_CLAIMS[0], invented)])}))
+    assert outcome.output is not None and len(outcome.output.claims) == 1
+    (detail,) = outcome.output.dropped_details
+    assert detail.reason == "quote_not_in_article"
+    assert detail.text.startswith("The president resigned")
+    assert len(detail.quote) == 200  # clipped for display
+
+
+def test_every_drop_reason_is_listed_in_details() -> None:
+    duplicate = raw(GOOD_CLAIMS[0]["text"].upper(), Q_RATE)  # type: ignore[union-attr]
+    too_short = raw("Too short", Q_INFL)
+    outcome = run(
+        make_ctx({"pa": FakeAdapter([reply(GOOD_CLAIMS[0], duplicate, too_short)])}),
+        make_input(max_claims=20),
+    )
+    assert outcome.output is not None
+    assert sorted(d.reason for d in outcome.output.dropped_details) == [
+        "duplicate",
+        "invalid_length",
+    ]
+    over = run(make_ctx({"pa": FakeAdapter([reply(*GOOD_CLAIMS)])}), make_input(max_claims=1))
+    assert (
+        over.output is not None
+        and [d.reason for d in over.output.dropped_details] == ["over_limit"] * 2
+    )

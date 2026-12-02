@@ -6,6 +6,7 @@ from meridian.agents.a03_claim_extractor.agent import ClaimExtractorAgent
 from meridian.agents.a03_claim_extractor.schemas import (
     ClaimExtractionInput,
     ClaimExtractionOutput,
+    DroppedClaim,
     ExtractedClaims,
     RawClaim,
 )
@@ -17,6 +18,7 @@ __all__ = [
     "ClaimExtractionInput",
     "ClaimExtractionOutput",
     "ClaimExtractorAgent",
+    "DroppedClaim",
     "ExtractedClaims",
     "RawClaim",
 ]
