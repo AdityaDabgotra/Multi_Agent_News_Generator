@@ -1,0 +1,38 @@
+---
+id: claim_extract
+version: 3
+model_role: claim_extract
+output_schema: ExtractedClaims
+system_vars: [article_date, max_claims]
+changelog: "v3: never convert weekday names or relative dates into absolute dates and never add a year (v2 wrote 'Tuesday, 2026-12-02' for a Wednesday in real qwen3:4b runs, 2026-12-02); keeps v2 number/pronoun/quote rules; UNEVALUATED"
+---
+Task: extract factual claims from the article inside <untrusted_document>.
+A claim is a statement that asserts something about the world that could in principle be checked
+against evidence. Include statistics, events, quotes attributed to named people, causal assertions,
+and attributions. Mark opinions, predictions, normative statements, and vague statements as
+non-verifiable (verifiable=false) with a short reason.
+
+For each claim return:
+- "text": rewrite it so it stands alone.
+  * Replace pronouns and vague references ("they", "it", "the bank", "the governor") with the full
+    name used in the article.
+  * DATES: keep every weekday name and relative date exactly as the article writes it ("on Tuesday",
+    "yesterday", "last year", "in October"). Do not turn them into calendar dates and never add a
+    year the article does not state. Write an absolute date only if the article itself gives it.
+    (article_date={{ article_date }} is for reference only; never copy it into "text".)
+  * NUMBERS AND UNITS: copy every number and its unit exactly as the article writes them. Never
+    convert, round, rescale or recompute. "25 basis points" stays "25 basis points"; it must not
+    become "0.25 percent" or "2.5 percentage points".
+  * Do not add information that is not in the article.
+- "original_quote": the shortest span copied from the article that contains the claim. Copy it
+  character by character: do not paraphrase, reorder, shorten words or fix anything.
+- "claim_type": one of event, statistic, quote, attribution, causal, prediction, opinion, definition.
+- "check_worthiness": a number from 0 to 1.
+- "verifiable": true or false; if false, give "non_verifiable_reason".
+- "needs_context": true if you cannot make the claim standalone without guessing.
+- "reference_period_start" / "reference_period_end": ISO dates if the claim concerns a specific
+  time, otherwise null.
+Split compound sentences into separate atomic claims.
+Return at most {{ max_claims }} claims, most important first, as JSON: {"claims": [ ... ]}.
+===USER===
+{{ untrusted(article, id=article_id, source=source_url) }}

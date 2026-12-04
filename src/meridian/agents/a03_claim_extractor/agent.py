@@ -4,8 +4,9 @@ Pipeline: render prompt (article wrapped as untrusted data in the USER part only
 (structured output with repair) -> deterministic post-checks. The post-checks are the point:
 the model's output is never trusted. A claim survives only if its ``original_quote`` appears in
 the article (exactly, or anchored to one real sentence; invented claims are dropped), every digit
-number in its text also appears in that quoted span (distorted figures are dropped), its text has
-a sane length, and it is not a duplicate.
+number in its text also appears in that quoted span (distorted figures are dropped), complete
+dates in its text are real and agree with any weekday next to them, its text has a sane length,
+and it is not a duplicate.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from meridian.agents.a03_claim_extractor.schemas import (
     ReanchoredClaim,
 )
 from meridian.agents.base import AgentContext, AgentOutput, BaseAgent
-from meridian.evidence import anchor_to_sentence, locate_quote, ungrounded_numbers
+from meridian.evidence import anchor_to_sentence, date_problems, locate_quote, ungrounded_numbers
 from meridian.models import Message
 from meridian.schemas import Claim
 
@@ -46,7 +47,7 @@ def _parse_dt(value: str | None) -> datetime | None:
 
 class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]):
     agent_id = "A03"
-    agent_version = "0.2.0"
+    agent_version = "0.3.0"
     quarantined = True
 
     async def run(
@@ -144,6 +145,12 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
                     text,
                     "numbers not found in the quoted text: " + ", ".join(bad_numbers),
                 )
+                continue
+            # Complete dates must exist and match any weekday written next to them (the source's
+            # own inconsistencies are exempt).
+            date_issues = date_problems(text, inp.article_text[span[0] : span[1]])
+            if date_issues:
+                drop("date_inconsistent", raw, text, "; ".join(date_issues))
                 continue
             seen.add(key)
             accepted.append((raw, text, span, anchored))
