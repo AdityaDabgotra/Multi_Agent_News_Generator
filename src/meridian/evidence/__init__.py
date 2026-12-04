@@ -1,5 +1,6 @@
-"""Evidence utilities: quote verification, number grounding and source lineage analysis."""
+"""Evidence utilities: quote, number and date checks, and source lineage analysis."""
 
+from meridian.evidence.dates import date_problems
 from meridian.evidence.lineage import (
     DerivationEdge,
     LineagePolicy,
@@ -33,6 +34,7 @@ __all__ = [
     "analyze_lineage",
     "anchor_to_sentence",
     "containment",
+    "date_problems",
     "extract_numbers",
     "fold_typography",
     "locate_quote",
