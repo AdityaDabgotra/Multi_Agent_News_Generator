@@ -5,18 +5,20 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 4.3 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
+Steps 1 to 5.1 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
 | `meridian.core` | UUIDv7 ids, clock abstraction, error types, **Budget Governor** (limits, profiles, kill switch) |
 | `meridian.schemas` | Pydantic contracts: claims, evidence, verification, agents, events, articles |
 | `meridian.verification` | Policy loader, evidence-strength maths, **verdict decision table (R1-R8)**, compound-claim aggregation |
-| `meridian.evidence` | Verbatim quote verification; **number grounding** (a claim's figures must appear in its quote); **lineage / independence analysis** (origin groups, circular sourcing) |
+| `meridian.evidence` | Verbatim quote verification; **number grounding** (a claim's figures must appear in its quote); **date consistency** (real dates, matching weekdays); **lineage / independence analysis** (origin groups, circular sourcing) |
+| `meridian.security` | **SSRF guard**: pure URL and IP policy (private/metadata addresses, odd IP spellings, IPv6 tricks, bad schemes, credentials, ports) |
+| `meridian.tools` | **Fetch Gateway**: the only code that touches the open web (DNS pinning, per-hop redirect checks, size/type limits, robots.txt, per-host pacing) |
 | `meridian.models` | Model router (fallback chains, retries, circuit breakers, structured-output repair loop), **Ollama and OpenAI-compatible adapters**, YAML model config, fake and record/replay adapters |
 | `meridian.prompting` | Versioned prompt templates; untrusted-text wrapping (prompt-injection defence in depth) |
 | `meridian.agents` | Agent runtime contract and the first agent, A03 Claim Extractor |
-| `meridian.cli` | `python -m meridian.cli.try_extractor ping|extract`: manual live check against your own model |
+| `meridian.cli` | `try_extractor ping|extract`: manual live check against your own model; `try_fetch selftest|get`: manual check of the fetch gateway |
 | `meridian.synthesis` | Evidence records in, verdict out (quote filter, lineage, strength, decision table) |
 
 ## Setup
@@ -39,7 +41,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 462 passed)
+pytest                 # all tests (expected: 860 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -51,7 +53,8 @@ mypy                   # strict type check of src/
 - The verdict label is chosen by `meridian.verification.decide` (pure code). No LLM picks labels.
 - Evidence strength counts **origin groups**, never URLs (ten copies of one story = one group).
 - Evidence is only valid when its excerpt matches the stored snapshot text verbatim.
-- `schemas`, `core`, `verification`, `evidence`, `synthesis` obey the layering rules (`tests/unit/test_architecture.py`).
+- `schemas`, `core`, `verification`, `evidence`, `synthesis`, `security`, `tools` obey the layering rules (`tests/unit/test_architecture.py`).
+- Only `models/adapters` and `tools/fetch_gateway` may import an HTTP library or sockets; every request to the open web goes through the Fetch Gateway, which refuses private addresses, re-checks every redirect, connects to the validated IP (no DNS rebinding), and obeys robots.txt.
 - Documents that merely repeat one report count as one origin; circular sourcing never gives strong support.
 - Model output is never trusted: it is parsed, validated, repaired a bounded number of times, and then post-checked (e.g. an extracted claim must quote the article verbatim).
 - Untrusted text can only enter the user part of a prompt, wrapped in delimiters; the system part cannot see it.
@@ -66,3 +69,12 @@ mypy                   # strict type check of src/
    Then `python -m meridian.cli.try_extractor ping` (first call loads the model and is slow).
 4. `python -m meridian.cli.try_extractor extract --verbose` (runs the Claim Extractor on a synthetic sample and also lists any claims it dropped or re-anchored, and why). Compare prompt versions with `--prompt-version 1`.
 5. Record what you measure in `docs/research/model_bench.md`.
+
+## Try the fetch gateway (optional, manual)
+
+```bash
+python -m meridian.cli.try_fetch selftest                    # offline: hostile URLs must all be blocked
+python -m meridian.cli.try_fetch get https://example.com/    # real network, through every safety layer
+```
+
+Settings live in `config/tools.yaml` (replace the contact URL in `user_agent` before crawling real sites).
