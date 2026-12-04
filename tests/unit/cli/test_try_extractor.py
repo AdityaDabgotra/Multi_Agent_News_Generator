@@ -356,7 +356,7 @@ def test_extract_prompt_version_flag_is_applied_and_reported(tmp_path: Path) -> 
         ["extract", "--config", config_file(tmp_path), "--prompt-version", "1"], handler
     )
     assert code == code_v1 == 0
-    assert "Prompt: claim_extract@2" in text and "Prompt: claim_extract@1" in text_v1
+    assert "Prompt: claim_extract@3" in text and "Prompt: claim_extract@1" in text_v1
     assert "NUMBERS AND UNITS" in seen[0] and "NUMBERS AND UNITS" not in seen[1]
 
 

@@ -529,3 +529,58 @@ def test_untrusted_article_never_reaches_the_system_prompt_in_any_prompt_version
         assert marker not in _system_prompt_sent(adapter)
         user = next(m.content for m in adapter.calls[0].messages if m.role == "user")
         assert marker in user and "<untrusted_document" in user
+
+
+def test_real_defect_wrong_weekday_date_is_dropped_with_an_explanation() -> None:
+    """Observed with prompt v2 (2026-12-02): 'Tuesday, 2026-12-02' written for a Wednesday date."""
+    wrong = raw(
+        "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points "
+        "on Tuesday, 2026-12-02.",
+        SENTENCE_1,
+    )
+    outcome = run(make_ctx({"pa": FakeAdapter([reply(wrong)])}), make_input(SAMPLE_ARTICLE_REAL))
+    assert outcome.output is not None and outcome.output.claims == []
+    assert outcome.output.dropped == {"date_inconsistent": 1}
+    (detail,) = outcome.output.dropped_details
+    assert "Wednesday" in detail.detail and "2026-12-02" in detail.detail
+
+
+def test_nonexistent_date_is_dropped() -> None:
+    bad = raw("The Northern Reserve Bank raised its rate on 2026-02-30.", Q_RATE)
+    outcome = run(make_ctx({"pa": FakeAdapter([reply(bad)])}))
+    assert outcome.output is not None and outcome.output.claims == []
+    assert outcome.output.dropped == {"date_inconsistent": 1}
+
+
+def test_a_weekday_that_matches_its_date_is_kept() -> None:
+    good = raw(
+        "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points "
+        "on Tuesday, 2026-12-01.",
+        SENTENCE_1,
+    )
+    outcome = run(make_ctx({"pa": FakeAdapter([reply(good)])}), make_input(SAMPLE_ARTICLE_REAL))
+    assert outcome.output is not None and len(outcome.output.claims) == 1
+
+
+def test_weekday_kept_as_written_needs_no_date_at_all() -> None:
+    """What prompt v3 asks for: 'on Tuesday' stays 'on Tuesday'."""
+    plain = raw(
+        "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points "
+        "on Tuesday.",
+        SENTENCE_1,
+    )
+    outcome = run(make_ctx({"pa": FakeAdapter([reply(plain)])}), make_input(SAMPLE_ARTICLE_REAL))
+    assert outcome.output is not None and len(outcome.output.claims) == 1
+    assert outcome.output.dropped == {}
+
+
+def test_all_three_prompt_versions_render_and_v3_forbids_date_conversion() -> None:
+    sent: dict[int, str] = {}
+    for version in (1, 2, 3):
+        adapter = FakeAdapter([reply(*GOOD_CLAIMS)])
+        inp = make_input().model_copy(update={"prompt_version": version})
+        assert run(make_ctx({"pa": adapter}), inp).output is not None
+        sent[version] = _system_prompt_sent(adapter)
+    assert "DATES:" not in sent[1] and "DATES:" not in sent[2]
+    assert "DATES:" in sent[3] and "never add a" in sent[3]
+    assert "article_date=" in sent[3]
