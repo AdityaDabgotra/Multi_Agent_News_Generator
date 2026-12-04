@@ -78,7 +78,28 @@ Reading of these runs (no more than the data supports):
 - Speed: about 6.3 to 7.7 output tokens/s end to end (605 output tokens in 77 to 96 s). One short article takes more than a minute on this CPU.
 - Not yet recorded: RAM while loaded, quantization, `gemma3:4b` comparison, results on real articles.
 
-**To do:** (1) run `python -m meridian.cli.try_extractor extract --verbose` 3 to 5 times with the Step 4.3 code and prompt `claim_extract@2`, then 3 to 5 times with `--prompt-version 1`, and record per run: wall time, claims kept/dropped, drop reasons (especially `number_not_in_quote`), the re-anchored details, pronouns left in claim texts. (2) Repeat with `gemma3:4b` (non-thinking; if Ollama rejects `think`, remove that line from `config/models.yaml`). (3) Note RAM in Task Manager while the model is loaded.
+**Step 4.3 comparison runs (2026-12-02, later; `qwen3:4b`, synthetic sample, owner's machine; five runs shown in the owner's terminal log, one prompt `@1` output partly garbled by copy and paste):**
+
+| Run | Prompt | Wall (s) | Tokens in/out | Kept / dropped | Non-verifiable | Re-anchored | "they" left in claim 4 | Date problems in claim texts |
+|---|---|---|---|---|---|---|---|---|
+| A | `@2` | 110.2 | 699 / 670 | 5 / 0 | 2 | no | no (resolved to "The Northern Reserve Bank's governor stated, '...'") | claim 1: "on Tuesday, **2026-12-02**" (2026-12-02 is a Wednesday); claims 2 and 5: year 2026 added |
+| B | `@1` | 85.4 | 604 / 580 | 5 / 0 | 1 | **yes** | yes | none (v1 leaves dates alone) |
+| C | `@2` | 76.9 | 694 / 623 | 5 / 0 | 1 | **yes** | yes | claim 5: "in December" (no year) |
+| D | `@1` | 77.8 | 605 / 605 | 5 / 0 | 1 | **yes** | yes | none |
+| E | `@2` | 76.9 | 699 / 655 | 5 / 0 | 1 | no | no | claim 1: "on Tuesday, **2026-12-02**"; claims 2 and 5: year 2026 added |
+
+(An attempt with `--prompt-version 3` correctly reported "unknown version 3": that version did not exist yet.)
+
+What the data supports (small samples: 3 runs of `@2`, 2 of `@1`):
+
+- **The re-anchoring mystery is solved.** In every re-anchored run (B, C, D) the model's quote was the right sentence but with a corrupted number: it wrote `by 2:25 basis points` instead of `by 25 basis points`. A 4B model mis-copying a figure inside a quote. The anchoring from Step 4.2 recovered the real sentence and the claim text was right. `@1` hit this in 2 of 2 runs, `@2` in 1 of 3. This is exactly why the number check works on the quoted article text, not on the model's quote.
+- `number_not_in_quote` fired 0 times in 5 runs: no distorted number appeared this time (it appeared once in 4 runs earlier on the same day).
+- `@2` resolved the pronoun in 2 of 3 runs; `@1` never did (0 of 2).
+- **`@2` introduced a new defect:** told to convert relative dates, it wrote "on Tuesday, 2026-12-02" in 2 of 3 runs. That date is a Wednesday, and the model cannot know which Tuesday the article meant. It also added a year the article never stated ("October 2026", "December 2026") in all 3 runs. The number check ignores dates by design, so nothing caught this. Step 4.4 adds a weekday/date consistency check and prompt `@3` (keeps weekdays and relative dates as written).
+- Speed: 76.9 to 110.2 s for about 600 to 700 output tokens (6.1 to 8.5 tokens/s). `@2` is no slower than `@1` in a meaningful way (run A at 110 s looks like noise, e.g. model reload).
+- Not yet measured: `@3`, `gemma3:4b`, RAM, real articles.
+
+**To do:** (1) run `python -m meridian.cli.try_extractor extract --verbose` 3 to 5 times with the Step 4.4 code (default prompt `claim_extract@3`) and record per run: wall time, claims kept/dropped, drop reasons (especially `number_not_in_quote` and `date_inconsistent`), re-anchored details, pronouns left in claim texts, and whether weekdays were kept as written. (2) Repeat with `gemma3:4b` (non-thinking; if Ollama rejects `think`, remove that line from `config/models.yaml`). (3) Note RAM in Task Manager while the model is loaded.
 
 ## Results table
 
@@ -86,6 +107,7 @@ Reading of these runs (no more than the data supports):
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-01 | qwen3:4b | (not recorded) | ~6.7 (single run) | 0 | 81.3 (1 run) | 4 / 1 | n/a (1 dropped, not inspected) | 0 (1 run) | (not recorded) | `think: false`; headline claim lost before Step 4.2 |
 | 2026-12-02 | qwen3:4b | (not recorded) | 6.3 to 7.7 (extract, 4 runs, includes everything) | not measured | 77.4 to 95.6 (4 runs) | 5 / 0 in every run | 0 dropped; 1 of 4 runs had a distorted number in an accepted claim | 0 (4 runs) | (not recorded) | prompt v1, Step 4.2 code; 1 re-anchored claim per run (cause unknown); pronoun left in a claim in 3 of 4 runs |
+| 2026-12-02 (later) | qwen3:4b | (not recorded) | 6.1 to 8.5 (extract, 5 runs, prompts @1 and @2) | not measured | 76.9 to 110.2 (5 runs) | 5 / 0 in every run | 0 dropped; number check fired 0 times | 0 (5 runs) | (not recorded) | @1: quote number corrupted ("2:25") in 2 of 2; @2: wrong weekday/date in 2 of 3, year added in 3 of 3, pronoun fixed in 2 of 3 |
 | | | | | | | | | | | |
 
 ## What to look at

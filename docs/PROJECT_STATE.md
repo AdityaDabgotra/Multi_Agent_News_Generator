@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 4.3 | Written: 2026-12-02 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.1 | Written: 2026-12-02 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -23,8 +23,10 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 3** model router, prompt registry, agent runtime, A03 Claim Extractor | **Done. Confirmed green on the owner's machine** (Windows, Python 3.13.5, 287 tests; one stray duplicate test file had to be deleted, see 8.1) |
 | **Step 4** real model adapters (Ollama, OpenAI-compatible), model config, live-check CLI | **Done. Confirmed on the owner's machine: 398 tests passed, and the live `diagnose`, `ping` and `extract` commands work with `qwen3:4b`** (see 2.1) |
 | **Step 4.2** quote re-anchoring, `extract --verbose`, `diagnose` recommends the fastest setting | **Done. Confirmed on the owner's machine 2026-12-02: 411 passed, ruff and mypy clean, `extract --verbose` run 4 times** (see 2.2) |
-| **Step 4.3** number-grounding check, typography-tolerant quote location, re-anchoring diagnostics, prompt `claim_extract@2`, `--prompt-version` | **Built (462 tests). Verified in the author's sandbox. Owner confirmation pending** |
-| Step 5 onward | Not started |
+| **Step 4.3** number-grounding check, typography-tolerant quote location, re-anchoring diagnostics, prompt `claim_extract@2`, `--prompt-version` | **Done. Confirmed on the owner's machine 2026-12-02: 462 passed, lint and types clean, 5 live comparison runs** (see 2.3) |
+| **Step 4.4** date-consistency check (`date_inconsistent`), prompt `claim_extract@3` (default) | **Built (see 2.4). Verified in the author's sandbox. Owner confirmation pending** |
+| **Step 5.1** Fetch Gateway: SSRF guard, DNS pinning, redirects, size/type limits, robots.txt, pacing, `try_fetch` CLI | **Built (860 tests in total). Verified in the author's sandbox only (no live network there). Owner confirmation pending** (see 2.5) |
+| Step 5.2 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
@@ -54,7 +56,7 @@ Verification evidence for the original Step 4 build (author sandbox, Python 3.12
 
 Nothing built so far touches a database or Docker. The only network code is the two adapters; tests never use the internet.
 
-### 2.2 Step 4.2 live results and Step 4.3
+### 2.2 Step 4.2 live results and Step 4.3 (as built)
 
 The owner ran the Step 4.2 build on 2026-12-02: `pytest` gave 411 passed (coverage 99%), `ruff check`, `ruff format --check` and `mypy` were clean, and four `extract --verbose` runs with `qwen3:4b` on the synthetic sample took 77 to 96 s each (about 6.3 to 7.7 output tokens/s). Full table in `docs/research/model_bench.md`. Findings:
 
@@ -70,6 +72,24 @@ Step 4.3 changes (462 tests: 51 new; mypy strict clean on 51 source files, ruff 
 - Prompt `claim_extract@2` (the new default, **unevaluated**): never convert or rescale numbers and units, resolve "they/it/the bank" to the full name, copy quotes character by character. `@1` is kept for comparison.
 - CLI: `extract --prompt-version N`, prints the prompt used; `--verbose` now also lists re-anchored claims (model quote vs anchored sentence) and the numbers that caused a `number_not_in_quote` drop.
 
+### 2.3 Step 4.3 live results (owner, 2026-12-02)
+
+`pytest` gave 462 passed; `ruff`, `ruff format --check` and `mypy` clean. Five `extract --verbose` runs (details in `docs/research/model_bench.md`):
+
+- **The re-anchoring warning is explained:** the model's quote was the right sentence with a corrupted number (`by 2:25 basis points` instead of `25`). Step 4.2's anchoring recovered the real sentence and the claim text was correct. Prompt `@1`: 2 of 2 runs; `@2`: 1 of 3.
+- `number_not_in_quote` fired 0 times in 5 runs (no distorted number this time).
+- `@2` fixed the pronoun in claim 4 in 2 of 3 runs (`@1`: 0 of 2).
+- **`@2` introduced a new defect:** it wrote "on Tuesday, 2026-12-02" (a Wednesday) in 2 of 3 runs and added years the article never stated in all 3. Speed 77 to 110 s per run (6.1 to 8.5 output tokens/s).
+
+### 2.4 Step 4.4: date consistency and prompt `@3`
+
+- `evidence/dates.py` (new, pure): `date_problems(claim_text, source_text="")`; see section 5.14. A03 drops a claim as `date_inconsistent` (details in `DroppedClaim.detail`) when a complete date in its text does not exist or disagrees with a weekday written next to it, unless the quoted source text itself pairs that weekday with that date.
+- Prompt `claim_extract@3` is now the default: weekday names and relative dates stay exactly as the article writes them (code resolves them later from `article_date`), and no year is ever added. `@1` and `@2` remain selectable with `--prompt-version`. Agent version 0.3.0. `@3` is **unevaluated**.
+
+### 2.5 Step 5.1: Fetch Gateway (blueprint S02)
+
+The only code in Meridian allowed to send HTTP requests to the open web (an architecture test enforces this). 860 tests in total (Step 4.4 added 33 and Step 5.1 added 365, including property tests over all IPv4 addresses), mypy strict clean on 64 source files, coverage 98% overall (security and gateway modules 97 to 100%). 33 deliberate bugs were injected one at a time into the SSRF, gateway, robots and pacer code: all were caught except one equivalent mutant (a redundant redirect-limit guard); four test gaps found this way were closed. Not run against the live internet in the author's sandbox; the owner should run `python -m meridian.cli.try_fetch get <url>` (section 5.18). Details in sections 5.15 to 5.18.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -81,7 +101,7 @@ Step 4.3 changes (462 tests: 51 new; mypy strict clean on 51 source files, ruff 
 
 None of the infrastructure above exists yet. Step 1 implements only the portion that is pure logic.
 
-## 4. What has been built (Steps 1 to 4)
+## 4. What has been built (Steps 1 to 5.1)
 
 ### 4.1 Repository layout (as it exists)
 
@@ -92,6 +112,7 @@ meridian/
 ├─ .gitignore
 ├─ config/verification_policy.yaml     default thresholds for the decision table
 ├─ config/models.yaml                  providers and per-role model chains (edit model names here)
+├─ config/tools.yaml                   fetch gateway settings (user agent, limits, robots, pacing)
 ├─ docs/
 │  ├─ PROJECT_STATE.md                 this file
 │  ├─ research/model_bench.md          EMPTY template for real model measurements
@@ -104,13 +125,16 @@ meridian/
 │  │               ollama.py, openai_compat.py}
 │  ├─ prompting/   __init__, untrusted.py, registry.py
 │  ├─ agents/      __init__, base.py, a03_claim_extractor/{__init__, agent.py, schemas.py,
-│  │               impact.py, prompts/{claim_extract@1.j2, claim_extract@2.j2}}
+│  │               impact.py, prompts/{claim_extract@1.j2, @2.j2, @3.j2}}
 │  ├─ schemas/     __init__, common.py, claims.py, evidence.py, verification.py,
 │  │               agents.py, events.py, articles.py
 │  ├─ verification/__init__, policy.py, strength.py, decision.py, aggregation.py
-│  ├─ evidence/    __init__, quotes.py, numbers.py, lineage.py
+│  ├─ evidence/    __init__, quotes.py, numbers.py, dates.py, lineage.py
+│  ├─ security/    __init__, ssrf.py              (pure URL/IP policy; no network imports)
+│  ├─ tools/       __init__, fetch_gateway/{__init__, errors.py, config.py, resolver.py, pacer.py,
+│  │               robots.py, gateway.py, offline.py}   (the only code that uses the open web)
 │  ├─ synthesis/   __init__, assembly.py
-│  └─ cli/         __init__, try_extractor.py   (manual live check; nothing may import it)
+│  └─ cli/         __init__, try_extractor.py, try_fetch.py   (manual live checks; nothing may import them)
 └─ tests/
    ├─ conftest.py                      fixtures: policy, make_item, make_features, repo_root
    └─ unit/
@@ -119,16 +143,18 @@ meridian/
       │                 test_router.py (28), test_http_errors.py (22), test_ollama.py (28),
       │                 test_openai_compat.py (18), test_config.py (18)
       ├─ prompting/     test_untrusted.py (7), test_registry.py (14)
-      ├─ agents/        test_base.py (9), test_claim_extractor.py (38)
-      ├─ cli/           test_try_extractor.py (22)
+      ├─ agents/        test_base.py (9), test_claim_extractor.py (43)
+      ├─ cli/           test_try_extractor.py (22), test_try_fetch.py (9)
       ├─ schemas/       test_schemas.py (18)
       ├─ verification/  test_policy.py (8), test_strength.py (11), test_decision.py (25),
       │                 test_aggregation.py (21), test_properties.py (7)
-      ├─ evidence/      test_quotes.py (27), test_numbers.py (30), test_lineage.py (23)
+      ├─ evidence/      test_quotes.py (27), test_numbers.py (30), test_dates.py (28), test_lineage.py (23)
+      ├─ security/      test_ssrf.py (149)
+      ├─ tools/         test_fetch_gateway.py (145), test_robots.py (35), test_fetch_support.py (21)
       ├─ synthesis/     test_assembly.py (13)
-      └─ test_architecture.py (12)
+      └─ test_architecture.py (18)
 ```
-Totals: 462 tests across 27 test files; 51 Python source files plus two prompt templates.
+Totals: 860 tests across 33 test files; 64 Python source files plus three prompt templates and two config files.
 
 ### 4.2 Module reference
 
@@ -152,6 +178,12 @@ Totals: 462 tests across 27 test files; 51 Python source files plus two prompt t
 - `strength.py`: see section 5.1.
 - `decision.py`: `decide(features, policy) -> Decision(label, rule_id, reason)`; see section 5.2.
 - `aggregation.py`: `aggregate_compound(labels)`; see section 5.3.
+
+**`meridian.security`** (`ssrf.py`, pure policy, section 5.15): `UrlPolicy`, `validate_url(url, policy) -> CheckedUrl`, `validate_resolved(host, answers, policy)`, `blocked_address_reason(ip, policy)`, `BlockReason`, `UrlBlocked`.
+
+**`meridian.tools.fetch_gateway`** (sections 5.16 to 5.18): `FetchGateway(config, resolver=, transport=, clock=, pacer=)` with `async fetch(url, respect_robots=, min_interval_s=, max_bytes=, allowed_content_types=) -> FetchResult`; `FetchConfig` / `load_fetch_config(path)`; `FetchBlocked` / `FetchTransportError` / `FetchHttpError` (all `FetchError` with `code`, `detail`, `retryable`, `status`, `retry_after_s`); `Resolver`, `SystemResolver`, `StaticResolver`; `Pacer`; `parse_robots`, `RobotsRules`; `OfflineTransport`; `GatewayStats`.
+
+**`meridian.evidence.dates`** (section 5.14): `date_problems(claim_text, source_text="") -> list[str]`.
 
 **`meridian.evidence.quotes`** and **`meridian.evidence.numbers`** (also in package `meridian.evidence`, together with `lineage.py`, section 5.4; numbers: section 5.13)
 - `normalize_text` (Unicode NFC only), `sha256_text`, `verify_quote(snapshot, excerpt, start, end) -> QuoteCheck`, `locate_quote(snapshot, excerpt) -> (start, end) | None`, `fold_typography(text)` (same-length ASCII folding), `sentence_spans`, `anchor_to_sentence`.
@@ -280,7 +312,7 @@ Order of behaviour:
 
 ### 5.10 A03 Claim Extractor (`agents/a03_claim_extractor/`)
 
-Flow: render `claim_extract@1` (article wrapped as untrusted data in the user part only; article date and claim limit in the system part) then `router.complete(role="claim_extract", schema=ExtractedClaims, max_tokens=3000)` then deterministic post-checks. The model's output is never trusted. A model-proposed claim survives only if: its text (whitespace-normalized) is 10 to 600 characters; it is not a case-insensitive duplicate; its `original_quote` is found in the article (`locate_quote`: exact, whitespace-flexible, typography-folded; else `anchor_to_sentence`), which sets `original_span`; and every digit number in its text also occurs in the text of that span (`ungrounded_numbers`, section 5.13; drop reason `number_not_in_quote`, with the offending numbers in `DroppedClaim.detail`). `reanchored_details` lists, for each KEPT claim whose quote was not found by `locate_quote`, the model's quote and the sentence it was anchored to. Surviving claims beyond `max_claims` are counted as `over_limit`. Dropped counts are returned in `output.dropped` and as warnings; repairs are reported as a warning. Non-verifiable claims (opinion, prediction) are kept with a reason (default "not verifiable"). Reference-period strings are parsed as ISO dates (date-only values become UTC); unparseable or reversed periods are ignored, not fatal. Claim ids come from `ctx.new_id` (UUIDv7 by default). Impact uses a **placeholder** heuristic (`impact.py`: high-impact keywords such as election or vaccine give HIGH; statistic, causal, quote, attribution give MEDIUM; else LOW) until the real `impact_policy.yaml` exists. Check-worthiness is the model's self-reported value for now (the blueprint wants a rule-derived ensemble). Prompt version note: the blueprint's `claim_extract@3` is an aspiration; implemented prompts are `@1` and `@2` (`@2` is the default since Step 4.3 and is unevaluated; select with `ClaimExtractionInput.prompt_version` or `extract --prompt-version N`).
+Flow: render the newest `claim_extract` template (`@3`) (article wrapped as untrusted data in the user part only; article date and claim limit in the system part) then `router.complete(role="claim_extract", schema=ExtractedClaims, max_tokens=3000)` then deterministic post-checks. The model's output is never trusted. A model-proposed claim survives only if: its text (whitespace-normalized) is 10 to 600 characters; it is not a case-insensitive duplicate; its `original_quote` is found in the article (`locate_quote`: exact, whitespace-flexible, typography-folded; else `anchor_to_sentence`), which sets `original_span`; every digit number in its text also occurs in the text of that span (`ungrounded_numbers`, section 5.13; drop reason `number_not_in_quote`, with the offending numbers in `DroppedClaim.detail`); and its complete dates are real and agree with any adjacent weekday (`date_problems`, section 5.14; drop reason `date_inconsistent`). `reanchored_details` lists, for each KEPT claim whose quote was not found by `locate_quote`, the model's quote and the sentence it was anchored to. Surviving claims beyond `max_claims` are counted as `over_limit`. Dropped counts are returned in `output.dropped` and as warnings; repairs are reported as a warning. Non-verifiable claims (opinion, prediction) are kept with a reason (default "not verifiable"). Reference-period strings are parsed as ISO dates (date-only values become UTC); unparseable or reversed periods are ignored, not fatal. Claim ids come from `ctx.new_id` (UUIDv7 by default). Impact uses a **placeholder** heuristic (`impact.py`: high-impact keywords such as election or vaccine give HIGH; statistic, causal, quote, attribution give MEDIUM; else LOW) until the real `impact_policy.yaml` exists. Check-worthiness is the model's self-reported value for now (the blueprint wants a rule-derived ensemble). Prompt version note: the blueprint's `claim_extract@3` is an aspiration; implemented prompts are `@1`, `@2` and `@3` (`@3` is the default since Step 4.4 and is unevaluated; select with `ClaimExtractionInput.prompt_version` or `extract --prompt-version N`). `@2` told the model to convert relative dates and produced wrong weekday/date pairs; `@3` keeps weekdays and relative dates as written and never adds a year.
 
 ### 5.11 Real adapters, HTTP error mapping and model config (`models/adapters/`, `models/config.py`)
 
@@ -305,6 +337,28 @@ Purpose: a claim may not contain a figure that its quoted source does not contai
 4. A03 grounds against the text of the quoted span only, not the whole article, so a figure borrowed from another sentence is dropped (re-anchored spans are the whole sentence).
 Known limits: unit conversion ("25 basis points" = "0.25 percent") and magnitude words ("2 million" vs "2,000,000") are not understood and count as ungrounded (a visible false drop, never a silent pass); the check proves a number is present, not that the phrase refers to the right figure when the span holds several.
 
+### 5.14 Date consistency (`evidence/dates.py`)
+
+`date_problems(claim_text, source_text)` returns human-readable problems for COMPLETE dates (with a year) in the claim. Forms: `2026-12-02`, `2 December 2026`, `2nd of December 2026`, `December 2, 2026` (capitalized month names or common abbreviations). Two problems are reported: the date does not exist (`2026-02-30`, `30 February 2026`), and a weekday written directly before or after the date (`Tuesday, 2026-12-02`, `2 December 2026 (Tuesday)`) differs from the real weekday. A problem is NOT reported when the source text already pairs that weekday with that date (a faithful claim must not be dropped for a newspaper's own error). Relative dates, month-year and day-month without a year are never judged. Limit: nothing checks that a date is the RIGHT date (a consistent but wrong date passes); resolving "Tuesday" to a calendar date is deferred to deterministic code that knows the article date.
+
+### 5.15 SSRF policy (`security/ssrf.py`, pure)
+
+`validate_url` (static, no DNS) blocks: schemes other than http/https; credentials or `@` in the authority; ports other than 80/443; control characters, spaces and backslashes; hosts that are not valid ASCII hostnames after IDNA (percent-encoding, underscores, empty or over-long labels, IPv6 zone ids); **ambiguous numeric hosts** (decimal `2130706433`, hex `0x7f.1`, octal `0177.0.0.1`, short `127.1`: anything whose last label is numeric must be a strict dotted quad); local names (`localhost`, `*.localhost`, `*.local`, `*.internal`, `*.home.arpa`, `*.lan`, `*.intranet`, `*.corp`, `*.private`, metadata names) and single-label names; and IP literals that are not public. Optional domain allow-list (exact or subdomain) and extra denied networks. Returns a normalized `CheckedUrl` (lowercase IDNA host, default port elided, fragment removed).
+
+`blocked_address_reason(ip)` is written out explicitly instead of trusting `ipaddress.is_global`, because Python 3.12 and 3.13 classify IPv6 transition ranges differently: loopback, link-local (cloud metadata), private, carrier-grade NAT, multicast, reserved, unspecified, documentation and benchmarking ranges are blocked; **IPv4-mapped** (`::ffff:a.b.c.d`) and deprecated IPv4-compatible addresses are ALWAYS blocked; 6to4 (`2002::/16`), Teredo (`2001::/32`, server and client) and NAT64 (`64:ff9b::/96`) addresses are judged only by the IPv4 address they carry; local-use NAT64 (`64:ff9b:1::/48`) is blocked. `validate_resolved` judges a DNS answer as a SET: one private record blocks the host; an empty answer is blocked.
+
+### 5.16 Fetch gateway pipeline (`tools/fetch_gateway/gateway.py`)
+
+Per hop (first request and every redirect): (1) static URL validation; (2) https to http downgrade check on redirects; (3) DNS resolution **once**, validation of the whole answer set; (4) robots.txt decision and Crawl-delay (unless disabled); (5) per-host pacing; (6) the request goes to the **pinned validated IP** (`https://<ip>:port/path`) with the `Host` header and the TLS SNI/certificate name set to the hostname, so DNS is never consulted again for that hop (DNS rebinding cannot swap the address); on connection failure it tries the next validated address (up to `max_connect_attempts`); (7) body handling: non-2xx and redirect bodies are never read; content type must match the allow-list (wildcards allowed, missing type blocked) before reading; `Content-Length` over the cap is refused before reading; the body is streamed raw and decoded here (gzip, deflate; any other encoding is refused) with an output limit, so a decompression bomb cannot exceed `max_bytes` in memory (`_bounded_decompress`); the decoded size is capped regardless of headers. Redirects are followed manually (up to `max_redirects`, default 5); a `Location` that httpx cannot parse is `bad_redirect` (httpx pre-computes redirect targets and raises `InvalidURL`, which used to be an uncaught crash; found by a test). No cookies, no credentials, no environment proxies (`trust_env=False`); `Connection: close`; `Accept-Encoding: gzip` only. The whole fetch runs under `total_timeout_s`. Only `FetchError` subclasses escape: `FetchBlocked` (policy; codes are the SSRF `BlockReason` values plus `robots_disallowed`, `crawl_delay_too_long`, `too_many_redirects`, `redirect_downgrade`, `bad_redirect`, `content_type_not_allowed`, `response_too_large`, `unsupported_content_encoding`, `bad_content_encoding`), `FetchTransportError` (retryable: `dns_failed`, `timeout`, `connect_failed`), `FetchHttpError` (status; retryable for 408, 425, 429 and 5xx; `Retry-After` seconds parsed). `FetchResult` holds decoded `body`, `content_type` (media type), `final_url`, `redirects`, `resolved_ip`, `retrieved_at` (injected clock), `sha256`, a small header subset, and `text()` (declared charset, never raises). `GatewayStats` counts requests, blocks by code and bytes.
+
+### 5.17 robots.txt and pacing (`robots.py`, `pacer.py`)
+
+Own RFC 9309 parser (the stdlib parser ignores `*` and `$`): groups and consecutive `User-agent` lines, our token (`MeridianBot`, case-insensitive, `/version` ignored) beats `*`, same-agent groups merge, longest pattern wins and Allow wins ties, `*` and trailing `$`, percent-escape case normalization, empty `Disallow` allows, `Crawl-delay` per group; linear-time matching (no regular expressions) and a 10,000 rule cap. Fetch policy per RFC: 2xx parse (first 512 KiB; larger files are truncated, not rejected); 4xx (including 401 and 403) means no restrictions; 5xx, network failure or a blocked robots redirect means **disallow everything** and is cached only `robots_error_ttl_s` (600 s) so it is retried soon; non-text content type means no restrictions. Cached per origin (scheme, host, port) for `robots_ttl_s` (24 h) using the injected clock. The robots request itself goes through steps 1 to 3 and 5 to 7. A `Crawl-delay` raises the per-host interval; one above `max_crawl_delay_s` (30 s) blocks the fetch. `Pacer` reserves the next slot per host synchronously (correct under concurrency); default minimum interval 1 s.
+
+### 5.18 Manual check tool (`cli/try_fetch.py`)
+
+`python -m meridian.cli.try_fetch selftest` runs 19 hostile URLs offline (private and metadata addresses, odd IP spellings, bad schemes, credentials, bad ports, and names whose DNS answers are private or mixed) and prints that each was blocked and that zero network requests were attempted. `python -m meridian.cli.try_fetch get URL [--no-robots] [--max-bytes N] [--show N] [--config config/tools.yaml]` fetches one real URL through every layer and prints status, redirects, content type, bytes, sha256, the IP connected to and request counts. Exit codes: 0 success, 1 blocked or failed, 2 configuration problem. `config/tools.yaml` sets the user agent (contact URL placeholder: **replace before crawling real sites**), limits, content types, robots and pacing.
+
 ## 6. Invariants the tests protect
 
 1. Ten copies of one origin count as exactly one group (`test_strength.py`).
@@ -327,6 +381,10 @@ Known limits: unit conversion ("25 basis points" = "0.25 percent") and magnitude
 18. Config: unknown keys, unknown providers, empty chains and missing API-key variables are clear `ConfigError`s; the shipped `config/models.yaml` always loads and builds without secrets; failover from a failing local provider to a hosted one works through config (simulated).
 19. Number grounding: the observed defect (25 bp to 2.5 pp) is a regression test; equal numbers in different notation match, different numbers never do; dates from date conversion are exempt but never hide a neighbouring wrong figure; a text is always grounded against itself and results are unique (hypothesis); A03 grounds against the quoted span, not the article; a dropped bad-number claim does not block a later correct duplicate.
 20. Quote location: typographic differences are tolerated by `locate_quote` only through a same-length fold (offsets valid, returned text verbatim); different words never match through the fold; `verify_quote` stays strictly exact. `reanchored` counts only kept claims and equals the length of `reanchored_details`. Prompt versions: both render, the untrusted article (with a canary) never reaches the system part, an unknown version is a structured failure, and the CLI rejects it with exit code 2.
+21. Date consistency: the observed defect (a Tuesday written next to a Wednesday date) is a regression test; every supported date form is checked; nonexistent dates and leap days are judged correctly; the source's own inconsistency is exempt but a claim cannot borrow it for a different weekday/date pairing; arbitrary text never raises (hypothesis).
+22. SSRF policy: a table of 69 hostile URLs maps to exact block reasons; for every IPv4 address a dotted quad is accepted only if public, and no decimal, hex or octal spelling of any IPv4 address is ever accepted (hypothesis over all 2^32 values); IPv4-mapped addresses are always blocked with an explicit reason on every Python version; 6to4, Teredo and NAT64 cannot launder a blocked IPv4 address; a DNS answer set with any private record is blocked; arbitrary URL text only ever raises `UrlBlocked`, and an accepted literal host is never private (fuzzing).
+23. Fetch gateway: hostile URLs cause no DNS lookup and no request; names resolving to private addresses cause no request; the connection goes to the validated IP with the hostname in `Host` and SNI, and DNS is resolved once per hop (rebinding test: public then 127.0.0.1); every redirect target is re-validated and never requested when forbidden; redirect, size, content-type, encoding and decompression-bomb limits hold; cookies and proxies are never used; only `FetchError` subclasses escape (hostile `Location` headers included); robots rules (wildcards, precedence, caching and expiry, 4xx/5xx semantics, truncation, private-redirect refusal, per-hop checks) and pacing/crawl-delay behave as specified; the pipeline order (validate, resolve, then send) and `follow_redirects=False` / `trust_env=False` are structurally asserted.
+24. Layering: `security` is pure (no network or asyncio imports); `tools` may import only `security`, `schemas` and `core`; no module outside `models/adapters` and `tools/fetch_gateway` imports `httpx`, `socket`, `requests`, `aiohttp`, `urllib3`, `urllib.request` or `http.client`; agents never import `tools`.
 
 ## 7. Differences from the blueprint (decisions made while building)
 
@@ -340,7 +398,12 @@ Known limits: unit conversion ("25 basis points" = "0.25 percent") and magnitude
 | `CompletionRequest.timeout_s` default `None` | 60 s default in router | `None` = adapter's own timeout | local CPU models need minutes; timeouts are per provider in the config |
 | Config builder in `models/config.py`, httpx only in `models/adapters/` | not specified | as stated, with an architecture test | keeps HTTP details out of the router |
 | CLI under `meridian.cli` run with `python -m` | blueprint lists a Typer CLI | plain `argparse` module, no new dependency | enough for manual checks; a full CLI can come later |
-| Default prompt is `claim_extract@2` (unevaluated) | blueprint draft is `@3` | `@2` targets defects seen in real runs; `@1` kept for A/B comparison via `--prompt-version 1` | 
+| Default prompt is `claim_extract@3` (unevaluated) | blueprint draft is `@3` (a different, aspirational text) | each version targets defects seen in real runs (`@2` numbers/pronouns/quotes, `@3` dates); older versions stay selectable via `--prompt-version` | 
+| New packages `security` and `tools` | blueprint layout has `security/` and `tools/` | as specified; `tools` depends on `security`, `schemas`, `core` | matches blueprint 17; layering and network confinement enforced by tests |
+| Fetch gateway is an in-process library, not a separate network namespace | blueprint 12.1 mentions an egress-restricted environment | in-process SSRF controls with DNS pinning | the network namespace is a deployment concern (Phase 10/12); the library enforces the same rules |
+| Own robots.txt parser | not specified | RFC 9309 parser in `robots.py` | stdlib `urllib.robotparser` ignores `*` and `$` |
+| `Accept-Encoding: gzip` only | not specified | gzip (and deflate if sent) decoded with an output limit; other encodings refused | prevents decompression bombs without a decoder dependency |
+| `config/tools.yaml` | blueprint lists `config/tools.yaml` | `fetch:` section implemented | other tools add their own sections |
 | Prompt files named `@1` | blueprint examples show `claim_extract@3` | implemented version is `claim_extract@1` | versions start at 1 for the first real implementation |
 | Prompt registry lives in `meridian.prompting`; templates sit next to their agent | blueprint put all prompts under each agent | registry is a shared package, templates stay in `agents/<agent>/prompts/` | one loader, per-agent ownership of prompts |
 | Jinja2 dependency added | blueprint listed Jinja2 | added to `pyproject.toml` (`jinja2>=3.1`) | needs `pip install -e ".[dev]"` again |
@@ -372,7 +435,7 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1   |  macOS/Linux: source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
-pytest                         # expect: 462 passed
+pytest                         # expect: 860 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -384,7 +447,15 @@ Optional live check against a local model (needs Ollama installed and a model pu
 python -m meridian.cli.try_extractor diagnose   # which settings work with your model (several real calls)
 python -m meridian.cli.try_extractor ping       # first call loads the model; run it 3 times
 python -m meridian.cli.try_extractor extract --verbose   # A03 on a synthetic sample; add --record golden.jsonl
-python -m meridian.cli.try_extractor extract --verbose --prompt-version 1   # compare with the older prompt
+python -m meridian.cli.try_extractor extract --verbose --prompt-version 2   # compare with older prompts (1, 2, 3)
+```
+
+Fetch gateway checks (no model needed):
+
+```bash
+python -m meridian.cli.try_fetch selftest                      # offline: 19 hostile URLs must all be blocked
+python -m meridian.cli.try_fetch get https://example.com/      # real network: one URL through every safety layer
+python -m meridian.cli.try_fetch get https://example.com/ --no-robots --show 0
 ```
 
 ## 10. Known limitations and open items
@@ -398,8 +469,10 @@ python -m meridian.cli.try_extractor extract --verbose --prompt-version 1   # co
 - Quote verification assumes snapshots are NFC-normalized at storage time; that contract is not enforced until S03 exists.
 - The blueprint's Phase 0 re-verification checklist (versions, licences, model benchmarks, search-provider terms) has not been performed. Dependency pins in `pyproject.toml` are minimum versions only.
 - The Budget Governor is wired to the router and agents but no orchestrator exists yet; its profile numbers are unvalidated design defaults.
+- **Fetch gateway limits:** verified with a mocked transport and a scripted resolver only; never run against the real internet in the author's sandbox (TLS certificate verification by hostname through the pinned IP relies on httpx's `sni_hostname` request extension and must be confirmed live with `try_fetch get https://...`). No `ETag`/`Last-Modified` conditional requests, no per-source policy objects yet (DATA design `fetch_policy`), no persistence of fetch audit rows, no response caching, no HTTP/2, no JavaScript rendering, no PDF/HTML text extraction (S03), no IPv6 happy-eyeballs. Same-IP-different-vhost and CDN edge cases are not special-cased. The default user-agent contact URL is the project repository: replace it before crawling real sites. Pacing is per process (not shared across workers). A robots `Crawl-delay` above 30 s blocks instead of being honoured.
+- **Date consistency is partial** (section 5.14): only dates with a year and only weekday/real-date agreement are checked; prompt `@3` is unevaluated.
 - **Number grounding is conservative and partial** (section 5.13): wrong years or days, unit conversions and magnitude words are not handled; whether `number_not_in_quote` fires too often on real articles is unmeasured.
-- The cause of the one re-anchored claim per run seen on 2026-12-02 is unknown until `extract --verbose` (Step 4.3) is run; pronouns left in claim texts ("they") are not detected by any check; prompt `@2` is unevaluated.
+- Pronouns left in claim texts ("they") are not detected by any check (prompt `@2` fixed it in 2 of 3 runs, `@1` in 0 of 2; `@3` is unmeasured). The model sometimes corrupts numbers inside its quotes ("2:25"); anchoring recovers the real sentence.
 - **Only one real model has been tried** (`qwen3:4b` through Ollama 0.40.16 on the owner's machine, one `extract` run on one synthetic article). Quality across articles, other models (e.g. `gemma3:4b`, already downloaded by the owner), the OpenAI-compatible adapter against a real server, and long articles are all untested. Speed is about 7 output tokens/s on the owner's CPU, so extracting one short article takes over a minute.
 - Only non-streaming completions are supported; there is no connection pooling tuning, no streaming and no tool-calling support in the adapters.
 - Hosted-provider support is generic (OpenAI-compatible); provider-specific features (rate-limit headers other than `Retry-After` seconds, vendor error codes) are not handled.
@@ -408,17 +481,17 @@ python -m meridian.cli.try_extractor extract --verbose --prompt-version 1   # co
 - Circuit-breaker and router state live in process memory only (no sharing across workers).
 - Agents are not persisted: no database rows, idempotency keys or message log yet.
 
-## 11. Recommended next step (Step 5, split into small slices)
+## 11. Recommended next step (Step 5 continued)
 
-First ask the owner to confirm `462 passed` and to run `extract --verbose` 3 to 5 times with the default prompt (`@2`) and 3 to 5 times with `--prompt-version 1`, then record the results in `docs/research/model_bench.md` (what to record is listed there). Do not block on this: A03 is good enough to build on, and the number check protects the claim text.
+First ask the owner to confirm `860 passed`, to run `python -m meridian.cli.try_fetch selftest` (expect 19 of 19 blocked, 0 requests) and `python -m meridian.cli.try_fetch get https://<some real news page>` (confirms the pinned-IP request and TLS hostname verification work on the real network), and to run `extract --verbose` 3 to 5 times with the default prompt `@3`; record the results in `docs/research/model_bench.md`. Do not block on the model runs.
 
-Then build the retrieval side in slices, each shipped as a full zip with tests and no internet in the default test run:
+Then continue the retrieval side in small slices, each shipped as a full zip with tests and no internet in the default test run:
 
-- **Step 5.1 Fetch Gateway (recommended next).** The SSRF-safe HTTP fetcher every tool must use: reject non-http(s) schemes, credentials in URLs, private/loopback/link-local/multicast/metadata addresses (IPv4 and IPv6, including IPv4-mapped IPv6 and DNS names that resolve to them), re-validate every redirect hop (cap the number of hops), pin the resolved IP for the connection (DNS rebinding), response size and content-type limits, timeouts, robots.txt handling and per-domain rate limiting. Adversarial tests against a local fake server and a mock transport. Pure policy logic in a separate module so it can be tested without sockets.
-- **Step 5.2 Search provider abstraction** with one adapter behind the same HTTP error mapping as the model adapters (open decision D1: the owner chooses a provider; ask for it at that point; a free or self-hosted option is preferred).
-- **Step 5.3 Page extraction and snapshots** (trafilatura or similar), NFC normalization, sha256 snapshot hashing, snapshot store interface (in-memory and file system implementations).
-- **Step 5.4 Quarantined reader and A05 Evidence Analyst** (stance, verbatim quote, directness; `verify_quote` as a hard filter; number grounding for statistic claims).
+- **Step 5.2 Search provider abstraction** with one adapter behind the same HTTP error mapping and a recorded-fixtures mode. Open decision D1: ask the owner which provider to use (a free or self-hosted option is preferred: e.g. a self-hosted metasearch instance, or a provider with a free tier); the adapter must route result-page fetches through the Fetch Gateway and treat snippets as untrusted text.
+- **Step 5.3 Page extraction and snapshots** (readability-style main-text extraction, e.g. trafilatura after a version/licence check), NFC normalization, sha256 snapshot hashing, snapshot store interface (in-memory and file system), snapshot records tied to `FetchResult`.
+- **Step 5.4 Quarantined reader and A05 Evidence Analyst** (stance, verbatim quote, directness; `verify_quote` as a hard filter; number and date grounding for statistic and event claims).
 - **Step 5.5 Minimal A04 Research Agent** loop with the Budget Governor and adaptive stopping.
+- Possible small follow-ups: a deterministic relative-date resolver (`Tuesday` + article date -> calendar date, with the weekday check as a safety net); a decontextualization check for leftover pronouns.
 
 Alternative path (blueprint Phase 2, "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph. On Windows this needs Docker Desktop (WSL2), which may be friction on a 16 GB laptop; do it when the owner is ready.
 
@@ -426,8 +499,8 @@ After either, the blueprint order continues: persistence, ingestion (Phase 3), r
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 4.3 `pytest` output (expected `462 passed`; no new dependencies, no reinstall needed) and resolve any failures first. Steps 1 to 4.2 are confirmed green on their machine (section 2.2). Ask for `extract --verbose` outputs with prompt `@2` and `--prompt-version 1` when convenient, but do not block on them.
-   (Live results so far: sections 2.1 and 2.2 and `docs/research/model_bench.md`.)
+1. Ask the owner for the Step 5.1 `pytest` output (expected `860 passed`; no new dependencies, no reinstall needed: `httpx` and `PyYAML` were already required) and the output of `try_fetch selftest` and one `try_fetch get https://...` against a real site; resolve any failures first. Steps 1 to 4.3 are confirmed green on their machine (sections 2.2 and 2.3). Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+   (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.
 4. After the owner confirms green tests, update this file: status table, module reference, invariants, deviations, limitations and next step.
