@@ -1,0 +1,37 @@
+# Tool configuration. Section `fetch` configures the Fetch Gateway (S02), the only code that
+# sends HTTP requests to the open web. Every key is optional; these are the defaults.
+fetch:
+  # Identify Meridian honestly (blueprint 9.3). Replace the contact URL before crawling real sites.
+  user_agent: "MeridianBot/0.1 (+https://github.com/AdityaDabgotra/Multi_Agent_News_Generator)"
+  robots_token: MeridianBot      # the name sites use in robots.txt "User-agent:" lines
+  respect_robots: true           # a disallow means no fetch
+
+  max_bytes: 5242880             # decoded body cap: 5 MiB
+  robots_max_bytes: 524288       # robots.txt is parsed up to 512 KiB (RFC 9309 minimum is 500 KiB)
+  max_redirects: 5
+  block_https_downgrade: true    # refuse a redirect from https to http
+  allowed_ports: [80, 443]
+  allowed_schemes: [https, http]
+  allowed_content_types:
+    - text/html
+    - application/xhtml+xml
+    - text/plain
+    - text/xml
+    - application/xml
+    - application/rss+xml
+    - application/atom+xml
+    - application/json
+    - application/feed+json
+    - application/pdf
+  # allowed_domains: [example.com]   # uncomment to restrict fetching to these domains + subdomains
+  # extra_denied_networks: ["203.0.113.0/24"]
+  max_connect_attempts: 3
+
+  connect_timeout_s: 5
+  read_timeout_s: 15
+  total_timeout_s: 30
+
+  default_min_interval_s: 1.0    # minimum seconds between requests to the same host
+  max_crawl_delay_s: 30          # a robots.txt Crawl-delay above this blocks the fetch
+  robots_ttl_s: 86400
+  robots_error_ttl_s: 600
