@@ -99,6 +99,8 @@ What the data supports (small samples: 3 runs of `@2`, 2 of `@1`):
 - Speed: 76.9 to 110.2 s for about 600 to 700 output tokens (6.1 to 8.5 tokens/s). `@2` is no slower than `@1` in a meaningful way (run A at 110 s looks like noise, e.g. model reload).
 - Not yet measured: `@3`, `gemma3:4b`, RAM, real articles.
 
+**Step 4.4 prompt `@3`, first live run (2026-12-04; `qwen3:4b`, synthetic sample, owner's machine): 1 run only, no conclusions yet.** 92.3 s, 757 / 561 tokens (about 6.1 tokens/s), 5 kept / 0 dropped, 1 non-verifiable. Weekdays kept as written ("on Tuesday"; no invented dates or years, `date_inconsistent` did not fire). The pronoun in claim 4 was resolved (the claim equals the verbatim quote). The model again corrupted a number inside its quote ("2:25 basis points"; re-anchored correctly, claim text correct). Flaw: claim 5 ("The committee will meet again in December and is expected to hold rates steady") merged a scheduled event with a forecast and was typed `event` / verifiable; `@1` and `@2` runs split or typed it differently. The same day's `try_fetch get https://example.com/` confirmed the fetch gateway works on the real network.
+
 **To do:** (1) run `python -m meridian.cli.try_extractor extract --verbose` 3 to 5 times with the Step 4.4 code (default prompt `claim_extract@3`) and record per run: wall time, claims kept/dropped, drop reasons (especially `number_not_in_quote` and `date_inconsistent`), re-anchored details, pronouns left in claim texts, and whether weekdays were kept as written. (2) Repeat with `gemma3:4b` (non-thinking; if Ollama rejects `think`, remove that line from `config/models.yaml`). (3) Note RAM in Task Manager while the model is loaded.
 
 ## Results table
@@ -108,6 +110,7 @@ What the data supports (small samples: 3 runs of `@2`, 2 of `@1`):
 | 2026-12-01 | qwen3:4b | (not recorded) | ~6.7 (single run) | 0 | 81.3 (1 run) | 4 / 1 | n/a (1 dropped, not inspected) | 0 (1 run) | (not recorded) | `think: false`; headline claim lost before Step 4.2 |
 | 2026-12-02 | qwen3:4b | (not recorded) | 6.3 to 7.7 (extract, 4 runs, includes everything) | not measured | 77.4 to 95.6 (4 runs) | 5 / 0 in every run | 0 dropped; 1 of 4 runs had a distorted number in an accepted claim | 0 (4 runs) | (not recorded) | prompt v1, Step 4.2 code; 1 re-anchored claim per run (cause unknown); pronoun left in a claim in 3 of 4 runs |
 | 2026-12-02 (later) | qwen3:4b | (not recorded) | 6.1 to 8.5 (extract, 5 runs, prompts @1 and @2) | not measured | 76.9 to 110.2 (5 runs) | 5 / 0 in every run | 0 dropped; number check fired 0 times | 0 (5 runs) | (not recorded) | @1: quote number corrupted ("2:25") in 2 of 2; @2: wrong weekday/date in 2 of 3, year added in 3 of 3, pronoun fixed in 2 of 3 |
+| 2026-12-04 | qwen3:4b | (not recorded) | 6.1 (extract, 1 run, prompt @3) | not measured | 92.3 (1 run) | 5 / 0 | 0 dropped | 0 (1 run) | (not recorded) | @3: weekdays kept, pronoun fixed, quote number corrupted ("2:25") and re-anchored; claim 5 merges event and forecast |
 | | | | | | | | | | | |
 
 ## What to look at

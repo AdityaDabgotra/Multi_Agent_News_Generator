@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.1 | Written: 2026-12-02 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.2 | Written: 2026-12-04 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -25,8 +25,9 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 4.2** quote re-anchoring, `extract --verbose`, `diagnose` recommends the fastest setting | **Done. Confirmed on the owner's machine 2026-12-02: 411 passed, ruff and mypy clean, `extract --verbose` run 4 times** (see 2.2) |
 | **Step 4.3** number-grounding check, typography-tolerant quote location, re-anchoring diagnostics, prompt `claim_extract@2`, `--prompt-version` | **Done. Confirmed on the owner's machine 2026-12-02: 462 passed, lint and types clean, 5 live comparison runs** (see 2.3) |
 | **Step 4.4** date-consistency check (`date_inconsistent`), prompt `claim_extract@3` (default) | **Built (see 2.4). Verified in the author's sandbox. Owner confirmation pending** |
-| **Step 5.1** Fetch Gateway: SSRF guard, DNS pinning, redirects, size/type limits, robots.txt, pacing, `try_fetch` CLI | **Built (860 tests in total). Verified in the author's sandbox only (no live network there). Owner confirmation pending** (see 2.5) |
-| Step 5.2 onward | Not started |
+| **Step 5.1** Fetch Gateway: SSRF guard, DNS pinning, redirects, size/type limits, robots.txt, pacing, `try_fetch` CLI | **Done. Confirmed on the owner's machine 2026-12-04: `try_fetch selftest` 19 of 19 blocked with 0 requests; `try_fetch get https://example.com/` worked on the real network** (see 2.5) |
+| **Step 5.2** search provider abstraction: result cleaning and leakage filters, SearXNG adapter, record/replay fixtures, `try_search` CLI | **Built (1027 tests in total). Verified in the author's sandbox with a fake server and a SYNTHETIC fixture only. Owner confirmation pending** (see 2.6) |
+| Step 5.3 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
@@ -90,6 +91,12 @@ Step 4.3 changes (462 tests: 51 new; mypy strict clean on 51 source files, ruff 
 
 The only code in Meridian allowed to send HTTP requests to the open web (an architecture test enforces this). 860 tests in total (Step 4.4 added 33 and Step 5.1 added 365, including property tests over all IPv4 addresses), mypy strict clean on 64 source files, coverage 98% overall (security and gateway modules 97 to 100%). 33 deliberate bugs were injected one at a time into the SSRF, gateway, robots and pacer code: all were caught except one equivalent mutant (a redundant redirect-limit guard); four test gaps found this way were closed. Not run against the live internet in the author's sandbox; the owner should run `python -m meridian.cli.try_fetch get <url>` (section 5.18). Details in sections 5.15 to 5.18.
 
+**Owner confirmation (2026-12-04):** 854 tests passed instead of the expected 860, lint and types clean. The six missing tests are exactly the ones added to `tests/unit/test_architecture.py` in Step 5.1 (its progress line showed 12 tests instead of 18): that one file had not been overwritten when the zip was unpacked. `try_fetch selftest` blocked 19 of 19 hostile URLs with 0 requests attempted; `try_fetch get https://example.com/` fetched the page for real: status 200, 577 bytes, connected to the pinned IP 172.66.147.243, robots.txt fetched (2 requests), so **TLS certificate verification by hostname through the pinned IP works on the real network** (the main unknown of the slice). One `extract --verbose` run with the default prompt `@3` (92.3 s, 757/561 tokens): weekdays kept as written ("on Tuesday"), no `date_inconsistent` or `number_not_in_quote` drops, the pronoun in claim 4 was resolved (the claim is the verbatim quote), the model again corrupted a number inside its quote (`2:25 basis points`, re-anchored correctly), and claim 5 merged the scheduled December meeting with the expectation about rates and was typed `event` and verifiable although the second half is a forecast (a flaw in `@3`'s output, not caught by any check).
+
+### 2.6 Step 5.2: search provider abstraction
+
+`meridian.tools.search` (section 5.19 to 5.22). The provider-independent part is complete: query and response types, cleaning of everything a search engine returns (it is UNTRUSTED), result-URL safety (the SSRF policy is applied to every result URL), de-duplication, leakage filters for benchmark runs (date cut-off, fact-checking domain exclusion, per-domain cap), record/replay of responses (JSON Lines with capture dates), a SearXNG adapter (self-hosted, no API key) and `try_search`. The owner has not yet chosen a search provider (open decision D1); this slice was built so nothing blocks on that choice, and a key-based provider (for example Brave Search or Tavily) can be added as another adapter behind the same interface. 1027 tests in total (167 new in Step 5.2), mypy strict clean on 75 source files, coverage 98% overall (search modules 98 to 100%). 27 deliberate bugs were injected into the search code one at a time: all were caught after one weak test (HTML-labelled JSON) was strengthened. **Never run against a live SearXNG instance**: the response shape is taken from third-party client code and the official request documentation, and the only fixture is `tests/fixtures/search/synthetic_searxng_response.json`, explicitly marked SYNTHETIC. The owner should capture a real one with `try_search --record` if an instance is available.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -101,7 +108,7 @@ The only code in Meridian allowed to send HTTP requests to the open web (an arch
 
 None of the infrastructure above exists yet. Step 1 implements only the portion that is pure logic.
 
-## 4. What has been built (Steps 1 to 5.1)
+## 4. What has been built (Steps 1 to 5.2)
 
 ### 4.1 Repository layout (as it exists)
 
@@ -112,7 +119,7 @@ meridian/
 ├─ .gitignore
 ├─ config/verification_policy.yaml     default thresholds for the decision table
 ├─ config/models.yaml                  providers and per-role model chains (edit model names here)
-├─ config/tools.yaml                   fetch gateway settings (user agent, limits, robots, pacing)
+├─ config/tools.yaml                   `fetch:` (gateway) and `search:` (provider, result policy) settings
 ├─ docs/
 │  ├─ PROJECT_STATE.md                 this file
 │  ├─ research/model_bench.md          EMPTY template for real model measurements
@@ -133,9 +140,12 @@ meridian/
 │  ├─ security/    __init__, ssrf.py              (pure URL/IP policy; no network imports)
 │  ├─ tools/       __init__, fetch_gateway/{__init__, errors.py, config.py, resolver.py, pacer.py,
 │  │               robots.py, gateway.py, offline.py}   (the only code that uses the open web)
+│  │               search/{__init__, types.py, text.py, process.py, errors.py, provider.py, config.py,
+│  │               fixture.py, adapters/{__init__, searxng.py}}   (finding pages; never fetches them)
 │  ├─ synthesis/   __init__, assembly.py
-│  └─ cli/         __init__, try_extractor.py, try_fetch.py   (manual live checks; nothing may import them)
+│  └─ cli/         __init__, try_extractor.py, try_fetch.py, try_search.py   (manual live checks; nothing may import them)
 └─ tests/
+   ├─ fixtures/search/synthetic_searxng_response.json   (SYNTHETIC, hand-written; not a real capture)
    ├─ conftest.py                      fixtures: policy, make_item, make_features, repo_root
    └─ unit/
       ├─ core/          test_ids.py (7), test_clock.py (3), test_budget.py (21)
@@ -144,17 +154,19 @@ meridian/
       │                 test_openai_compat.py (18), test_config.py (18)
       ├─ prompting/     test_untrusted.py (7), test_registry.py (14)
       ├─ agents/        test_base.py (9), test_claim_extractor.py (43)
-      ├─ cli/           test_try_extractor.py (22), test_try_fetch.py (9)
+      ├─ cli/           test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6)
       ├─ schemas/       test_schemas.py (18)
       ├─ verification/  test_policy.py (8), test_strength.py (11), test_decision.py (25),
       │                 test_aggregation.py (21), test_properties.py (7)
       ├─ evidence/      test_quotes.py (27), test_numbers.py (30), test_dates.py (28), test_lineage.py (23)
       ├─ security/      test_ssrf.py (149)
-      ├─ tools/         test_fetch_gateway.py (145), test_robots.py (35), test_fetch_support.py (21)
+      ├─ tools/         test_fetch_gateway.py (145), test_robots.py (35), test_fetch_support.py (21),
+      │                 test_search_text.py (52), test_search_process.py (38),
+      │                 test_search_searxng.py (32), test_search_fixture_config.py (38)
       ├─ synthesis/     test_assembly.py (13)
-      └─ test_architecture.py (18)
+      └─ test_architecture.py (19)
 ```
-Totals: 860 tests across 33 test files; 64 Python source files plus three prompt templates and two config files.
+Totals: 1027 tests across 38 test files; 75 Python source files plus three prompt templates and two config files, one test fixture.
 
 ### 4.2 Module reference
 
@@ -182,6 +194,8 @@ Totals: 860 tests across 33 test files; 64 Python source files plus three prompt
 **`meridian.security`** (`ssrf.py`, pure policy, section 5.15): `UrlPolicy`, `validate_url(url, policy) -> CheckedUrl`, `validate_resolved(host, answers, policy)`, `blocked_address_reason(ip, policy)`, `BlockReason`, `UrlBlocked`.
 
 **`meridian.tools.fetch_gateway`** (sections 5.16 to 5.18): `FetchGateway(config, resolver=, transport=, clock=, pacer=)` with `async fetch(url, respect_robots=, min_interval_s=, max_bytes=, allowed_content_types=) -> FetchResult`; `FetchConfig` / `load_fetch_config(path)`; `FetchBlocked` / `FetchTransportError` / `FetchHttpError` (all `FetchError` with `code`, `detail`, `retryable`, `status`, `retry_after_s`); `Resolver`, `SystemResolver`, `StaticResolver`; `Pacer`; `parse_robots`, `RobotsRules`; `OfflineTransport`; `GatewayStats`.
+
+**`meridian.tools.search`** (sections 5.19 to 5.22): `SearchQuery(text, max_results, page, language, time_range, date_to)`, `SearchHit`, `SearchResponse`; `SearchProvider` protocol (`name`, `async search(query) -> SearchResponse`); `SearxngProvider(config, transport=, clock=, pacer=)`; `FixtureProvider(path)`, `RecordingProvider(inner, path, clock)`, `query_key`; `SearchConfig` / `load_search_config(path)` / `build_provider(config)`; `process_hits(raw_hits, max_results, ResultPolicy)`, `RawHit`, `FACT_CHECK_DOMAINS`, `parse_published`; text helpers `clean_text`, `sanitize_query`, `canonicalize_url`, `dedupe_key`; `SearchError` (`code`, `detail`, `retryable`, `retry_after_s`).
 
 **`meridian.evidence.dates`** (section 5.14): `date_problems(claim_text, source_text="") -> list[str]`.
 
@@ -359,6 +373,22 @@ Own RFC 9309 parser (the stdlib parser ignores `*` and `$`): groups and consecut
 
 `python -m meridian.cli.try_fetch selftest` runs 19 hostile URLs offline (private and metadata addresses, odd IP spellings, bad schemes, credentials, bad ports, and names whose DNS answers are private or mixed) and prints that each was blocked and that zero network requests were attempted. `python -m meridian.cli.try_fetch get URL [--no-robots] [--max-bytes N] [--show N] [--config config/tools.yaml]` fetches one real URL through every layer and prints status, redirects, content type, bytes, sha256, the IP connected to and request counts. Exit codes: 0 success, 1 blocked or failed, 2 configuration problem. `config/tools.yaml` sets the user agent (contact URL placeholder: **replace before crawling real sites**), limits, content types, robots and pacing.
 
+### 5.19 Search results pipeline (`tools/search/process.py`, `text.py`, `types.py`)
+
+Everything a search engine returns is untrusted. `process_hits(raw_hits, max_results, policy)` turns adapter output into `SearchHit`s: (1) the URL must pass the static SSRF policy (`canonicalize_url`; private addresses, odd IP spellings, other schemes, credentials and odd ports are dropped and counted as `unsafe_or_invalid_url`) and loses tracking parameters (`utm_*`, `fbclid`, `gclid`, `msclkid`, `mc_cid`, ...; the query string is otherwise left untouched) and its fragment; (2) domains in `blocked_domains` (and, with `exclude_fact_check`, the starter list `FACT_CHECK_DOMAINS` of fact-checking organisations, which a benchmark such as AVeriTeC is built from) are dropped, matching the domain and its subdomains only; (3) duplicates (same page ignoring scheme, `www.`, trailing slash, host case) are merged, keeping the first position and the union of engines; (4) the leakage cut-off `date_to` is applied by Meridian itself using each result's published date (UTC days, inclusive), because engines cannot do it: results without a date are kept with a warning ("leakage risk") or dropped, per `unknown_date_policy`; (5) `max_per_domain` diversifies; (6) titles and snippets are NFC-normalised, stripped of control, bidi and zero-width characters, whitespace-collapsed and length-limited (300 and 1000 characters); a missing title falls back to the domain; scores must be real numbers. Dropped counts by reason and warnings travel in `SearchResponse`. Injection text in snippets is kept as inert data: it reaches a model only through the `untrusted()` prompt helper, and a result URL may only be requested through the Fetch Gateway. `sanitize_query` removes word-leading `!` and `:` (SearXNG "bangs" and shortcuts) so claim text cannot switch engines or trigger external redirects (a precaution based on SearXNG's documented query syntax; not verified against a live instance).
+
+### 5.20 SearXNG adapter (`tools/search/adapters/searxng.py`)
+
+`GET {base_url}/search` with `q`, `format=json`, `pageno`, `categories`, optional `engines`, `language`, `time_range` (SearXNG supports only `day`, `month` or `year`, relative to now). The instance must allow JSON (`search.formats` in `settings.yml`); otherwise it answers 403, reported as `search_format_disabled` with the fix. The endpoint is the operator-configured `base_url` (typically local, so private addresses are allowed there and it is NOT SSRF-checked); the adapter requests nothing else, never follows redirects (`search_bad_response`), ignores environment proxies, sends no cookies, caps the response at `max_response_bytes` (2 MiB), requires a JSON content type, and paces calls (`min_interval_s`). Errors: 403 `search_format_disabled`, 401 `search_auth`, 429 `search_rate_limited` (retryable, `Retry-After`), 5xx `search_unavailable` (retryable), timeouts `search_timeout` (retryable), everything malformed `search_bad_response`, a query with nothing left after sanitising `search_bad_query`. Parsing tolerates odd types and missing fields (malformed entries are counted in a warning); `unresponsive_engines` become warnings (at most 5); `number_of_results` becomes `total_reported`. Response fields used: `results[].url|title|content|engine|engines|publishedDate|score`, `number_of_results`, `unresponsive_engines`, `error` (from third-party client code; confirm with a live capture).
+
+### 5.21 Record and replay (`tools/search/fixture.py`)
+
+`RecordingProvider` appends one JSON object per line (`captured_at`, `provider`, `key`, `response`) to a file; `FixtureProvider` replays it. The key (`query_key`) is the SHA-256 of the query options with the text lowercased and whitespace-collapsed, so any option change (results count, page, language, time range, cut-off) is a different query. A replay for an unrecorded query raises `search_fixture_miss` (never an invented answer); a corrupt line raises an error naming file and line. This is the mechanism for reproducible benchmark runs and for development without a search instance. Fixtures must be real captures labelled with date and licence note, or synthetic and named `synthetic_*` (the shipped one is synthetic).
+
+### 5.22 Manual check tool (`cli/try_search.py`)
+
+`python -m meridian.cli.try_search "query" [--base-url http://localhost:8080] [--max-results N] [--page N] [--language en] [--time-range day|month|year] [--date-to YYYY-MM-DD] [--exclude-fact-check] [--record FILE] [--provider searxng|fixture] [--fixture FILE] [--config config/tools.yaml]`. Prints cleaned hits (rank, domain, title, URL, date, engines, snippet), what was dropped and why, and warnings. `--record` also appends the response to a fixture file; `--fixture` replays offline. Exit codes: 0 success, 1 search failed (code, detail, retryable), 2 invalid options or configuration.
+
 ## 6. Invariants the tests protect
 
 1. Ten copies of one origin count as exactly one group (`test_strength.py`).
@@ -384,7 +414,10 @@ Own RFC 9309 parser (the stdlib parser ignores `*` and `$`): groups and consecut
 21. Date consistency: the observed defect (a Tuesday written next to a Wednesday date) is a regression test; every supported date form is checked; nonexistent dates and leap days are judged correctly; the source's own inconsistency is exempt but a claim cannot borrow it for a different weekday/date pairing; arbitrary text never raises (hypothesis).
 22. SSRF policy: a table of 69 hostile URLs maps to exact block reasons; for every IPv4 address a dotted quad is accepted only if public, and no decimal, hex or octal spelling of any IPv4 address is ever accepted (hypothesis over all 2^32 values); IPv4-mapped addresses are always blocked with an explicit reason on every Python version; 6to4, Teredo and NAT64 cannot launder a blocked IPv4 address; a DNS answer set with any private record is blocked; arbitrary URL text only ever raises `UrlBlocked`, and an accepted literal host is never private (fuzzing).
 23. Fetch gateway: hostile URLs cause no DNS lookup and no request; names resolving to private addresses cause no request; the connection goes to the validated IP with the hostname in `Host` and SNI, and DNS is resolved once per hop (rebinding test: public then 127.0.0.1); every redirect target is re-validated and never requested when forbidden; redirect, size, content-type, encoding and decompression-bomb limits hold; cookies and proxies are never used; only `FetchError` subclasses escape (hostile `Location` headers included); robots rules (wildcards, precedence, caching and expiry, 4xx/5xx semantics, truncation, private-redirect refusal, per-hop checks) and pacing/crawl-delay behave as specified; the pipeline order (validate, resolve, then send) and `follow_redirects=False` / `trust_env=False` are structurally asserted.
-24. Layering: `security` is pure (no network or asyncio imports); `tools` may import only `security`, `schemas` and `core`; no module outside `models/adapters` and `tools/fetch_gateway` imports `httpx`, `socket`, `requests`, `aiohttp`, `urllib3`, `urllib.request` or `http.client`; agents never import `tools`.
+24. Layering: `security` is pure (no network or asyncio imports); `tools` may import only `security`, `schemas` and `core`; no module outside `models/adapters`, `tools/fetch_gateway` and `tools/search/adapters` imports `httpx`, `socket`, `requests`, `aiohttp`, `urllib3`, `urllib.request` or `http.client`; agents never import `tools`; search adapters never fetch result URLs, never follow redirects, and have a single request site (`{base_url}/search`).
+25. Search cleaning: control, bidi and zero-width characters never survive in titles or snippets; engine operators never survive at the start of a query word; every surviving result URL passes the SSRF policy and carries no tracking parameter or fragment; `canonicalize_url` is total and idempotent (hypothesis); the date cut-off is inclusive, UTC-based and never lets a later result through (hypothesis); unknown dates follow the configured policy and warn; arbitrary engine output never crashes processing and keeps rank, size and URL guarantees (hypothesis).
+26. SearXNG adapter: the only request ever sent is `GET {base_url}/search` with the documented parameters; redirects are reported, never followed; oversized, non-JSON, HTML-labelled and malformed responses are `search_bad_response`; HTTP and network failures map to stable codes with the right `retryable`; odd result entries never crash the parser; the `date_to` cut-off is never sent to the engine.
+27. Record/replay: a recording replays to equal responses, keys ignore text case and whitespace but not options, a miss is an error, corrupt files name the line; the shipped `config/tools.yaml` `search:` section equals the defaults.
 
 ## 7. Differences from the blueprint (decisions made while building)
 
@@ -403,7 +436,10 @@ Own RFC 9309 parser (the stdlib parser ignores `*` and `$`): groups and consecut
 | Fetch gateway is an in-process library, not a separate network namespace | blueprint 12.1 mentions an egress-restricted environment | in-process SSRF controls with DNS pinning | the network namespace is a deployment concern (Phase 10/12); the library enforces the same rules |
 | Own robots.txt parser | not specified | RFC 9309 parser in `robots.py` | stdlib `urllib.robotparser` ignores `*` and `$` |
 | `Accept-Encoding: gzip` only | not specified | gzip (and deflate if sent) decoded with an output limit; other encodings refused | prevents decompression bombs without a decoder dependency |
-| `config/tools.yaml` | blueprint lists `config/tools.yaml` | `fetch:` section implemented | other tools add their own sections |
+| `config/tools.yaml` | blueprint lists `config/tools.yaml` | `fetch:` and `search:` sections implemented | other tools add their own sections |
+| Search adapters may use httpx | the rule "only the gateway touches the network" | `tools/search/adapters` is a third allowed place, for operator-configured search endpoints | result URLs are still fetched only through the gateway (tested) |
+| `date_to` cut-off applied in Meridian, not by the engine | evaluation doc 1.3 asks for a temporal cut-off on every search | `process_hits` filters by each result's published date | SearXNG only supports relative `time_range`; undated results are a documented leakage risk (`unknown_date_policy`) |
+| SearXNG first, no API-key provider yet | open decision D1 | provider-independent core + SearXNG + fixtures | the owner has not chosen a provider; key-based adapters (Brave Search, Tavily, ...) plug into the same protocol |
 | Prompt files named `@1` | blueprint examples show `claim_extract@3` | implemented version is `claim_extract@1` | versions start at 1 for the first real implementation |
 | Prompt registry lives in `meridian.prompting`; templates sit next to their agent | blueprint put all prompts under each agent | registry is a shared package, templates stay in `agents/<agent>/prompts/` | one loader, per-agent ownership of prompts |
 | Jinja2 dependency added | blueprint listed Jinja2 | added to `pyproject.toml` (`jinja2>=3.1`) | needs `pip install -e ".[dev]"` again |
@@ -435,7 +471,7 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1   |  macOS/Linux: source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
-pytest                         # expect: 860 passed
+pytest                         # expect: 1027 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -458,6 +494,14 @@ python -m meridian.cli.try_fetch get https://example.com/      # real network: o
 python -m meridian.cli.try_fetch get https://example.com/ --no-robots --show 0
 ```
 
+Search checks (need your own SearXNG with JSON output enabled; otherwise skip):
+
+```bash
+python -m meridian.cli.try_search "northern reserve bank rate rise" --base-url http://localhost:8080
+python -m meridian.cli.try_search "query" --record evaluation/search_cache/run1.jsonl   # capture a REAL fixture
+python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1.jsonl   # replay offline
+```
+
 ## 10. Known limitations and open items
 
 - **Not built yet:** database, queue, LangGraph orchestration, model router, tools, ingestion, agents, API, frontend, observability, evaluation harness, prompts in code. These exist only as design in the blueprint.
@@ -469,6 +513,7 @@ python -m meridian.cli.try_fetch get https://example.com/ --no-robots --show 0
 - Quote verification assumes snapshots are NFC-normalized at storage time; that contract is not enforced until S03 exists.
 - The blueprint's Phase 0 re-verification checklist (versions, licences, model benchmarks, search-provider terms) has not been performed. Dependency pins in `pyproject.toml` are minimum versions only.
 - The Budget Governor is wired to the router and agents but no orchestrator exists yet; its profile numbers are unvalidated design defaults.
+- **Search limits:** only a fake server and a SYNTHETIC fixture were used; the SearXNG response shape and the `!`/`:` query-operator behaviour are not confirmed against a live instance. Public SearXNG instances usually disable JSON or block bots; run your own. SearXNG cannot bound results by end date, so benchmark leakage control relies on result dates, which many results lack (`unknown_date_policy: drop` is the strict setting). The fact-checking domain list is a starter list. No caching, no retry or backoff inside the adapter (the caller decides), no API-key providers, no Google-style quota accounting, no news/image categories, no result re-ranking or diversification beyond `max_per_domain` (A04's job). Query text is sent to the configured instance and onward to its upstream engines: do not put secrets in claims.
 - **Fetch gateway limits:** verified with a mocked transport and a scripted resolver only; never run against the real internet in the author's sandbox (TLS certificate verification by hostname through the pinned IP relies on httpx's `sni_hostname` request extension and must be confirmed live with `try_fetch get https://...`). No `ETag`/`Last-Modified` conditional requests, no per-source policy objects yet (DATA design `fetch_policy`), no persistence of fetch audit rows, no response caching, no HTTP/2, no JavaScript rendering, no PDF/HTML text extraction (S03), no IPv6 happy-eyeballs. Same-IP-different-vhost and CDN edge cases are not special-cased. The default user-agent contact URL is the project repository: replace it before crawling real sites. Pacing is per process (not shared across workers). A robots `Crawl-delay` above 30 s blocks instead of being honoured.
 - **Date consistency is partial** (section 5.14): only dates with a year and only weekday/real-date agreement are checked; prompt `@3` is unevaluated.
 - **Number grounding is conservative and partial** (section 5.13): wrong years or days, unit conversions and magnitude words are not handled; whether `number_not_in_quote` fires too often on real articles is unmeasured.
@@ -483,15 +528,14 @@ python -m meridian.cli.try_fetch get https://example.com/ --no-robots --show 0
 
 ## 11. Recommended next step (Step 5 continued)
 
-First ask the owner to confirm `860 passed`, to run `python -m meridian.cli.try_fetch selftest` (expect 19 of 19 blocked, 0 requests) and `python -m meridian.cli.try_fetch get https://<some real news page>` (confirms the pinned-IP request and TLS hostname verification work on the real network), and to run `extract --verbose` 3 to 5 times with the default prompt `@3`; record the results in `docs/research/model_bench.md`. Do not block on the model runs.
+First ask the owner to unpack the zip so EVERY file is replaced (in particular `tests/unit/test_architecture.py`), confirm `1027 passed`, and, if they run a SearXNG instance with JSON enabled, run `try_search` against it with `--record` and send the output (this replaces the synthetic fixture with a real capture and confirms the response shape). Do not block on it. Also ask which search provider they want long term (open decision D1: SearXNG self-hosted, or a key-based API such as Brave Search or Tavily; a second adapter is a small slice).
 
 Then continue the retrieval side in small slices, each shipped as a full zip with tests and no internet in the default test run:
 
-- **Step 5.2 Search provider abstraction** with one adapter behind the same HTTP error mapping and a recorded-fixtures mode. Open decision D1: ask the owner which provider to use (a free or self-hosted option is preferred: e.g. a self-hosted metasearch instance, or a provider with a free tier); the adapter must route result-page fetches through the Fetch Gateway and treat snippets as untrusted text.
-- **Step 5.3 Page extraction and snapshots** (readability-style main-text extraction, e.g. trafilatura after a version/licence check), NFC normalization, sha256 snapshot hashing, snapshot store interface (in-memory and file system), snapshot records tied to `FetchResult`.
-- **Step 5.4 Quarantined reader and A05 Evidence Analyst** (stance, verbatim quote, directness; `verify_quote` as a hard filter; number and date grounding for statistic and event claims).
-- **Step 5.5 Minimal A04 Research Agent** loop with the Budget Governor and adaptive stopping.
-- Possible small follow-ups: a deterministic relative-date resolver (`Tuesday` + article date -> calendar date, with the weekday check as a safety net); a decontextualization check for leftover pronouns.
+- **Step 5.3 Page extraction and snapshots:** main-text extraction from fetched HTML (readability style; check candidate libraries such as trafilatura for version, licence and Windows support first), NFC normalization, snapshot records tied to `FetchResult` (url, final_url, retrieved_at, sha256, content type, text), a snapshot store interface with in-memory and file-system implementations, and a text/PDF decision (PDF text extraction can be a later slice). All extracted text is untrusted.
+- **Step 5.4 Quarantined reader and A05 Evidence Analyst:** stance, verbatim quote (via `verify_quote` as a hard filter), directness; number and date grounding for statistic and event claims; injection tests with canaries.
+- **Step 5.5 Minimal A04 Research Agent:** loop over plan questions with search, fetch (through the gateway), snapshot, read, Budget Governor accounting and adaptive stopping; leakage options from `ResultPolicy` for benchmark runs.
+- Small follow-ups: a deterministic relative-date resolver (`Tuesday` + article date -> calendar date, with `date_problems` as a safety net); a check for claims that mix a fact with a forecast (seen in prompt `@3` output); a decontextualization check for leftover pronouns; search result caching and retry policy.
 
 Alternative path (blueprint Phase 2, "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph. On Windows this needs Docker Desktop (WSL2), which may be friction on a 16 GB laptop; do it when the owner is ready.
 
@@ -499,7 +543,7 @@ After either, the blueprint order continues: persistence, ingestion (Phase 3), r
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.1 `pytest` output (expected `860 passed`; no new dependencies, no reinstall needed: `httpx` and `PyYAML` were already required) and the output of `try_fetch selftest` and one `try_fetch get https://...` against a real site; resolve any failures first. Steps 1 to 4.3 are confirmed green on their machine (sections 2.2 and 2.3). Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+1. Ask the owner for the Step 5.2 `pytest` output (expected `1027 passed`; no new dependencies, no reinstall needed) and make sure they replaced ALL files when unpacking (their last run showed 854 because `tests/unit/test_architecture.py` was not overwritten); resolve any failures first. Steps 1 to 5.1 are confirmed green on their machine (sections 2.2, 2.3 and 2.5). Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
    (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.
