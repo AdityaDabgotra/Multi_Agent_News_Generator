@@ -5,7 +5,7 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 5.1 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
+Steps 1 to 5.2 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
@@ -14,11 +14,11 @@ Steps 1 to 5.1 of the build: pure logic, model router, prompt registry, the firs
 | `meridian.verification` | Policy loader, evidence-strength maths, **verdict decision table (R1-R8)**, compound-claim aggregation |
 | `meridian.evidence` | Verbatim quote verification; **number grounding** (a claim's figures must appear in its quote); **date consistency** (real dates, matching weekdays); **lineage / independence analysis** (origin groups, circular sourcing) |
 | `meridian.security` | **SSRF guard**: pure URL and IP policy (private/metadata addresses, odd IP spellings, IPv6 tricks, bad schemes, credentials, ports) |
-| `meridian.tools` | **Fetch Gateway**: the only code that touches the open web (DNS pinning, per-hop redirect checks, size/type limits, robots.txt, per-host pacing) |
+| `meridian.tools` | **Fetch Gateway**: the only code that fetches web pages (DNS pinning, per-hop redirect checks, size/type limits, robots.txt, per-host pacing); **Search**: provider interface, SearXNG adapter, result cleaning (untrusted text, unsafe URLs, tracking parameters, duplicates), benchmark leakage filters, record/replay fixtures |
 | `meridian.models` | Model router (fallback chains, retries, circuit breakers, structured-output repair loop), **Ollama and OpenAI-compatible adapters**, YAML model config, fake and record/replay adapters |
 | `meridian.prompting` | Versioned prompt templates; untrusted-text wrapping (prompt-injection defence in depth) |
 | `meridian.agents` | Agent runtime contract and the first agent, A03 Claim Extractor |
-| `meridian.cli` | `try_extractor ping|extract`: manual live check against your own model; `try_fetch selftest|get`: manual check of the fetch gateway |
+| `meridian.cli` | `try_extractor ping|extract`: manual live check against your own model; `try_fetch selftest|get`: manual check of the fetch gateway; `try_search`: manual check of web search |
 | `meridian.synthesis` | Evidence records in, verdict out (quote filter, lineage, strength, decision table) |
 
 ## Setup
@@ -41,7 +41,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 860 passed)
+pytest                 # all tests (expected: 1027 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -75,6 +75,12 @@ mypy                   # strict type check of src/
 ```bash
 python -m meridian.cli.try_fetch selftest                    # offline: hostile URLs must all be blocked
 python -m meridian.cli.try_fetch get https://example.com/    # real network, through every safety layer
+```
+
+Web search needs your own SearXNG instance with JSON output enabled (`search.formats: [html, json]` in its `settings.yml`):
+
+```bash
+python -m meridian.cli.try_search "some query" --base-url http://localhost:8080
 ```
 
 Settings live in `config/tools.yaml` (replace the contact URL in `user_agent` before crawling real sites).
