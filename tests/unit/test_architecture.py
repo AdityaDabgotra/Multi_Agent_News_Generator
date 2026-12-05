@@ -9,6 +9,10 @@ Rules checked now (more are added as packages appear):
    (models may use httpx only inside models/adapters).
  - agents may import models, prompting, evidence, verification, synthesis, schemas, core
    (never api, workers or db).
+ - security is pure policy: it may import only core and schemas, and never a network library.
+ - tools may import security, schemas and core; the ONLY places that may import an HTTP library or
+   open sockets are models/adapters (LLM providers), tools/fetch_gateway (the open web) and
+   tools/search/adapters (operator-configured search endpoints; never result URLs).
 """
 
 import ast
@@ -26,6 +30,8 @@ ALLOWED: dict[str, set[str]] = {
     "synthesis": {"synthesis", "evidence", "verification", "schemas", "core"},
     "models": {"models", "schemas", "core"},
     "prompting": {"prompting", "schemas", "core"},
+    "security": {"security", "schemas", "core"},
+    "tools": {"tools", "security", "schemas", "core"},
     "agents": {
         "agents",
         "models",
@@ -90,3 +96,79 @@ def test_quarantined_agent_is_not_given_tools() -> None:
     agent_dir = SRC / "agents" / "a03_claim_extractor"
     for py_file in agent_dir.rglob("*.py"):
         assert "meridian.tools" not in py_file.read_text(encoding="utf-8")
+
+
+NETWORK_MODULES = (
+    "httpx",
+    "requests",
+    "aiohttp",
+    "urllib3",
+    "socket",
+    "urllib.request",
+    "http.client",
+)
+
+
+def _imports_network(py_file: Path) -> list[str]:
+    tree = ast.parse(py_file.read_text(encoding="utf-8"))
+    found: list[str] = []
+    for node in ast.walk(tree):
+        names: list[str] = []
+        if isinstance(node, ast.ImportFrom) and node.module:
+            names = [node.module]
+        elif isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        for name in names:
+            if any(name == m or name.startswith(m + ".") for m in NETWORK_MODULES):
+                found.append(name)
+    return found
+
+
+def test_only_the_adapters_and_the_fetch_gateway_may_use_the_network() -> None:
+    """NFR-SEC-01: every outbound request to the open web goes through the fetch gateway."""
+    allowed_dirs = (
+        SRC / "models" / "adapters",
+        SRC / "tools" / "fetch_gateway",
+        SRC / "tools" / "search" / "adapters",
+    )
+    offenders: list[str] = []
+    for py_file in SRC.rglob("*.py"):
+        if any(directory in py_file.parents for directory in allowed_dirs):
+            continue
+        found = _imports_network(py_file)
+        if found:
+            offenders.append(f"{py_file.relative_to(SRC)} imports {found}")
+    assert not offenders, "\n".join(offenders)
+
+
+def test_the_ssrf_policy_module_is_pure() -> None:
+    for py_file in (SRC / "security").rglob("*.py"):
+        assert _imports_network(py_file) == [], py_file
+        text = py_file.read_text(encoding="utf-8")
+        assert "asyncio" not in text.replace("asyncio-free", ""), py_file
+
+
+def test_agents_never_import_the_fetch_gateway_directly() -> None:
+    """Agents get web content only through tools handed to them, never by importing the gateway."""
+    for py_file in (SRC / "agents").rglob("*.py"):
+        assert "meridian.tools" not in py_file.read_text(encoding="utf-8"), py_file
+
+
+def test_the_gateway_pipeline_always_validates_before_sending() -> None:
+    """Structural guard: the only caller of the low-level send is the chain that validates first."""
+    text = (SRC / "tools" / "fetch_gateway" / "gateway.py").read_text(encoding="utf-8")
+    assert text.count("self._send(") == 1
+    chain = text[text.index("async def _chain(") : text.index("async def _send(")]
+    assert (
+        chain.index("self._check(") < chain.index("self._addresses(") < chain.index("self._send(")
+    )
+    assert "follow_redirects=False" in text and "trust_env=False" in text
+
+
+def test_search_adapters_never_fetch_result_urls_and_never_follow_redirects() -> None:
+    """Result URLs are untrusted: only the Fetch Gateway may request them."""
+    text = (SRC / "tools" / "search" / "adapters" / "searxng.py").read_text(encoding="utf-8")
+    assert "follow_redirects=False" in text and "trust_env=False" in text
+    assert text.count("self._client.stream(") == 1  # a single request site: {base_url}/search
+    for other in (SRC / "tools" / "search").glob("*.py"):
+        assert "httpx" not in other.read_text(encoding="utf-8"), other
