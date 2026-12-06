@@ -9,6 +9,7 @@ Rules checked now (more are added as packages appear):
    (models may use httpx only inside models/adapters).
  - agents may import models, prompting, evidence, verification, synthesis, schemas, core
    (never api, workers or db).
+ - ingestion combines tools and evidence (fetch, extract, snapshot); nothing below imports it.
  - security is pure policy: it may import only core and schemas, and never a network library.
  - tools may import security, schemas and core; the ONLY places that may import an HTTP library or
    open sockets are models/adapters (LLM providers), tools/fetch_gateway (the open web) and
@@ -32,6 +33,7 @@ ALLOWED: dict[str, set[str]] = {
     "prompting": {"prompting", "schemas", "core"},
     "security": {"security", "schemas", "core"},
     "tools": {"tools", "security", "schemas", "core"},
+    "ingestion": {"ingestion", "tools", "evidence", "security", "schemas", "core"},
     "agents": {
         "agents",
         "models",
@@ -109,6 +111,20 @@ NETWORK_MODULES = (
 )
 
 
+def _imports_module(py_file: Path, module: str) -> list[str]:
+    """Names of imports of ``module`` (or its submodules), found by parsing, not text search."""
+    tree = ast.parse(py_file.read_text(encoding="utf-8"))
+    found: list[str] = []
+    for node in ast.walk(tree):
+        names: list[str] = []
+        if isinstance(node, ast.ImportFrom) and node.module:
+            names = [node.module]
+        elif isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        found += [n for n in names if n == module or n.startswith(module + ".")]
+    return found
+
+
 def _imports_network(py_file: Path) -> list[str]:
     tree = ast.parse(py_file.read_text(encoding="utf-8"))
     found: list[str] = []
@@ -172,3 +188,31 @@ def test_search_adapters_never_fetch_result_urls_and_never_follow_redirects() ->
     assert text.count("self._client.stream(") == 1  # a single request site: {base_url}/search
     for other in (SRC / "tools" / "search").glob("*.py"):
         assert "httpx" not in other.read_text(encoding="utf-8"), other
+
+
+def test_only_the_extractor_imports_trafilatura_and_never_its_downloader() -> None:
+    """trafilatura ships its own HTTP downloader; the Fetch Gateway must stay the only web path."""
+    allowed = SRC / "tools" / "extract" / "extractor.py"
+    forbidden_names = ("fetch_url", "fetch_response", "trafilatura.downloads", "load_html", "crawl")
+    for py_file in SRC.rglob("*.py"):
+        if py_file != allowed:
+            found = _imports_module(py_file, "trafilatura")
+            assert not found, f"{py_file.relative_to(SRC)} must not import trafilatura: {found}"
+    source = allowed.read_text(encoding="utf-8")
+    for name in forbidden_names:
+        assert name not in source, f"extractor uses forbidden trafilatura function {name!r}"
+    assert "from trafilatura import bare_extraction" in source
+
+
+def test_extraction_is_wired_to_hide_invisible_text_and_to_never_parse_in_the_event_loop() -> None:
+    source = (SRC / "tools" / "extract" / "extractor.py").read_text(encoding="utf-8")
+    assert "prune_xpath=list(HIDDEN_ELEMENTS)" in source
+    assert "asyncio.to_thread" in source
+    ingest = (SRC / "ingestion" / "snapshotting.py").read_text(encoding="utf-8")
+    assert "asyncio.to_thread" in ingest
+
+
+def test_nothing_below_ingestion_imports_it() -> None:
+    for layer in ("schemas", "core", "evidence", "verification", "tools", "security", "agents"):
+        for py_file in (SRC / layer).rglob("*.py"):
+            assert "meridian.ingestion" not in py_file.read_text(encoding="utf-8"), py_file
