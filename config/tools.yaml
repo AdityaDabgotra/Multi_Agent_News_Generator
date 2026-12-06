@@ -56,3 +56,16 @@ search:
   exclude_fact_check: false      # true for benchmark runs: drops known fact-checking sites (label leakage)
   # max_per_domain: 3            # diversification: at most N results per domain
   unknown_date_policy: keep      # with a date_to cut-off: keep | drop results that have no date
+
+# Section `extract` configures page text extraction (Step 5.3). Every key is optional.
+extract:
+  max_chars: 500000              # longer text is cut (with a warning)
+  max_tree_size: 100000          # HTML elements; larger pages are refused
+  include_tables: true           # tables come out as pipe-separated rows
+  favor_precision: true          # drop boilerplate rather than keep every paragraph
+  good_words: 150                # word count at which the quality heuristic reaches 1.0
+
+# Section `snapshots` configures where pinned page text is stored (Step 5.3).
+snapshots:
+  directory: data/snapshots      # file-system object store: text/, raw/, meta/
+  store_raw: false               # also keep the raw HTML bytes (respect each source's licence)
