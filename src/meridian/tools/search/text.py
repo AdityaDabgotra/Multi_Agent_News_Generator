@@ -1,4 +1,4 @@
-"""Cleaning of untrusted search text and URLs. Pure functions."""
+"""Cleaning of untrusted search text and URLs. Pure functions (``clean_text`` lives in core)."""
 
 from __future__ import annotations
 
@@ -6,12 +6,10 @@ import re
 import unicodedata
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from meridian.core.textutil import INVISIBLE as _INVISIBLE
+from meridian.core.textutil import clean_text as clean_text  # re-exported
 from meridian.security import UrlBlocked, UrlPolicy, validate_url
 
-# Control characters, line/paragraph separators, bidi controls and zero-width characters.
-_INVISIBLE = re.compile(
-    "[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]"
-)
 _SPACES = re.compile(r"\s+")
 
 _TRACKING_PARAMS = frozenset(
@@ -21,18 +19,6 @@ _TRACKING_PARAMS = frozenset(
     }
 )  # fmt: skip
 _TRACKING_PREFIXES = ("utm_", "pk_", "mtm_", "hsa_", "vero_")
-
-
-def clean_text(value: object, limit: int) -> str:
-    """NFC-normalise, drop control/invisible characters, collapse whitespace, cut to ``limit``."""
-    if not isinstance(value, str):
-        return ""
-    text = unicodedata.normalize("NFC", value)
-    text = _INVISIBLE.sub(" ", text)
-    text = _SPACES.sub(" ", text).strip()
-    if len(text) > limit:
-        text = text[: limit - 1].rstrip() + "\u2026"
-    return text
 
 
 def sanitize_query(text: str) -> str:
