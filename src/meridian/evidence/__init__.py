@@ -1,4 +1,4 @@
-"""Evidence utilities: quote, number and date checks, and source lineage analysis."""
+"""Evidence utilities: quote, number and date checks, snapshots, and source lineage analysis."""
 
 from meridian.evidence.dates import date_problems
 from meridian.evidence.lineage import (
@@ -23,8 +23,28 @@ from meridian.evidence.quotes import (
     sha256_text,
     verify_quote,
 )
+from meridian.evidence.snapshots import (
+    FileSnapshotStore,
+    InMemorySnapshotStore,
+    SnapshotCorrupt,
+    SnapshotError,
+    SnapshotNotFound,
+    SnapshotStore,
+    build_snapshot,
+    locate_in_snapshot,
+    snapshot_id_for,
+)
 
 __all__ = [
+    "FileSnapshotStore",
+    "InMemorySnapshotStore",
+    "SnapshotCorrupt",
+    "SnapshotError",
+    "SnapshotNotFound",
+    "SnapshotStore",
+    "build_snapshot",
+    "locate_in_snapshot",
+    "snapshot_id_for",
     "DerivationEdge",
     "LineagePolicy",
     "LineageResult",

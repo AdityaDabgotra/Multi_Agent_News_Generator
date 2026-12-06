@@ -7,19 +7,24 @@ stable; the excerpt is NFC-normalized before comparison. No fuzzy matching is pe
 
 from __future__ import annotations
 
-import hashlib
 import re
 import unicodedata
 from dataclasses import dataclass
 
+from meridian.core.textutil import sha256_hex
+
 
 def normalize_text(text: str) -> str:
-    """Unicode NFC normalization (the only normalization applied to snapshots and quotes)."""
+    """Unicode NFC normalization, applied to both sides when comparing a quote with a snapshot.
+
+    Snapshot text itself is canonicalised once, before hashing, by
+    ``meridian.core.textutil.normalize_document_text`` (which includes NFC); after that it never
+    changes, so offsets into it stay valid."""
     return unicodedata.normalize("NFC", text)
 
 
 def sha256_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return sha256_hex(text)
 
 
 @dataclass(frozen=True, slots=True)
