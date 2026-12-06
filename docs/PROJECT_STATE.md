@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.2 | Written: 2026-12-04 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.3 | Written: 2026-12-05 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -26,8 +26,9 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 4.3** number-grounding check, typography-tolerant quote location, re-anchoring diagnostics, prompt `claim_extract@2`, `--prompt-version` | **Done. Confirmed on the owner's machine 2026-12-02: 462 passed, lint and types clean, 5 live comparison runs** (see 2.3) |
 | **Step 4.4** date-consistency check (`date_inconsistent`), prompt `claim_extract@3` (default) | **Built (see 2.4). Verified in the author's sandbox. Owner confirmation pending** |
 | **Step 5.1** Fetch Gateway: SSRF guard, DNS pinning, redirects, size/type limits, robots.txt, pacing, `try_fetch` CLI | **Done. Confirmed on the owner's machine 2026-12-04: `try_fetch selftest` 19 of 19 blocked with 0 requests; `try_fetch get https://example.com/` worked on the real network** (see 2.5) |
-| **Step 5.2** search provider abstraction: result cleaning and leakage filters, SearXNG adapter, record/replay fixtures, `try_search` CLI | **Built (1027 tests in total). Verified in the author's sandbox with a fake server and a SYNTHETIC fixture only. Owner confirmation pending** (see 2.6) |
-| Step 5.3 onward | Not started |
+| **Step 5.2** search provider abstraction: result cleaning and leakage filters, SearXNG adapter, record/replay fixtures, `try_search` CLI | **Done as far as testable offline. Confirmed on the owner's machine 2026-12-05: 1027 passed; `try_search` against a non-existent local SearXNG failed cleanly (`search_unavailable`, ConnectError, retryable). Not yet run against a live SearXNG: the owner has none** (see 2.6) |
+| **Step 5.3** page text extraction (trafilatura), hidden-text pruning, canonical text and hashing, content-addressed snapshots with integrity checks, `ingestion` layer, `try_snapshot` CLI | **Built (1214 tests in total). Verified in the author's sandbox with fake servers and SYNTHETIC pages only. NEW DEPENDENCY: the owner must run `pip install -e ".[dev]"` again. Owner confirmation pending** (see 2.7) |
+| Step 5.4 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
@@ -97,6 +98,18 @@ The only code in Meridian allowed to send HTTP requests to the open web (an arch
 
 `meridian.tools.search` (section 5.19 to 5.22). The provider-independent part is complete: query and response types, cleaning of everything a search engine returns (it is UNTRUSTED), result-URL safety (the SSRF policy is applied to every result URL), de-duplication, leakage filters for benchmark runs (date cut-off, fact-checking domain exclusion, per-domain cap), record/replay of responses (JSON Lines with capture dates), a SearXNG adapter (self-hosted, no API key) and `try_search`. The owner has not yet chosen a search provider (open decision D1); this slice was built so nothing blocks on that choice, and a key-based provider (for example Brave Search or Tavily) can be added as another adapter behind the same interface. 1027 tests in total (167 new in Step 5.2), mypy strict clean on 75 source files, coverage 98% overall (search modules 98 to 100%). 27 deliberate bugs were injected into the search code one at a time: all were caught after one weak test (HTML-labelled JSON) was strengthened. **Never run against a live SearXNG instance**: the response shape is taken from third-party client code and the official request documentation, and the only fixture is `tests/fixtures/search/synthetic_searxng_response.json`, explicitly marked SYNTHETIC. The owner should capture a real one with `try_search --record` if an instance is available.
 
+**Owner confirmation (2026-12-05):** after unpacking all files, `tests/unit/test_architecture.py` ran 19 tests and the whole suite gave 1027 passed. `try_search ... --base-url http://localhost:8080 --record ...` printed `Search failed: search_unavailable / cannot reach the search server (ConnectError) / retryable: True`: no SearXNG instance exists on the owner's machine, which also confirms the error path works on Windows. The owner did not choose a long-term search provider (open decision D1).
+
+### 2.7 Step 5.3: page extraction and snapshots
+
+New: `core/textutil.py` (canonical document text, hashing), `schemas/snapshots.py` (`Snapshot`), `evidence/snapshots.py` (snapshot building, in-memory and file stores, integrity on every read, `locate_in_snapshot`), `tools/extract/` (trafilatura-based extraction), `ingestion/` (fetch, extract, snapshot), `cli/try_snapshot.py`, `config/tools.yaml` sections `extract:` and `snapshots:`. Sections 5.23 to 5.27. **New dependency: `trafilatura>=2.0,<3`** (version 2.4.0 verified in the author's sandbox: Apache-2.0; its dependencies lxml, courlan, htmldate, dateparser and others are permissive; every dependency has a pre-built wheel for Windows, CPython 3.13 and win_amd64, checked with `pip download --platform win_amd64 --python-version 3.13 --only-binary=:all:`; no compiler is needed). 1214 tests in total (187 new), mypy strict clean on 87 source files, coverage 98% overall (new modules 96 to 100%). 33 deliberate bugs were injected into the new code one at a time; all are caught after four weak tests were strengthened. Findings during the build that are worth remembering:
+
+- trafilatura 2.x REJECTS the `max_tree_size=` argument of `bare_extraction` (raises `ValueError`); the limit goes through `use_config()` (`MAX_TREE_SIZE`). It also de-duplicates repeated paragraphs (`max_repetitions: 2`), so test pages need distinct text.
+- **trafilatura does NOT remove text hidden with the HTML `hidden` attribute, `aria-hidden`, `<template>`, `visibility:hidden` or `font-size:0`, and removes inline `display:none` only when `favor_precision` is on.** Hidden text is an injection and fake-evidence channel (a verbatim-quote check would accept it), so the extractor prunes these elements with `prune_xpath` before extraction, and the tests run under both precision settings.
+- With `favor_precision=True` very short paragraphs are dropped by trafilatura itself, which can mask a missing pruning rule in tests: hidden-text test paragraphs are therefore long.
+- A raw `</untrusted_document>` inside HTML is parsed away; an entity-escaped one decodes to a literal delimiter in the text, which the prompt layer's `untrusted()` must (and does) neutralise (tested end to end).
+- Tables come out as pipe-separated rows, so snapshot text is the extractor's rendering of the page, not the raw page text; quotes are verified against the stored snapshot text.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -108,7 +121,7 @@ The only code in Meridian allowed to send HTTP requests to the open web (an arch
 
 None of the infrastructure above exists yet. Step 1 implements only the portion that is pure logic.
 
-## 4. What has been built (Steps 1 to 5.2)
+## 4. What has been built (Steps 1 to 5.3)
 
 ### 4.1 Repository layout (as it exists)
 
@@ -119,14 +132,14 @@ meridian/
 ├─ .gitignore
 ├─ config/verification_policy.yaml     default thresholds for the decision table
 ├─ config/models.yaml                  providers and per-role model chains (edit model names here)
-├─ config/tools.yaml                   `fetch:` (gateway) and `search:` (provider, result policy) settings
+├─ config/tools.yaml                   `fetch:`, `search:`, `extract:` and `snapshots:` settings
 ├─ docs/
 │  ├─ PROJECT_STATE.md                 this file
 │  ├─ research/model_bench.md          EMPTY template for real model measurements
 │  └─ blueprint/                       the seven blueprint documents
 ├─ src/meridian/
 │  ├─ __init__.py                      __version__ = "0.1.0"
-│  ├─ core/        __init__, ids.py, clock.py, errors.py, budget.py
+│  ├─ core/        __init__, ids.py, clock.py, errors.py, budget.py, textutil.py
 │  ├─ models/      __init__, types.py, errors.py, json_output.py, retry.py, circuit.py, router.py,
 │  │               config.py, adapters/{__init__, base.py, fake.py, replay.py, http_errors.py,
 │  │               ollama.py, openai_compat.py}
@@ -134,39 +147,46 @@ meridian/
 │  ├─ agents/      __init__, base.py, a03_claim_extractor/{__init__, agent.py, schemas.py,
 │  │               impact.py, prompts/{claim_extract@1.j2, @2.j2, @3.j2}}
 │  ├─ schemas/     __init__, common.py, claims.py, evidence.py, verification.py,
-│  │               agents.py, events.py, articles.py
+│  │               agents.py, events.py, articles.py, snapshots.py
 │  ├─ verification/__init__, policy.py, strength.py, decision.py, aggregation.py
-│  ├─ evidence/    __init__, quotes.py, numbers.py, dates.py, lineage.py
+│  ├─ evidence/    __init__, quotes.py, numbers.py, dates.py, lineage.py, snapshots.py
 │  ├─ security/    __init__, ssrf.py              (pure URL/IP policy; no network imports)
 │  ├─ tools/       __init__, fetch_gateway/{__init__, errors.py, config.py, resolver.py, pacer.py,
 │  │               robots.py, gateway.py, offline.py}   (the only code that uses the open web)
 │  │               search/{__init__, types.py, text.py, process.py, errors.py, provider.py, config.py,
 │  │               fixture.py, adapters/{__init__, searxng.py}}   (finding pages; never fetches them)
+│  │               extract/{__init__, types.py, config.py, errors.py, extractor.py}   (HTML/plain text to clean text)
+│  ├─ ingestion/   __init__, config.py, snapshotting.py   (fetch -> extract -> snapshot; the seam to evidence)
 │  ├─ synthesis/   __init__, assembly.py
-│  └─ cli/         __init__, try_extractor.py, try_fetch.py, try_search.py   (manual live checks; nothing may import them)
+│  └─ cli/         __init__, try_extractor.py, try_fetch.py, try_search.py, try_snapshot.py   (manual checks; nothing may import them)
 └─ tests/
    ├─ fixtures/search/synthetic_searxng_response.json   (SYNTHETIC, hand-written; not a real capture)
+   (page fixtures are inline SYNTHETIC HTML strings inside the test modules)
    ├─ conftest.py                      fixtures: policy, make_item, make_features, repo_root
    └─ unit/
-      ├─ core/          test_ids.py (7), test_clock.py (3), test_budget.py (21)
+      ├─ core/          test_ids.py (7), test_clock.py (3), test_budget.py (21), test_textutil.py (20)
       ├─ models/        test_json_output.py (15), test_retry_circuit.py (11), test_adapters.py (6),
       │                 test_router.py (28), test_http_errors.py (22), test_ollama.py (28),
       │                 test_openai_compat.py (18), test_config.py (18)
       ├─ prompting/     test_untrusted.py (7), test_registry.py (14)
       ├─ agents/        test_base.py (9), test_claim_extractor.py (43)
-      ├─ cli/           test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6)
-      ├─ schemas/       test_schemas.py (18)
+      ├─ cli/           test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
+      │                 test_try_snapshot.py (8)
+      ├─ schemas/       test_schemas.py (18), test_snapshots.py (14)
+      ├─ ingestion/     test_snapshotting.py (18)
       ├─ verification/  test_policy.py (8), test_strength.py (11), test_decision.py (25),
       │                 test_aggregation.py (21), test_properties.py (7)
-      ├─ evidence/      test_quotes.py (27), test_numbers.py (30), test_dates.py (28), test_lineage.py (23)
+      ├─ evidence/      test_quotes.py (27), test_numbers.py (30), test_dates.py (28), test_lineage.py (23),
+      │                 test_snapshots.py (53)
       ├─ security/      test_ssrf.py (149)
       ├─ tools/         test_fetch_gateway.py (145), test_robots.py (35), test_fetch_support.py (21),
       │                 test_search_text.py (52), test_search_process.py (38),
-      │                 test_search_searxng.py (32), test_search_fixture_config.py (38)
+      │                 test_search_searxng.py (32), test_search_fixture_config.py (38),
+      │                 test_extract.py (70)
       ├─ synthesis/     test_assembly.py (13)
-      └─ test_architecture.py (19)
+      └─ test_architecture.py (23)
 ```
-Totals: 1027 tests across 38 test files; 75 Python source files plus three prompt templates and two config files, one test fixture.
+Totals: 1214 tests across 44 test files; 87 Python source files plus three prompt templates and two config files, one test fixture.
 
 ### 4.2 Module reference
 
@@ -194,6 +214,14 @@ Totals: 1027 tests across 38 test files; 75 Python source files plus three promp
 **`meridian.security`** (`ssrf.py`, pure policy, section 5.15): `UrlPolicy`, `validate_url(url, policy) -> CheckedUrl`, `validate_resolved(host, answers, policy)`, `blocked_address_reason(ip, policy)`, `BlockReason`, `UrlBlocked`.
 
 **`meridian.tools.fetch_gateway`** (sections 5.16 to 5.18): `FetchGateway(config, resolver=, transport=, clock=, pacer=)` with `async fetch(url, respect_robots=, min_interval_s=, max_bytes=, allowed_content_types=) -> FetchResult`; `FetchConfig` / `load_fetch_config(path)`; `FetchBlocked` / `FetchTransportError` / `FetchHttpError` (all `FetchError` with `code`, `detail`, `retryable`, `status`, `retry_after_s`); `Resolver`, `SystemResolver`, `StaticResolver`; `Pacer`; `parse_robots`, `RobotsRules`; `OfflineTransport`; `GatewayStats`.
+
+**`meridian.core.textutil`** (section 5.23): `normalize_document_text`, `sha256_hex`, `clean_text`, `INVISIBLE`.
+
+**`meridian.schemas.Snapshot`** and **`meridian.evidence`** snapshot API (section 5.24): `build_snapshot(...) -> (Snapshot, normalised_text)`, `SnapshotStore` protocol (`put`, `get`, `get_text`, `get_raw`), `InMemorySnapshotStore`, `FileSnapshotStore(root)` (+ `all_ids()`), `snapshot_id_for`, `locate_in_snapshot(store, id, excerpt)`, `SnapshotNotFound`, `SnapshotCorrupt`, `SnapshotError`.
+
+**`meridian.tools.extract`** (section 5.25): `extract_page(body, content_type=, url=, config=) -> ExtractedPage`, `aextract_page` (worker thread), `ExtractConfig` / `load_extract_config`, `ExtractionError` (`code`, `detail`), `HIDDEN_ELEMENTS`.
+
+**`meridian.ingestion`** (section 5.26): `snapshot_fetch_result(result, store, extract_config=, store_raw=, query=) -> PageSnapshot(snapshot, page, reused)`, `asnapshot_fetch_result`, `fetch_and_snapshot(gateway, url, store, ...)`, `SnapshotsConfig` / `load_snapshots_config` / `open_store`.
 
 **`meridian.tools.search`** (sections 5.19 to 5.22): `SearchQuery(text, max_results, page, language, time_range, date_to)`, `SearchHit`, `SearchResponse`; `SearchProvider` protocol (`name`, `async search(query) -> SearchResponse`); `SearxngProvider(config, transport=, clock=, pacer=)`; `FixtureProvider(path)`, `RecordingProvider(inner, path, clock)`, `query_key`; `SearchConfig` / `load_search_config(path)` / `build_provider(config)`; `process_hits(raw_hits, max_results, ResultPolicy)`, `RawHit`, `FACT_CHECK_DOMAINS`, `parse_published`; text helpers `clean_text`, `sanitize_query`, `canonicalize_url`, `dedupe_key`; `SearchError` (`code`, `detail`, `retryable`, `retry_after_s`).
 
@@ -389,6 +417,26 @@ Everything a search engine returns is untrusted. `process_hits(raw_hits, max_res
 
 `python -m meridian.cli.try_search "query" [--base-url http://localhost:8080] [--max-results N] [--page N] [--language en] [--time-range day|month|year] [--date-to YYYY-MM-DD] [--exclude-fact-check] [--record FILE] [--provider searxng|fixture] [--fixture FILE] [--config config/tools.yaml]`. Prints cleaned hits (rank, domain, title, URL, date, engines, snippet), what was dropped and why, and warnings. `--record` also appends the response to a fixture file; `--fixture` replays offline. Exit codes: 0 success, 1 search failed (code, detail, retryable), 2 invalid options or configuration.
 
+### 5.23 Canonical text and hashing (`core/textutil.py`)
+
+`normalize_document_text(text)` is the ONE canonical form of document text; every snapshot hash and every quote offset in the system refers to text in this form. Idempotent (hypothesis). It applies NFC; unifies line endings to `\n`; turns vertical tab, form feed, U+2028/2029 and NEL into newlines; turns other control characters into spaces; deletes zero-width, bidi, BOM and soft-hyphen characters (so a word split by a zero-width space becomes one word); turns NBSP and other exotic spaces into plain spaces; collapses runs of spaces and tabs; strips each line; shrinks three or more newlines to one blank line; strips the whole text. Paragraph structure (single and double newlines) survives. `sha256_hex` hashes text as UTF-8. `evidence/quotes.py` `sha256_text` delegates to it and `verify_quote` still compares after NFC; offsets index the stored canonical text.
+
+### 5.24 Snapshots (`schemas/snapshots.py`, `evidence/snapshots.py`)
+
+A `Snapshot` is metadata (url, final_url, retrieved_at, http status, content type, `text_sha256`, `text_chars`, `text_ref`, optional `raw_sha256`/`raw_ref`/`raw_bytes` that must be set together, title, author, published_at, language, `extraction_method` trafilatura or plain_text, `extraction_quality`, tool, query, trust UNTRUSTED). `snapshot_id` is deterministic: uuid5 of (url, text_sha256), so re-fetching an unchanged page yields the same snapshot and a changed page a new one. Stores are content-addressed (`text/ab/cd/<sha>.txt`, `raw/ab/cd/<sha>.bin`, `meta/<uuid>.json`): identical text from two URLs is stored once. `put` refuses inconsistent input (hash or length mismatch, non-canonical text, wrong id or text_ref, raw bytes mismatch) and is idempotent and append-only (the FIRST metadata is returned and kept). The file store writes blobs first and metadata last, atomically (temp file and `os.replace`), so a crash leaves no half snapshot; paths are built only from validated digests and UUIDs. EVERY read re-hashes: `get_text` and `get_raw` raise `SnapshotCorrupt` on a mismatch, so `locate_in_snapshot` can never match a quote against tampered text. Evidence rows should store `text_ref` / `text_sha256` of the snapshot a quote was verified against.
+
+### 5.25 Page extraction (`tools/extract`)
+
+`extract_page` handles `text/html` and `application/xhtml+xml` (trafilatura `bare_extraction` only; never its downloader, enforced by an architecture test) and `text/plain` (decoded with trafilatura's encoding detection); other types raise `unsupported_content_type` (PDF is NOT supported yet). Before extraction the elements a human cannot see are removed with `prune_xpath` (`HIDDEN_ELEMENTS`): `hidden` attribute, `aria-hidden="true"`, inline `display:none`, `visibility:hidden`, `font-size:0`, `<template>`. Content hidden by CSS classes or external stylesheets cannot be detected; page text is always untrusted. Output (`ExtractedPage`): canonical text, title, author, published_at (UTC, day precision from HTML metadata), language (validated code), site name, description (all cleaned and length-limited), method, a quality heuristic (word count over `good_words`, default 150, capped at 1.0; NOT validated, the FR-ING-03 gold set is still to be built), word count, `truncated` (text longer than `max_chars`, default 500,000, is cut at a line boundary with a warning), warnings (for example fewer than 50 words). Errors: `empty_extraction` (nothing extractable, also pages over `max_tree_size` elements or pathologically deep), `parse_failed` (parser exception; only the exception TYPE is reported, never its message), `unsupported_content_type`. Parsing is CPU-bound and synchronous; `aextract_page` runs it in a worker thread. Known behaviours: trafilatura drops repeated identical paragraphs; `favor_precision` (default on) drops very short paragraphs and boilerplate; tables become pipe-separated rows.
+
+### 5.26 Ingestion (`ingestion/`)
+
+The seam between the Fetch Gateway (bytes) and evidence (hashed text). `snapshot_fetch_result` extracts text from a `FetchResult` (using `final_url`), builds the snapshot (tool `fetch_gateway+trafilatura` or `+plain_text`), returns the existing snapshot with `reused=True` when the same (url, text) is already stored, otherwise stores it (raw bytes only when `store_raw`). `fetch_and_snapshot(gateway, url, store, ...)` is the supported way to snapshot a URL: every fetch goes through the gateway, so blocked URLs, robots disallows and size or type violations store nothing, and unextractable pages (PDF, empty) raise `ExtractionError` and store nothing. `config/tools.yaml` `snapshots:` sets the store directory (default `data/snapshots`, git-ignored) and `store_raw` (default false; respect each source's licence).
+
+### 5.27 Manual check tool (`cli/try_snapshot.py`)
+
+`python -m meridian.cli.try_snapshot selftest` (offline) extracts a synthetic page containing navigation, a comment, scripts and hidden text (including injected instructions), stores it in a temporary directory, locates a quote in the stored text, shows that re-storing reuses the snapshot, then corrupts the stored file and shows the corruption is detected. `get URL [--store-dir D] [--store-raw] [--no-robots] [--show N] [--quote TEXT]` snapshots a real page (title, author, date, quality, SHA-256, preview; `--quote` checks verbatim presence). `verify SNAPSHOT_ID [--store-dir D] [--quote TEXT]` re-checks a stored snapshot's hashes. Exit codes: 0 success, 1 failure (fetch, extraction, not found, corrupt, quote missing), 2 invalid input or configuration.
+
 ## 6. Invariants the tests protect
 
 1. Ten copies of one origin count as exactly one group (`test_strength.py`).
@@ -418,6 +466,11 @@ Everything a search engine returns is untrusted. `process_hits(raw_hits, max_res
 25. Search cleaning: control, bidi and zero-width characters never survive in titles or snippets; engine operators never survive at the start of a query word; every surviving result URL passes the SSRF policy and carries no tracking parameter or fragment; `canonicalize_url` is total and idempotent (hypothesis); the date cut-off is inclusive, UTC-based and never lets a later result through (hypothesis); unknown dates follow the configured policy and warn; arbitrary engine output never crashes processing and keeps rank, size and URL guarantees (hypothesis).
 26. SearXNG adapter: the only request ever sent is `GET {base_url}/search` with the documented parameters; redirects are reported, never followed; oversized, non-JSON, HTML-labelled and malformed responses are `search_bad_response`; HTTP and network failures map to stable codes with the right `retryable`; odd result entries never crash the parser; the `date_to` cut-off is never sent to the engine.
 27. Record/replay: a recording replays to equal responses, keys ignore text case and whitespace but not options, a miss is an error, corrupt files name the line; the shipped `config/tools.yaml` `search:` section equals the defaults.
+28. Canonical text: normalisation is idempotent, leaves no hazardous character (controls, zero-width, bidi, exotic spaces, CR, tabs, blank-line runs) and keeps visible punctuation; SHA-256 matches the known vector.
+29. Snapshots: ids are deterministic from (url, text hash); both stores satisfy one contract (round trip, idempotent first-write-wins, shared text blob, unknown ids, refusal of inconsistent input); the file store is content-addressed, writes metadata last, leaves no temp files, stores exact UTF-8 without newline translation, and detects modified, missing or unreadable text, raw and metadata on every read; quotes are located only in integrity-checked text; any text round-trips and every slice verifies (hypothesis).
+30. Extraction: boilerplate, scripts, styles, comments and navigation are removed; every hiding technique (hidden attribute, aria-hidden, display:none with and without spaces, visibility:hidden, font-size:0, template, nested hidden containers) is removed under BOTH precision settings while visible styled text survives; instructions in visible text stay inert data; unsupported types, empty pages, over-large trees and parser failures give coded errors without leaking parser messages; arbitrary bytes only ever raise `ExtractionError` (hypothesis); output text is always canonical.
+31. Ingestion: a fetched page becomes a stored snapshot with correct provenance; the same page reuses the snapshot and keeps the first `retrieved_at`; a changed page is a new snapshot; raw bytes are stored only on request; hidden text is not quotable; blocked, PDF and empty responses store nothing; decoded prompt delimiters cannot break out of the untrusted wrapper; tampering is caught when quotes are checked.
+32. Layering (Step 5.3): `ingestion` may import tools, evidence, security, schemas and core and nothing below imports it; only `tools/extract/extractor.py` imports trafilatura, only `bare_extraction`, `use_config` and `decode_file` from it, never its downloader; extraction is pruned of hidden elements and runs in a worker thread.
 
 ## 7. Differences from the blueprint (decisions made while building)
 
@@ -437,6 +490,10 @@ Everything a search engine returns is untrusted. `process_hits(raw_hits, max_res
 | Own robots.txt parser | not specified | RFC 9309 parser in `robots.py` | stdlib `urllib.robotparser` ignores `*` and `$` |
 | `Accept-Encoding: gzip` only | not specified | gzip (and deflate if sent) decoded with an output limit; other encodings refused | prevents decompression bombs without a decoder dependency |
 | `config/tools.yaml` | blueprint lists `config/tools.yaml` | `fetch:` and `search:` sections implemented | other tools add their own sections |
+| trafilatura is a required dependency | blueprint names trafilatura or an equivalent for S03 | `trafilatura>=2.0,<3`, extraction only | verified permissive licences and Windows wheels; its downloader is banned by test |
+| Hidden-element pruning before extraction | not specified | `prune_xpath` removes elements a reader cannot see | trafilatura leaks most of them; hidden text is an injection and fake-evidence channel |
+| Snapshot text is the canonical extracted text, not the raw page | blueprint: snapshot text hash and quote exact-match | `normalize_document_text` once, then hash | quotes are verified against stored snapshot text; raw bytes optional |
+| Deterministic snapshot ids (uuid5) | blueprint: UNIQUE(text_sha256, url) | id derived from (url, text_sha256) | makes put idempotent without an index; same page + same text = same snapshot |
 | Search adapters may use httpx | the rule "only the gateway touches the network" | `tools/search/adapters` is a third allowed place, for operator-configured search endpoints | result URLs are still fetched only through the gateway (tested) |
 | `date_to` cut-off applied in Meridian, not by the engine | evaluation doc 1.3 asks for a temporal cut-off on every search | `process_hits` filters by each result's published date | SearXNG only supports relative `time_range`; undated results are a documented leakage risk (`unknown_date_policy`) |
 | SearXNG first, no API-key provider yet | open decision D1 | provider-independent core + SearXNG + fixtures | the owner has not chosen a provider; key-based adapters (Brave Search, Tavily, ...) plug into the same protocol |
@@ -471,7 +528,8 @@ python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1   |  macOS/Linux: source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
-pytest                         # expect: 1027 passed
+pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
+pytest                         # expect: 1214 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -494,6 +552,14 @@ python -m meridian.cli.try_fetch get https://example.com/      # real network: o
 python -m meridian.cli.try_fetch get https://example.com/ --no-robots --show 0
 ```
 
+Snapshot checks (no model, no search needed):
+
+```bash
+python -m meridian.cli.try_snapshot selftest                       # offline: extraction, hidden text, quote, tamper detection
+python -m meridian.cli.try_snapshot get https://example.com/ --quote "Example Domain"   # real network
+python -m meridian.cli.try_snapshot verify <snapshot-id>           # re-check a stored snapshot
+```
+
 Search checks (need your own SearXNG with JSON output enabled; otherwise skip):
 
 ```bash
@@ -513,6 +579,7 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 - Quote verification assumes snapshots are NFC-normalized at storage time; that contract is not enforced until S03 exists.
 - The blueprint's Phase 0 re-verification checklist (versions, licences, model benchmarks, search-provider terms) has not been performed. Dependency pins in `pyproject.toml` are minimum versions only.
 - The Budget Governor is wired to the router and agents but no orchestrator exists yet; its profile numbers are unvalidated design defaults.
+- **Extraction and snapshot limits:** verified only on SYNTHETIC pages; extraction quality on real news sites is unmeasured (the FR-ING-03 gold set of real captured pages with licence notes is still to be built; `try_snapshot get` on a few real articles and comparing by eye is the first check). No PDF text extraction, no JavaScript rendering, no paywall handling, no per-source `fetch_policy.snapshot` licence switch yet, no DB table or Evidence wiring (snapshots live in the file store; Evidence rows should carry `text_ref` and `text_sha256`), no lazy cleanup or size limits for the store, no cross-process locking (atomic writes make concurrent identical puts safe, not concurrent different puts of the same id). `published_at` from HTML metadata has day precision at best and can be wrong or missing (use with `unknown_date_policy`). Extraction of a very large page is CPU-bound with no timeout. Content hidden only by CSS classes or stylesheets is not detected. The quality score is a word-count heuristic.
 - **Search limits:** only a fake server and a SYNTHETIC fixture were used; the SearXNG response shape and the `!`/`:` query-operator behaviour are not confirmed against a live instance. Public SearXNG instances usually disable JSON or block bots; run your own. SearXNG cannot bound results by end date, so benchmark leakage control relies on result dates, which many results lack (`unknown_date_policy: drop` is the strict setting). The fact-checking domain list is a starter list. No caching, no retry or backoff inside the adapter (the caller decides), no API-key providers, no Google-style quota accounting, no news/image categories, no result re-ranking or diversification beyond `max_per_domain` (A04's job). Query text is sent to the configured instance and onward to its upstream engines: do not put secrets in claims.
 - **Fetch gateway limits:** verified with a mocked transport and a scripted resolver only; never run against the real internet in the author's sandbox (TLS certificate verification by hostname through the pinned IP relies on httpx's `sni_hostname` request extension and must be confirmed live with `try_fetch get https://...`). No `ETag`/`Last-Modified` conditional requests, no per-source policy objects yet (DATA design `fetch_policy`), no persistence of fetch audit rows, no response caching, no HTTP/2, no JavaScript rendering, no PDF/HTML text extraction (S03), no IPv6 happy-eyeballs. Same-IP-different-vhost and CDN edge cases are not special-cased. The default user-agent contact URL is the project repository: replace it before crawling real sites. Pacing is per process (not shared across workers). A robots `Crawl-delay` above 30 s blocks instead of being honoured.
 - **Date consistency is partial** (section 5.14): only dates with a year and only weekday/real-date agreement are checked; prompt `@3` is unevaluated.
@@ -528,22 +595,21 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step (Step 5 continued)
 
-First ask the owner to unpack the zip so EVERY file is replaced (in particular `tests/unit/test_architecture.py`), confirm `1027 passed`, and, if they run a SearXNG instance with JSON enabled, run `try_search` against it with `--record` and send the output (this replaces the synthetic fixture with a real capture and confirms the response shape). Do not block on it. Also ask which search provider they want long term (open decision D1: SearXNG self-hosted, or a key-based API such as Brave Search or Tavily; a second adapter is a small slice).
+First ask the owner to run `pip install -e ".[dev]"` (new dependency), confirm `1214 passed`, run `python -m meridian.cli.try_snapshot selftest`, then `python -m meridian.cli.try_snapshot get <a real news article URL> --quote "<a sentence from the article>"` for two or three real articles and send the output (extraction quality on real pages is the main unknown). Ask again, without blocking, which search provider they want long term (open decision D1; they have no SearXNG, so a key-based API such as Brave Search or Tavily, or a free tier, may be the practical choice; verify its current API and terms before building).
 
 Then continue the retrieval side in small slices, each shipped as a full zip with tests and no internet in the default test run:
 
-- **Step 5.3 Page extraction and snapshots:** main-text extraction from fetched HTML (readability style; check candidate libraries such as trafilatura for version, licence and Windows support first), NFC normalization, snapshot records tied to `FetchResult` (url, final_url, retrieved_at, sha256, content type, text), a snapshot store interface with in-memory and file-system implementations, and a text/PDF decision (PDF text extraction can be a later slice). All extracted text is untrusted.
-- **Step 5.4 Quarantined reader and A05 Evidence Analyst:** stance, verbatim quote (via `verify_quote` as a hard filter), directness; number and date grounding for statistic and event claims; injection tests with canaries.
-- **Step 5.5 Minimal A04 Research Agent:** loop over plan questions with search, fetch (through the gateway), snapshot, read, Budget Governor accounting and adaptive stopping; leakage options from `ResultPolicy` for benchmark runs.
-- Small follow-ups: a deterministic relative-date resolver (`Tuesday` + article date -> calendar date, with `date_problems` as a safety net); a check for claims that mix a fact with a forecast (seen in prompt `@3` output); a decontextualization check for leftover pronouns; search result caching and retry policy.
+- **Step 5.4 Quarantined reader and A05 Evidence Analyst:** given a claim and a snapshot, extract up to three verbatim passages (reader, quarantined, no tools) and judge stance, quote, directness (A05, quarantined); `verify_quote` against the stored snapshot as a HARD filter; number and date grounding for statistic and event claims; the `Evidence` record carries `text_ref` / `text_sha256`; injection tests with canaries using the fixtures from the extraction tests (including hidden and entity-escaped delimiter cases). Uses the existing model router, prompt registry (`reader_extract@2`, `evidence_stance@3` and `evidence_context_check@1` from PROMPT_LIBRARY.md), `BaseAgent` and fake adapters.
+- **Step 5.5 Minimal A04 Research Agent:** loop over plan questions with search, fetch, snapshot, read, Budget Governor accounting and adaptive stopping; leakage options from `ResultPolicy` for benchmark runs; uses `fetch_and_snapshot`.
+- Small follow-ups: a search provider adapter once D1 is decided; PDF text extraction (a separate slice, with its own dependency check); a deterministic relative-date resolver (`Tuesday` + article date -> calendar date, with `date_problems` as a safety net); a check for claims that mix a fact with a forecast (seen in prompt `@3` output); a decontextualization check for leftover pronouns; search result caching and retry policy; the real-page gold set for extraction.
 
-Alternative path (blueprint Phase 2, "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph. On Windows this needs Docker Desktop (WSL2), which may be friction on a 16 GB laptop; do it when the owner is ready.
+Alternative path (blueprint Phase 2, "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph. On Windows this needs Docker Desktop (WSL2), which may be friction on a 16 GB laptop; do it when the owner is ready (snapshots and evidence will then move from files to tables).
 
 After either, the blueprint order continues: persistence, ingestion (Phase 3), remaining Phase 6 agents (A06, A09, A10 around the existing pure logic), the editorial plane, then evaluation.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.2 `pytest` output (expected `1027 passed`; no new dependencies, no reinstall needed) and make sure they replaced ALL files when unpacking (their last run showed 854 because `tests/unit/test_architecture.py` was not overwritten); resolve any failures first. Steps 1 to 5.1 are confirmed green on their machine (sections 2.2, 2.3 and 2.5). Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+1. Ask the owner for the Step 5.3 `pytest` output (expected `1214 passed`) after `pip install -e ".[dev]"` (NEW dependency: trafilatura) and make sure they replaced ALL files when unpacking; resolve any failures first (a failure to install would most likely be a Windows wheel problem; the wheels were verified for win_amd64 and CPython 3.13). Steps 1 to 5.2 are confirmed green on their machine (sections 2.2, 2.3, 2.5 and 2.6). Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
    (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.

@@ -5,7 +5,7 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 5.2 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
+Steps 1 to 5.3 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
@@ -13,12 +13,13 @@ Steps 1 to 5.2 of the build: pure logic, model router, prompt registry, the firs
 | `meridian.schemas` | Pydantic contracts: claims, evidence, verification, agents, events, articles |
 | `meridian.verification` | Policy loader, evidence-strength maths, **verdict decision table (R1-R8)**, compound-claim aggregation |
 | `meridian.evidence` | Verbatim quote verification; **number grounding** (a claim's figures must appear in its quote); **date consistency** (real dates, matching weekdays); **lineage / independence analysis** (origin groups, circular sourcing) |
+| `meridian.ingestion` | **Snapshots**: fetch a page through the gateway, extract its main text (hidden text removed), normalise, hash (SHA-256) and store it content-addressed; every read re-checks the hash, so quotes are verified against exactly the stored text |
 | `meridian.security` | **SSRF guard**: pure URL and IP policy (private/metadata addresses, odd IP spellings, IPv6 tricks, bad schemes, credentials, ports) |
 | `meridian.tools` | **Fetch Gateway**: the only code that fetches web pages (DNS pinning, per-hop redirect checks, size/type limits, robots.txt, per-host pacing); **Search**: provider interface, SearXNG adapter, result cleaning (untrusted text, unsafe URLs, tracking parameters, duplicates), benchmark leakage filters, record/replay fixtures |
 | `meridian.models` | Model router (fallback chains, retries, circuit breakers, structured-output repair loop), **Ollama and OpenAI-compatible adapters**, YAML model config, fake and record/replay adapters |
 | `meridian.prompting` | Versioned prompt templates; untrusted-text wrapping (prompt-injection defence in depth) |
 | `meridian.agents` | Agent runtime contract and the first agent, A03 Claim Extractor |
-| `meridian.cli` | `try_extractor ping|extract`: manual live check against your own model; `try_fetch selftest|get`: manual check of the fetch gateway; `try_search`: manual check of web search |
+| `meridian.cli` | `try_extractor ping|extract`: manual live check against your own model; `try_fetch selftest|get`: manual check of the fetch gateway; `try_search`: manual check of web search; `try_snapshot`: manual check of page extraction and snapshots |
 | `meridian.synthesis` | Evidence records in, verdict out (quote filter, lineage, strength, decision table) |
 
 ## Setup
@@ -41,7 +42,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 1027 passed)
+pytest                 # all tests (expected: 1214 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -69,6 +70,16 @@ mypy                   # strict type check of src/
    Then `python -m meridian.cli.try_extractor ping` (first call loads the model and is slow).
 4. `python -m meridian.cli.try_extractor extract --verbose` (runs the Claim Extractor on a synthetic sample and also lists any claims it dropped or re-anchored, and why). Compare prompt versions with `--prompt-version 1`.
 5. Record what you measure in `docs/research/model_bench.md`.
+
+## Try page snapshots (optional, manual)
+
+```bash
+pip install -e ".[dev]"                                  # Step 5.3 added the trafilatura dependency
+python -m meridian.cli.try_snapshot selftest              # offline demonstration
+python -m meridian.cli.try_snapshot get https://example.com/ --quote "Example Domain"
+```
+
+Snapshots are stored under `data/snapshots/` (git-ignored; set in `config/tools.yaml`).
 
 ## Try the fetch gateway (optional, manual)
 

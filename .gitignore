@@ -15,3 +15,6 @@ htmlcov/
 
 # manual live-run recordings (may contain article text); commit only deliberately
 golden_*.jsonl
+
+# Page snapshots are private (legal basis: internal verification; never republished)
+data/
