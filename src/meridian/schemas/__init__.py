@@ -28,6 +28,7 @@ from meridian.schemas.common import (
 )
 from meridian.schemas.events import NewsEvent
 from meridian.schemas.evidence import Evidence
+from meridian.schemas.snapshots import ExtractionMethod, Snapshot
 from meridian.schemas.verification import (
     EvidenceStrength,
     VerificationFeatures,
@@ -47,6 +48,7 @@ __all__ = [
     "ConfidenceMeta",
     "Directness",
     "Evidence",
+    "ExtractionMethod",
     "EvidenceStrength",
     "FailureCode",
     "GeneratedArticle",
@@ -54,6 +56,7 @@ __all__ = [
     "Label",
     "MeridianModel",
     "NewsEvent",
+    "Snapshot",
     "SourceType",
     "Stance",
     "TemporalFlag",
