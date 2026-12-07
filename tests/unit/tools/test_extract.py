@@ -403,3 +403,170 @@ def test_load_extract_config_reports_problems(tmp_path: Path) -> None:
     empty = tmp_path / "empty.yaml"
     empty.write_text("", encoding="utf-8")
     assert load_extract_config(empty) == ExtractConfig()
+
+
+# ---------------------------------------------------------------- headline retention
+
+NEWS_LAYOUT = """<html lang="en"><head><title>Rates rise | Example News</title>
+<meta property="og:title" content="Bank raises rates"><meta property="og:site_name" content="Example News"></head><body>
+<header><a href="/"><h1>Example News</h1></a></header>
+<header><h1>Northern Reserve Bank raises rates by 25 basis points</h1><p>The move was widely expected by analysts.</p></header>
+<main><div class="story"><p>The Northern Reserve Bank raised its benchmark interest rate by 25 basis points on Tuesday, according to a statement from its monetary policy committee, the bank said in a release published this morning.</p>
+<p>Inflation reached 4.1 percent in October, the finance ministry said in a separate release on the same day.</p></div></main></body></html>"""
+HEADLINE = "Northern Reserve Bank raises rates by 25 basis points"
+
+
+def test_a_headline_the_extractor_dropped_is_restored_at_the_top() -> None:
+    """Real layout: an <h1> in a <header> outside the story block is dropped by trafilatura."""
+    page = extract(NEWS_LAYOUT)
+    assert page.headline == HEADLINE and page.headline_added  # type: ignore[attr-defined]
+    assert page.text.startswith(HEADLINE + "\n\nThe Northern Reserve Bank raised")  # type: ignore[attr-defined]
+    assert page.text.count("Example News") == 0  # the site-logo heading is not a headline  # type: ignore[attr-defined]
+
+
+def test_the_restored_headline_is_part_of_the_normalised_quotable_text() -> None:
+    page = extract(NEWS_LAYOUT)
+    assert normalize_document_text(page.text) == page.text  # type: ignore[attr-defined]
+    assert HEADLINE in page.text and page.words == len(page.text.split())  # type: ignore[attr-defined]
+
+
+def test_a_headline_already_in_the_text_is_not_duplicated() -> None:
+    """An <h1> inside the <article> is kept by the extractor itself and must not be added twice."""
+    html = f"""<html><head><title>Rates rise | Example News</title></head><body><article>
+<h1>{HEADLINE}</h1><p>The Northern Reserve Bank raised its benchmark interest rate by 25 basis points on Tuesday, according to a statement from its monetary policy committee, the bank said in a release.</p>
+<p>Inflation reached 4.1 percent in October, the finance ministry said in a separate release on the same day.</p></article></body></html>"""
+    page = extract(html)
+    assert page.headline == HEADLINE and not page.headline_added  # type: ignore[attr-defined]
+    assert page.text.count(HEADLINE) == 1 and page.text.startswith(HEADLINE)  # type: ignore[attr-defined]
+
+
+def test_the_example_com_style_page_keeps_its_heading_quotable() -> None:
+    html = (
+        '<!doctype html><html lang="en"><head><title>Example Domain</title></head><body><div>'
+        "<h1>Example Domain</h1><p>This domain is for use in documentation examples without needing "
+        "permission. This is not a service; avoid relying on it for testing and monitoring purposes."
+        "</p></div></body></html>"
+    )
+    page = extract(html)
+    assert page.headline == "Example Domain" and page.text.startswith("Example Domain")  # type: ignore[attr-defined]
+    assert page.text.count("Example Domain") == 1  # type: ignore[attr-defined]
+
+
+def test_headline_markup_is_flattened() -> None:
+    page = extract(
+        NEWS_LAYOUT.replace(
+            HEADLINE, "Northern Reserve Bank <b>raises</b> rates by <i>25</i> basis points"
+        )
+    )
+    assert page.headline == HEADLINE  # type: ignore[attr-defined]
+
+
+def test_hidden_headings_are_never_used() -> None:
+    html = NEWS_LAYOUT.replace(
+        "<header><h1>Example News</h1>",
+        "<h1 hidden>SECRET HIDDEN HEADLINE TEXT</h1><header><h1>Example News</h1>",
+    )
+    page = extract(html)
+    assert "SECRET" not in page.text and page.headline == HEADLINE  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "<h1>Example News</h1>",  # equals the site name
+        '<a href="/"><h1>Some Logo Name</h1></a>',  # logo: link around the heading
+        '<h1><a href="/">Some Logo Name</a></h1>',  # logo: link inside the heading
+        "<h1>" + "x " * 200 + "</h1>",  # far too long to be a headline
+        "<h1>   </h1>",
+    ],
+)
+def test_headings_that_are_not_headlines_are_ignored(heading: str) -> None:
+    html = f"""<html><head><title>Rates | Example News</title><meta property="og:site_name" content="Example News"></head><body>
+<header>{heading}</header><main><p>The Northern Reserve Bank raised its benchmark interest rate by 25 basis points on Tuesday, according to a statement from its monetary policy committee, the bank said in a release.</p>
+<p>Inflation reached 4.1 percent in October, the finance ministry said in a separate release on the same day.</p></main></body></html>"""
+    page = extract(html)
+    assert not page.headline_added and page.text.startswith("The Northern Reserve Bank raised")  # type: ignore[attr-defined]
+
+
+def test_the_h1_matching_the_title_wins_over_other_headings() -> None:
+    html = NEWS_LAYOUT.replace(
+        "<main>", "<main><article><h1>Subscribe to our newsletter today</h1></article>"
+    )
+    page = extract(html)
+    assert page.headline == HEADLINE  # type: ignore[attr-defined]
+
+
+def test_headline_restoration_can_be_switched_off() -> None:
+    page = extract(NEWS_LAYOUT, config=ExtractConfig(include_headline=False))
+    assert page.headline is None and not page.headline_added and HEADLINE not in page.text  # type: ignore[attr-defined]
+
+
+def test_plain_text_and_headline_free_pages_have_no_headline() -> None:
+    assert extract(b"Just text.\n\nMore text here.", content_type="text/plain").headline is None  # type: ignore[attr-defined]
+    page = extract(article())
+    assert page.headline is None and not page.headline_added  # type: ignore[attr-defined]
+
+
+def _headline_page(head: str, body: str) -> str:
+    return f"""<html lang="en"><head>{head}</head><body>{body}</body></html>"""
+
+
+MAIN = (
+    "<main><p>The Northern Reserve Bank raised its benchmark interest rate by 25 basis points on Tuesday, "
+    "according to a statement from its monetary policy committee, the bank said in a release.</p>"
+    "<p>Inflation reached 4.1 percent in October, the finance ministry said in a separate release.</p></main>"
+)
+
+
+def test_a_hidden_heading_that_matches_the_title_cannot_become_the_headline() -> None:
+    """Only pruning (not the similarity rules) can stop this one: it matches the title best."""
+    page = extract(
+        _headline_page(
+            '<meta property="og:title" content="Rates rise">',
+            "<h1 hidden>Rates rise</h1><header><h1>Rates rise sharply as bank acts</h1></header>"
+            + MAIN,
+        )
+    )
+    assert page.headline == "Rates rise sharply as bank acts"  # type: ignore[attr-defined]
+    assert "\nRates rise\n" not in "\n" + page.text + "\n"  # type: ignore[attr-defined]
+
+
+def test_an_unrelated_heading_outside_the_story_is_not_taken_for_the_headline() -> None:
+    page = extract(
+        _headline_page(
+            '<meta property="og:title" content="Bank raises rates">',
+            "<header><h1>Subscribe to our weekly newsletter now</h1></header>" + MAIN,
+        )
+    )
+    assert page.headline is None and not page.headline_added  # type: ignore[attr-defined]
+    assert "newsletter" not in page.text  # type: ignore[attr-defined]
+
+
+def test_a_heading_inside_the_story_is_accepted_even_when_the_title_differs() -> None:
+    page = extract(
+        _headline_page(
+            '<meta property="og:title" content="Bank raises rates">',
+            "<article><h1>Governor defends decision at press conference</h1>"
+            + MAIN.replace("<main>", "").replace("</main>", "")
+            + "</article>",
+        )
+    )
+    assert page.headline == "Governor defends decision at press conference"  # type: ignore[attr-defined]
+
+
+def test_pick_headline_prefers_story_headings_and_title_matches() -> None:
+    from meridian.tools.extract.extractor import _pick_headline
+
+    assert (
+        _pick_headline([("Outside heading here", False), ("Inside heading here", True)], None, None)
+        == "Inside heading here"
+    )
+    assert (
+        _pick_headline(
+            [("Inside heading here", True), ("Bank raises rates", False)], "Bank raises rates", None
+        )
+        == "Bank raises rates"
+    )
+    assert _pick_headline([("Example News", False)], None, "Example News") is None
+    assert _pick_headline([("Word", False)], None, None) is None  # one outside word is no headline
+    assert _pick_headline([], "Title", None) is None

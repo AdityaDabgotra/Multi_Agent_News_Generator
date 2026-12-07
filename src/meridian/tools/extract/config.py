@@ -17,6 +17,9 @@ class ExtractConfig(MeridianModel):
     include_tables: bool = True  # tables carry statistics; they come out as pipe-separated rows
     favor_precision: bool = True  # prefer dropping boilerplate over keeping every paragraph
     good_words: int = Field(default=150, ge=1)  # word count at which quality reaches 1.0
+    # trafilatura often drops the visible headline (an <h1> in a header outside the story block);
+    # claims live in headlines, so it is restored to the top of the text when missing.
+    include_headline: bool = True
 
 
 def load_extract_config(path: str | Path) -> ExtractConfig:

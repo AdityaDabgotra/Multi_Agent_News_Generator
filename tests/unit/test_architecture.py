@@ -190,18 +190,41 @@ def test_search_adapters_never_fetch_result_urls_and_never_follow_redirects() ->
         assert "httpx" not in other.read_text(encoding="utf-8"), other
 
 
-def test_only_the_extractor_imports_trafilatura_and_never_its_downloader() -> None:
-    """trafilatura ships its own HTTP downloader; the Fetch Gateway must stay the only web path."""
-    allowed = SRC / "tools" / "extract" / "extractor.py"
-    forbidden_names = ("fetch_url", "fetch_response", "trafilatura.downloads", "load_html", "crawl")
+def test_only_the_extractor_imports_trafilatura_and_only_parsing_functions() -> None:
+    """trafilatura ships its own HTTP downloader and crawlers; the Fetch Gateway must stay the
+    only way to reach the web. The extractor may import exactly these parsing functions."""
+    allowed_file = SRC / "tools" / "extract" / "extractor.py"
+    allowed_imports = {
+        ("trafilatura", "bare_extraction"),
+        ("trafilatura.settings", "use_config"),
+        ("trafilatura.utils", "decode_file"),
+        ("trafilatura.utils", "load_html"),
+    }
     for py_file in SRC.rglob("*.py"):
-        if py_file != allowed:
+        if py_file != allowed_file:
             found = _imports_module(py_file, "trafilatura")
             assert not found, f"{py_file.relative_to(SRC)} must not import trafilatura: {found}"
-    source = allowed.read_text(encoding="utf-8")
-    for name in forbidden_names:
-        assert name not in source, f"extractor uses forbidden trafilatura function {name!r}"
-    assert "from trafilatura import bare_extraction" in source
+    tree = ast.parse(allowed_file.read_text(encoding="utf-8"))
+    imported: set[tuple[str, str]] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            assert not [a.name for a in node.names if a.name.startswith("trafilatura")], (
+                "import trafilatura modules by name only, from the allowed list"
+            )
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("trafilatura"):
+            imported |= {(node.module or "", alias.name) for alias in node.names}
+    assert imported == allowed_imports, (
+        f"unexpected trafilatura imports: {imported ^ allowed_imports}"
+    )
+    source = allowed_file.read_text(encoding="utf-8")
+    for name in (
+        "fetch_url",
+        "fetch_response",
+        "fetch_file",
+        "focused_crawler",
+        "trafilatura.downloads",
+    ):
+        assert name not in source, f"extractor mentions the web-facing trafilatura API {name!r}"
 
 
 def test_extraction_is_wired_to_hide_invisible_text_and_to_never_parse_in_the_event_loop() -> None:

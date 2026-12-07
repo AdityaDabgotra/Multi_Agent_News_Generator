@@ -64,6 +64,7 @@ extract:
   include_tables: true           # tables come out as pipe-separated rows
   favor_precision: true          # drop boilerplate rather than keep every paragraph
   good_words: 150                # word count at which the quality heuristic reaches 1.0
+  include_headline: true         # restore the visible <h1> headline when the extractor dropped it
 
 # Section `snapshots` configures where pinned page text is stored (Step 5.3).
 snapshots:

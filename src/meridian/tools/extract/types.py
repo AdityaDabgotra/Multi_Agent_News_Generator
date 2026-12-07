@@ -17,6 +17,8 @@ class ExtractedPage(MeridianModel):
     language: str | None = None
     site_name: str | None = None
     description: str | None = None
+    headline: str | None = None  # the visible <h1> headline, if one was identified
+    headline_added: bool = False  # True when the extractor had dropped it and it was restored
     method: ExtractionMethod
     quality: float = Field(ge=0.0, le=1.0)  # heuristic: word count against ``good_words``
     words: int = Field(ge=0)

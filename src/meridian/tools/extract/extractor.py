@@ -36,7 +36,7 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore")  # urllib3 prints a SOCKS DependencyWarning on import
     from trafilatura import bare_extraction
     from trafilatura.settings import use_config
-    from trafilatura.utils import decode_file
+    from trafilatura.utils import decode_file, load_html
 
 # Elements a human reader never sees. Text in them is a classic channel for injected instructions
 # or fake evidence ("visible only to scrapers"), and a verbatim-quote check would accept it, so it
@@ -50,6 +50,8 @@ HIDDEN_ELEMENTS: tuple[str, ...] = (
     "//template",
 )
 
+MAX_HEADLINE_CHARS = 300
+_HOME = ("/", "./", "#", "")
 HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 TEXT_TYPES = frozenset({"text/plain"})
 _LANGUAGE = re.compile(r"^[a-z]{2,3}(-[a-z0-9]{2,8})?$")
@@ -82,6 +84,71 @@ def _language(value: object) -> str | None:
     return None
 
 
+def _tokens(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.casefold()))
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _visible_headline_candidates(body: bytes) -> list[tuple[str, bool]]:
+    """(text, inside_main_content) for every visible <h1>, in document order."""
+    try:
+        tree = load_html(body)
+    except Exception:  # unparseable input simply has no headline
+        return []
+    if tree is None:
+        return []
+    for rule in HIDDEN_ELEMENTS:
+        for element in tree.xpath(rule):
+            parent = element.getparent()
+            if parent is not None:
+                parent.remove(element)
+    # Keep the matched elements alive: lxml hands out short-lived proxy objects, so comparing
+    # id() values of discarded proxies is unreliable; identity of live elements is not.
+    main_headings = tree.xpath("//article//h1 | //main//h1 | //*[@role='main']//h1")
+    found: list[tuple[str, bool]] = []
+    for heading in tree.xpath("//h1"):
+        links = heading.xpath("./a")
+        parent = heading.getparent()
+        inside_home_link = parent is not None and parent.tag == "a" and parent.get("href") in _HOME
+        wraps_home_link = (
+            len(links) == 1 and links[0].get("href") in _HOME and not (heading.text or "").strip()
+        )
+        if inside_home_link or wraps_home_link:
+            continue  # a site logo linking to the home page, not a headline
+        text = clean_text(" ".join(heading.itertext()), 10_000)
+        if text and len(text) <= MAX_HEADLINE_CHARS:  # longer is not a headline; never truncate
+            found.append((text, any(heading is h for h in main_headings)))
+    return found
+
+
+def _pick_headline(
+    candidates: list[tuple[str, bool]], title: str | None, site_name: str | None
+) -> str | None:
+    """The visible headline: the <h1> that matches the page title, or one in the main content."""
+    best: tuple[float, str] | None = None
+    title_tokens = _tokens(title) if title else set()
+    for text, in_main in candidates:
+        if site_name and _squash(text) == _squash(site_name):
+            continue  # the site name is not a headline
+        tokens = _tokens(text)
+        similarity = (
+            len(tokens & title_tokens) / len(tokens | title_tokens)
+            if tokens and title_tokens
+            else 0.0
+        )
+        if not in_main and similarity < 0.5 and len(tokens) < 2:
+            continue
+        if not in_main and title_tokens and similarity < 0.3:
+            continue
+        score = similarity + (0.25 if in_main else 0.0)
+        if best is None or score > best[0]:
+            best = (score, text)
+    return best[1] if best else None
+
+
 def _truncate(text: str, limit: int) -> tuple[str, bool]:
     if len(text) <= limit:
         return text, False
@@ -103,7 +170,12 @@ def _finish(
     language: object = None,
     site_name: object = None,
     description: object = None,
+    headline: str | None = None,
 ) -> ExtractedPage:
+    headline_added = False
+    if headline and _squash(headline) not in _squash(raw_text)[: len(_squash(headline)) + 200]:
+        raw_text = f"{headline}\n\n{raw_text}"
+        headline_added = True
     text = normalize_document_text(raw_text)
     if not text:
         raise ExtractionError(EMPTY_EXTRACTION, "the page contains no extractable text")
@@ -125,6 +197,8 @@ def _finish(
         language=_language(language),
         site_name=clean_text(site_name, 100) or None,
         description=clean_text(description, 500) or None,
+        headline=headline,
+        headline_added=headline_added,
         method=method,
         quality=round(min(1.0, words / config.good_words), 3),
         words=words,
@@ -173,10 +247,20 @@ def extract_page(
     text = getattr(document, "text", None)
     if document is None or not isinstance(text, str) or not text.strip():
         raise ExtractionError(EMPTY_EXTRACTION, "no main text could be extracted from the page")
+    title = getattr(document, "title", None)
+    site_name = getattr(document, "sitename", None)
+    headline = None
+    if config.include_headline:
+        headline = _pick_headline(
+            _visible_headline_candidates(body),
+            title if isinstance(title, str) else None,
+            site_name if isinstance(site_name, str) else None,
+        )
     return _finish(
         text,
         method="trafilatura",
         config=config,
+        headline=headline,
         title=getattr(document, "title", None),
         author=getattr(document, "author", None),
         published=getattr(document, "date", None),

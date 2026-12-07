@@ -108,6 +108,38 @@ def test_a_quote_from_the_page_verifies_against_the_stored_snapshot() -> None:
     )  # hidden text
 
 
+def test_the_pages_heading_can_be_quoted_from_the_snapshot() -> None:
+    """Regression: on the owner's machine `--quote "Example Domain"` was NOT found because the
+    extractor had dropped the page's <h1> heading. The visible headline is now restored."""
+    html = (
+        '<!doctype html><html lang="en"><head><title>Example Domain</title></head><body><div>'
+        "<h1>Example Domain</h1><p>This domain is for use in documentation examples without needing "
+        "permission. This is not a service; avoid relying on it for testing and monitoring purposes."
+        "</p></div></body></html>"
+    )
+    store = InMemorySnapshotStore()
+    outcome = snapshot_fetch_result(fetched(html, url="https://example.com/"), store)
+    assert locate_in_snapshot(store, outcome.snapshot.snapshot_id, "Example Domain") is not None
+    assert outcome.page.headline == "Example Domain"
+
+
+def test_a_news_headline_outside_the_story_block_is_quotable() -> None:
+    html = (
+        '<html lang="en"><head><title>Rates | Example News</title></head><body>'
+        "<header><h1>Northern Reserve Bank raises rates by 25 basis points</h1></header><main>"
+        "<p>The Northern Reserve Bank raised its benchmark interest rate by 25 basis points on "
+        "Tuesday, according to a statement from its monetary policy committee, the bank said.</p>"
+        "<p>Inflation reached 4.1 percent in October, the finance ministry said in a release.</p>"
+        "</main></body></html>"
+    )
+    store = InMemorySnapshotStore()
+    snap = snapshot_fetch_result(fetched(html), store).snapshot
+    span = locate_in_snapshot(
+        store, snap.snapshot_id, "Northern Reserve Bank raises rates by 25 basis points"
+    )
+    assert span is not None and span[0] == 0  # the headline opens the snapshot text
+
+
 def test_storing_the_same_page_again_reuses_the_first_snapshot() -> None:
     store = InMemorySnapshotStore()
     first = snapshot_fetch_result(fetched(retrieved_at=RETRIEVED), store)
