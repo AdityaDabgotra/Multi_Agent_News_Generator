@@ -21,6 +21,13 @@ roles:
   claim_extract:
     - {provider: local, model: "qwen3:4b", family: qwen}
     # - {provider: hosted, model: "your-hosted-model", family: other}
+  # Step 5.4: quarantined evidence roles (they read untrusted page text). Same local model for now.
+  reader_extract:
+    - {provider: local, model: "qwen3:4b", family: qwen}
+  evidence_stance:
+    - {provider: local, model: "qwen3:4b", family: qwen}
+  evidence_context:
+    - {provider: local, model: "qwen3:4b", family: qwen}
 
 router:
   max_repairs: 2
