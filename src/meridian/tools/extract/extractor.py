@@ -92,13 +92,22 @@ def _squash(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
-def _visible_headline_candidates(body: bytes) -> list[tuple[str, bool]]:
+def _short(text: str, limit: int = 70) -> str:
+    return repr(text if len(text) <= limit else text[: limit - 1] + "\u2026")
+
+
+def _visible_headline_candidates(
+    body: bytes, notes: list[str] | None = None
+) -> list[tuple[str, bool]]:
     """(text, inside_main_content) for every visible <h1>, in document order."""
+    notes = notes if notes is not None else []
     try:
         tree = load_html(body)
     except Exception:  # unparseable input simply has no headline
+        notes.append("headline: the HTML could not be parsed a second time")
         return []
     if tree is None:
+        notes.append("headline: the HTML could not be parsed a second time")
         return []
     for rule in HIDDEN_ELEMENTS:
         for element in tree.xpath(rule):
@@ -109,43 +118,83 @@ def _visible_headline_candidates(body: bytes) -> list[tuple[str, bool]]:
     # id() values of discarded proxies is unreliable; identity of live elements is not.
     main_headings = tree.xpath("//article//h1 | //main//h1 | //*[@role='main']//h1")
     found: list[tuple[str, bool]] = []
-    for heading in tree.xpath("//h1"):
+    all_headings = tree.xpath("//h1")
+    notes.append(
+        f"headline: {len(all_headings)} visible <h1> element(s) after removing hidden ones"
+    )
+    for heading in all_headings:
         links = heading.xpath("./a")
         parent = heading.getparent()
         inside_home_link = parent is not None and parent.tag == "a" and parent.get("href") in _HOME
         wraps_home_link = (
             len(links) == 1 and links[0].get("href") in _HOME and not (heading.text or "").strip()
         )
-        if inside_home_link or wraps_home_link:
-            continue  # a site logo linking to the home page, not a headline
         text = clean_text(" ".join(heading.itertext()), 10_000)
-        if text and len(text) <= MAX_HEADLINE_CHARS:  # longer is not a headline; never truncate
+        if inside_home_link or wraps_home_link:
+            notes.append(f"headline: skipped {_short(text)}: a site logo linking to the home page")
+            continue  # a site logo linking to the home page, not a headline
+        if not text:
+            notes.append("headline: skipped an empty <h1>")
+        elif len(text) > MAX_HEADLINE_CHARS:  # longer is not a headline; never truncate
+            notes.append(
+                f"headline: skipped a {len(text)}-character <h1> (too long to be a headline)"
+            )
+        else:
             found.append((text, any(heading is h for h in main_headings)))
     return found
 
 
 def _pick_headline(
-    candidates: list[tuple[str, bool]], title: str | None, site_name: str | None
+    candidates: list[tuple[str, bool]],
+    title: str | None,
+    site_name: str | None,
+    notes: list[str] | None = None,
 ) -> str | None:
-    """The visible headline: the <h1> that matches the page title, or one in the main content."""
-    best: tuple[float, str] | None = None
+    """The visible headline among the <h1> candidates, or None.
+
+    Rules (recall over precision: a missing headline loses a source of claims, a stray heading
+    costs one harmless, flagged line): the site name and single words outside the story are not
+    headlines; a heading inside the story is always acceptable; a lone remaining heading is
+    accepted whatever the page title says (HTML titles are often SEO variants of the headline);
+    when several headings outside the story compete, one must resemble the title (Jaccard 0.3 or
+    more on word sets) and the most similar wins.
+    """
+    notes = notes if notes is not None else []
     title_tokens = _tokens(title) if title else set()
+    valid: list[tuple[str, bool, float]] = []
     for text, in_main in candidates:
+        where = "inside the story" if in_main else "outside the story"
         if site_name and _squash(text) == _squash(site_name):
-            continue  # the site name is not a headline
+            notes.append(f"headline: skipped {_short(text)}: equals the site name")
+            continue
         tokens = _tokens(text)
         similarity = (
             len(tokens & title_tokens) / len(tokens | title_tokens)
             if tokens and title_tokens
             else 0.0
         )
-        if not in_main and similarity < 0.5 and len(tokens) < 2:
+        if not in_main and len(tokens) < 2 and similarity < 0.5:
+            notes.append(f"headline: skipped {_short(text)} ({where}): a single word")
             continue
-        if not in_main and title_tokens and similarity < 0.3:
+        valid.append((text, in_main, similarity))
+    best: tuple[float, str] | None = None
+    for text, in_main, similarity in valid:
+        where = "inside the story" if in_main else "outside the story"
+        resembles = not title_tokens or similarity >= 0.3
+        if not (in_main or resembles or len(valid) == 1):
+            notes.append(
+                f"headline: skipped {_short(text)} ({where}): competes with other headings and "
+                f"does not resemble the page title (similarity {similarity:.2f})"
+            )
             continue
+        notes.append(
+            f"headline: candidate {_short(text)} ({where}, title similarity {similarity:.2f})"
+        )
         score = similarity + (0.25 if in_main else 0.0)
         if best is None or score > best[0]:
             best = (score, text)
+    if best is None:
+        notes.append("headline: no usable headline found")
     return best[1] if best else None
 
 
@@ -171,11 +220,21 @@ def _finish(
     site_name: object = None,
     description: object = None,
     headline: str | None = None,
+    diagnostics: list[str] | None = None,
 ) -> ExtractedPage:
+    notes = diagnostics if diagnostics is not None else []
     headline_added = False
-    if headline and _squash(headline) not in _squash(raw_text)[: len(_squash(headline)) + 200]:
-        raw_text = f"{headline}\n\n{raw_text}"
-        headline_added = True
+    if headline:
+        if _squash(headline) not in _squash(raw_text)[: len(_squash(headline)) + 200]:
+            raw_text = f"{headline}\n\n{raw_text}"
+            headline_added = True
+            notes.append(
+                f"headline: {_short(headline)} had been dropped by the extractor; restored"
+            )
+        else:
+            notes.append(
+                f"headline: {_short(headline)} is already at the top of the extracted text"
+            )
     text = normalize_document_text(raw_text)
     if not text:
         raise ExtractionError(EMPTY_EXTRACTION, "the page contains no extractable text")
@@ -199,6 +258,7 @@ def _finish(
         description=clean_text(description, 500) or None,
         headline=headline,
         headline_added=headline_added,
+        diagnostics=tuple(notes),
         method=method,
         quality=round(min(1.0, words / config.good_words), 3),
         words=words,
@@ -250,17 +310,24 @@ def extract_page(
     title = getattr(document, "title", None)
     site_name = getattr(document, "sitename", None)
     headline = None
+    notes = [
+        f"trafilatura reported title {_short(str(title))} and site name {_short(str(site_name))}"
+    ]
     if config.include_headline:
         headline = _pick_headline(
-            _visible_headline_candidates(body),
+            _visible_headline_candidates(body, notes),
             title if isinstance(title, str) else None,
             site_name if isinstance(site_name, str) else None,
+            notes,
         )
+    else:
+        notes.append("headline: restoration is switched off (include_headline: false)")
     return _finish(
         text,
         method="trafilatura",
         config=config,
         headline=headline,
+        diagnostics=notes,
         title=getattr(document, "title", None),
         author=getattr(document, "author", None),
         published=getattr(document, "date", None),

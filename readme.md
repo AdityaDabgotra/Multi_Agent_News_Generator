@@ -5,7 +5,7 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 5.3.1 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
+Steps 1 to 5.3.2 of the build: pure logic, model router, prompt registry, the first agent, and real model adapters (Ollama and OpenAI-compatible). No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
@@ -42,7 +42,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 1234 passed)
+pytest                 # all tests (expected: 1258 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting

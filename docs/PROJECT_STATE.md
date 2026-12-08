@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.3.1 | Written: 2026-12-05 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.3.2 | Written: 2026-12-07 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -28,7 +28,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 5.1** Fetch Gateway: SSRF guard, DNS pinning, redirects, size/type limits, robots.txt, pacing, `try_fetch` CLI | **Done. Confirmed on the owner's machine 2026-12-04: `try_fetch selftest` 19 of 19 blocked with 0 requests; `try_fetch get https://example.com/` worked on the real network** (see 2.5) |
 | **Step 5.2** search provider abstraction: result cleaning and leakage filters, SearXNG adapter, record/replay fixtures, `try_search` CLI | **Done as far as testable offline. Confirmed on the owner's machine 2026-12-05: 1027 passed; `try_search` against a non-existent local SearXNG failed cleanly (`search_unavailable`, ConnectError, retryable). Not yet run against a live SearXNG: the owner has none** (see 2.6) |
 | **Step 5.3** page text extraction (trafilatura), hidden-text pruning, canonical text and hashing, content-addressed snapshots with integrity checks, `ingestion` layer, `try_snapshot` CLI | **Done. Confirmed on the owner's machine 2026-12-05 (Windows, Python 3.13.5): trafilatura 2.4.0 and its dependencies installed from wheels, 1214 passed, `try_snapshot selftest` passed, `try_snapshot get https://example.com/` fetched and snapshotted a real page** (see 2.7). Revision 5.3.1 (headline retention) follows |
-| **Step 5.3.1** restore the visible headline to the snapshot text (found through the owner's `--quote "Example Domain"` check); architecture rule for trafilatura imports tightened to an allowlist | **Built (1234 tests in total). Verified in the author's sandbox. Owner confirmation pending** (see 2.8) |
+| **Step 5.3.1** restore the visible headline to the snapshot text (found through the owner's `--quote "Example Domain"` check); architecture rule for trafilatura imports tightened to an allowlist | **Done as built; owner confirmed 1234 passed (2026-12-07). Its real-page results (2.9) showed it is not yet sufficient** (see 2.8, 2.9) |
+| **Step 5.3.2** diagnostics for real-page failures (closest-match report for quotes that are not found, `--debug` headline decision trail, stored file path), headline rule changed to favour recall, more apostrophe look-alikes tolerated | **Built (1258 tests in total). Verified in the author's sandbox. Owner confirmation pending; the owner should re-run the four real pages and send the new output** (see 2.9) |
 | Step 5.4 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
@@ -121,6 +122,27 @@ New: `core/textutil.py` (canonical document text, hashing), `schemas/snapshots.p
 
 **Bugs found while building 5.3.1:** (1) my first version identified "heading inside the story" by Python `id()` of lxml element proxies; lxml creates proxies on demand and may free and reuse them, so `id()` comparisons are unreliable (a test caught it; the code now keeps the matched elements alive and compares by identity); (2) my architecture rule forbade `load_html`, a pure parser, by name; it is replaced by an exact allowlist of the four names that may be imported from trafilatura (`bare_extraction`, `use_config`, `decode_file`, `load_html`), which is stronger and no longer rejects harmless functions; the guard was checked to fail when `fetch_url` or `trafilatura.downloads` is imported. 20 headline-related mutations were run, all caught (the survivors found on the way were test gaps and were closed).
 
+### 2.9 Real-page results (owner, 2026-12-07) and Step 5.3.2
+
+`pytest`: 1234 passed on Windows. `try_snapshot get` on four real pages:
+
+| Page | Result |
+|---|---|
+| example.com, `--quote "Example Domain"` | NOT found. The snapshot id and text hash were IDENTICAL to the pre-5.3.1 run (156 characters, text begins "This domain is for use..."), so on the REAL page the 5.3.1 headline logic restored nothing. The real page's HTML differs from the synthetic copy used in the tests in a way that is not yet known. |
+| The Hindu (AFP article), quote "We must halt this decision and change the country's course" | NOT found. 2604 characters, 432 words, quality 1.0, headline present at the top. Cause unknown (extraction dropped the passage, extra or missing characters, or the quote was not verbatim). |
+| Times of India, a long single-quoted sentence | NOT found. 3537 characters, 556 words, headline present. The preview shows an artifact `Tamil Nadu ’s` (a space before `’s`), which would break any character-exact match; whether the page or the extraction introduced it is unknown. |
+| Al Jazeera, a full-sentence quote | FOUND, verbatim, characters [267, 519). Title, author "Al Jazeera Staff", date 2026-12-07 and the headline were all correct. |
+
+So extraction works on at least one major site and fails or is unverifiable on three checks; the author could not read the Hindu or Times of India pages (blocked from the sandbox) and therefore did NOT guess at causes. What 5.3.2 adds so the next run can show the cause:
+
+- `evidence.describe_mismatch(text, excerpt) -> MismatchReport`: for a quote that is not found, the closest region of the stored text (punctuation-free word alignment, region limited to words within 3 of each other), how many quote words occur together, the longest unbroken run, the stored text around it, and up to 8 character-level differences with context (nearby differences merged). Diagnostic only; never used to accept evidence. `try_snapshot get/verify --quote` now prints it, or says that no word of the quote occurs in the text (the passage may have been dropped by extraction, e.g. sidebar, video caption, embedded post, or is not from the page).
+- `ExtractedPage.diagnostics` and `try_snapshot get --debug`: what trafilatura reported as title and site name, how many visible `<h1>` there were, why each was skipped or kept, whether the headline had been dropped and was restored.
+- `try_snapshot get` prints the absolute path of the stored text file.
+- `locate_quote` also tolerates the acute accent, backtick and prime as apostrophe look-alikes and the double prime as a double quote (strictly 1:1 folds).
+- **Headline rule changed (recall over precision):** the 5.3.1 rule rejected an outside-the-story `<h1>` that did not resemble the page `<title>`; diagnostics on a sample showed this would reject the only real headline whenever the SEO title differs. Now: site-name headings and single words outside the story are skipped; a heading inside the story is always acceptable; a lone remaining heading is accepted whatever the title says; when several headings outside the story compete, one must resemble the title (Jaccard 0.3 or more) and the most similar wins.
+
+Tests added: 24 (closest-match report, lookalikes, decision trail, relaxed headline rules, CLI output). 19 deliberate bugs were injected into the new code; all are caught after three test gaps were closed.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -182,22 +204,22 @@ meridian/
       ├─ prompting/     test_untrusted.py (7), test_registry.py (14)
       ├─ agents/        test_base.py (9), test_claim_extractor.py (43)
       ├─ cli/           test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
-      │                 test_try_snapshot.py (8)
+      │                 test_try_snapshot.py (13)
       ├─ schemas/       test_schemas.py (18), test_snapshots.py (14)
       ├─ ingestion/     test_snapshotting.py (20)
       ├─ verification/  test_policy.py (8), test_strength.py (11), test_decision.py (25),
       │                 test_aggregation.py (21), test_properties.py (7)
-      ├─ evidence/      test_quotes.py (27), test_numbers.py (30), test_dates.py (28), test_lineage.py (23),
+      ├─ evidence/      test_quotes.py (43), test_numbers.py (30), test_dates.py (28), test_lineage.py (23),
       │                 test_snapshots.py (53)
       ├─ security/      test_ssrf.py (149)
       ├─ tools/         test_fetch_gateway.py (145), test_robots.py (35), test_fetch_support.py (21),
       │                 test_search_text.py (52), test_search_process.py (38),
       │                 test_search_searxng.py (32), test_search_fixture_config.py (38),
-      │                 test_extract.py (88)
+      │                 test_extract.py (91)
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (23)
 ```
-Totals: 1234 tests across 44 test files; 87 Python source files plus three prompt templates and two config files, one test fixture.
+Totals: 1258 tests across 44 test files; 87 Python source files plus three prompt templates and two config files, one test fixture.
 
 ### 4.2 Module reference
 
@@ -235,6 +257,8 @@ Totals: 1234 tests across 44 test files; 87 Python source files plus three promp
 **`meridian.ingestion`** (section 5.26): `snapshot_fetch_result(result, store, extract_config=, store_raw=, query=) -> PageSnapshot(snapshot, page, reused)`, `asnapshot_fetch_result`, `fetch_and_snapshot(gateway, url, store, ...)`, `SnapshotsConfig` / `load_snapshots_config` / `open_store`.
 
 **`meridian.tools.search`** (sections 5.19 to 5.22): `SearchQuery(text, max_results, page, language, time_range, date_to)`, `SearchHit`, `SearchResponse`; `SearchProvider` protocol (`name`, `async search(query) -> SearchResponse`); `SearxngProvider(config, transport=, clock=, pacer=)`; `FixtureProvider(path)`, `RecordingProvider(inner, path, clock)`, `query_key`; `SearchConfig` / `load_search_config(path)` / `build_provider(config)`; `process_hits(raw_hits, max_results, ResultPolicy)`, `RawHit`, `FACT_CHECK_DOMAINS`, `parse_published`; text helpers `clean_text`, `sanitize_query`, `canonicalize_url`, `dedupe_key`; `SearchError` (`code`, `detail`, `retryable`, `retry_after_s`).
+
+**`meridian.evidence.describe_mismatch`** / `MismatchReport` (section 2.9): closest-match diagnostic for quotes that are not found.
 
 **`meridian.evidence.dates`** (section 5.14): `date_problems(claim_text, source_text="") -> list[str]`.
 
@@ -446,7 +470,7 @@ The seam between the Fetch Gateway (bytes) and evidence (hashed text). `snapshot
 
 ### 5.27 Manual check tool (`cli/try_snapshot.py`)
 
-`python -m meridian.cli.try_snapshot selftest` (offline) extracts a synthetic page containing navigation, a comment, scripts and hidden text (including injected instructions), stores it in a temporary directory, locates a quote in the stored text, shows that re-storing reuses the snapshot, then corrupts the stored file and shows the corruption is detected. `get URL [--store-dir D] [--store-raw] [--no-robots] [--show N] [--quote TEXT]` snapshots a real page (title, author, date, quality, SHA-256, preview; `--quote` checks verbatim presence). `verify SNAPSHOT_ID [--store-dir D] [--quote TEXT]` re-checks a stored snapshot's hashes. Exit codes: 0 success, 1 failure (fetch, extraction, not found, corrupt, quote missing), 2 invalid input or configuration.
+`python -m meridian.cli.try_snapshot selftest` (offline) extracts a synthetic page containing navigation, a comment, scripts and hidden text (including injected instructions), stores it in a temporary directory, locates a quote in the stored text, shows that re-storing reuses the snapshot, then corrupts the stored file and shows the corruption is detected. `get URL [--store-dir D] [--store-raw] [--no-robots] [--show N] [--quote TEXT] [--debug]` snapshots a real page (title, author, date, quality, SHA-256, absolute path of the stored text file, preview; `--quote` checks verbatim presence and, when the quote is not found, prints the closest match and the differences; `--debug` prints how the headline was decided). `verify SNAPSHOT_ID [--store-dir D] [--quote TEXT]` re-checks a stored snapshot's hashes. Exit codes: 0 success, 1 failure (fetch, extraction, not found, corrupt, quote missing), 2 invalid input or configuration.
 
 ## 6. Invariants the tests protect
 
@@ -540,7 +564,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1234 passed
+pytest                         # expect: 1258 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -590,7 +614,7 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 - Quote verification assumes snapshots are NFC-normalized at storage time; that contract is not enforced until S03 exists.
 - The blueprint's Phase 0 re-verification checklist (versions, licences, model benchmarks, search-provider terms) has not been performed. Dependency pins in `pyproject.toml` are minimum versions only.
 - The Budget Governor is wired to the router and agents but no orchestrator exists yet; its profile numbers are unvalidated design defaults.
-- **Extraction and snapshot limits:** verified only on SYNTHETIC pages; extraction quality on real news sites is unmeasured (the FR-ING-03 gold set of real captured pages with licence notes is still to be built; `try_snapshot get` on a few real articles and comparing by eye is the first check). No PDF text extraction, no JavaScript rendering, no paywall handling, no per-source `fetch_policy.snapshot` licence switch yet, no DB table or Evidence wiring (snapshots live in the file store; Evidence rows should carry `text_ref` and `text_sha256`), no lazy cleanup or size limits for the store, no cross-process locking (atomic writes make concurrent identical puts safe, not concurrent different puts of the same id). `published_at` from HTML metadata has day precision at best and can be wrong or missing (use with `unknown_date_policy`). Extraction of a very large page is CPU-bound with no timeout. Content hidden only by CSS classes or stylesheets is not detected. The quality score is a word-count heuristic. Headline retention only restores the `<h1>`: a standfirst, subtitle or `<h2>` deck that trafilatura dropped is NOT restored, pages whose headline is not an `<h1>` get none, and when several `<h1>` elements compete the choice is a heuristic (title similarity and main-content position) that has not been measured on real pages; very small pages (like example.com) still produce the "very little text" warning.
+- **Extraction and snapshot limits:** verified only on SYNTHETIC pages; extraction quality on real news sites is unmeasured (the FR-ING-03 gold set of real captured pages with licence notes is still to be built; `try_snapshot get` on a few real articles and comparing by eye is the first check). No PDF text extraction, no JavaScript rendering, no paywall handling, no per-source `fetch_policy.snapshot` licence switch yet, no DB table or Evidence wiring (snapshots live in the file store; Evidence rows should carry `text_ref` and `text_sha256`), no lazy cleanup or size limits for the store, no cross-process locking (atomic writes make concurrent identical puts safe, not concurrent different puts of the same id). `published_at` from HTML metadata has day precision at best and can be wrong or missing (use with `unknown_date_policy`). Extraction of a very large page is CPU-bound with no timeout. Content hidden only by CSS classes or stylesheets is not detected. The quality score is a word-count heuristic. Three of four real-page quote checks failed (section 2.9) and their causes are NOT yet known; on the real example.com page the headline was not restored. Headline retention only restores the `<h1>`: a standfirst, subtitle or `<h2>` deck that trafilatura dropped is NOT restored, pages whose headline is not an `<h1>` get none, and when several `<h1>` elements compete the choice is a heuristic (title similarity and main-content position) that has not been measured on real pages; very small pages (like example.com) still produce the "very little text" warning.
 - **Search limits:** only a fake server and a SYNTHETIC fixture were used; the SearXNG response shape and the `!`/`:` query-operator behaviour are not confirmed against a live instance. Public SearXNG instances usually disable JSON or block bots; run your own. SearXNG cannot bound results by end date, so benchmark leakage control relies on result dates, which many results lack (`unknown_date_policy: drop` is the strict setting). The fact-checking domain list is a starter list. No caching, no retry or backoff inside the adapter (the caller decides), no API-key providers, no Google-style quota accounting, no news/image categories, no result re-ranking or diversification beyond `max_per_domain` (A04's job). Query text is sent to the configured instance and onward to its upstream engines: do not put secrets in claims.
 - **Fetch gateway limits:** verified with a mocked transport and a scripted resolver only; never run against the real internet in the author's sandbox (TLS certificate verification by hostname through the pinned IP relies on httpx's `sni_hostname` request extension and must be confirmed live with `try_fetch get https://...`). No `ETag`/`Last-Modified` conditional requests, no per-source policy objects yet (DATA design `fetch_policy`), no persistence of fetch audit rows, no response caching, no HTTP/2, no JavaScript rendering, no PDF/HTML text extraction (S03), no IPv6 happy-eyeballs. Same-IP-different-vhost and CDN edge cases are not special-cased. The default user-agent contact URL is the project repository: replace it before crawling real sites. Pacing is per process (not shared across workers). A robots `Crawl-delay` above 30 s blocks instead of being honoured.
 - **Date consistency is partial** (section 5.14): only dates with a year and only weekday/real-date agreement are checked; prompt `@3` is unevaluated.
@@ -606,7 +630,7 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step (Step 5 continued)
 
-First ask the owner to unpack all files, confirm `1234 passed`, then run `python -m meridian.cli.try_snapshot get <a real news article URL> --quote "<a sentence from the article>"` for two or three real articles and send the output (extraction quality on real pages is the main unknown). Ask again, without blocking, which search provider they want long term (open decision D1; they have no SearXNG, so a key-based API such as Brave Search or Tavily, or a free tier, may be the practical choice; verify its current API and terms before building).
+First ask the owner to unpack all files, confirm `1258 passed`, then re-run the four real pages of section 2.9 with `--debug` and with the quotes that failed (example.com `Example Domain`; The Hindu; Times of India), and send the full output including the new "Closest match" and "Extraction diagnostics" blocks; also ask for the stored text file of the Times of India page if the differences are unclear. Decide from that output whether the cause is the extractor (then tune trafilatura options, e.g. `favor_precision`, or add a fallback extractor), whitespace around inline elements (then consider normalising it in `normalize_document_text`), or non-verbatim quotes. Then `python -m meridian.cli.try_snapshot get <a real news article URL> --quote "<a sentence from the article>"` for two or three real articles and send the output (extraction quality on real pages is the main unknown). Ask again, without blocking, which search provider they want long term (open decision D1; they have no SearXNG, so a key-based API such as Brave Search or Tavily, or a free tier, may be the practical choice; verify its current API and terms before building).
 
 Then continue the retrieval side in small slices, each shipped as a full zip with tests and no internet in the default test run:
 
@@ -622,7 +646,7 @@ After either, the blueprint order continues: persistence, ingestion (Phase 3), r
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.3.1 `pytest` output (expected `1234 passed`; no new dependencies) and make sure they replaced ALL files when unpacking; resolve any failures first. Steps 1 to 5.2 are confirmed green on their machine (sections 2.2, 2.3, 2.5 and 2.6). Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+1. Ask the owner for the Step 5.3.2 `pytest` output (expected `1258 passed`; no new dependencies) and make sure they replaced ALL files when unpacking; resolve any failures first. Steps 1 to 5.2 are confirmed green on their machine (sections 2.2, 2.3, 2.5 and 2.6). Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
    (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.

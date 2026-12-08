@@ -531,15 +531,49 @@ def test_a_hidden_heading_that_matches_the_title_cannot_become_the_headline() ->
     assert "\nRates rise\n" not in "\n" + page.text + "\n"  # type: ignore[attr-defined]
 
 
-def test_an_unrelated_heading_outside_the_story_is_not_taken_for_the_headline() -> None:
+def test_a_lone_heading_is_the_headline_even_when_the_html_title_differs() -> None:
+    """HTML titles are often SEO variants: the only real <h1> must not be rejected for that."""
+    page = extract(
+        _headline_page(
+            "<title>Rates rise</title>",
+            "<header><h1>Northern Reserve Bank raises rates by 25 basis points</h1></header>"
+            + MAIN,
+        )
+    )
+    assert page.headline == "Northern Reserve Bank raises rates by 25 basis points"  # type: ignore[attr-defined]
+    assert page.headline_added and page.text.startswith("Northern Reserve Bank raises rates")  # type: ignore[attr-defined]
+
+
+def test_competing_headings_outside_the_story_must_resemble_the_title() -> None:
     page = extract(
         _headline_page(
             '<meta property="og:title" content="Bank raises rates">',
-            "<header><h1>Subscribe to our weekly newsletter now</h1></header>" + MAIN,
+            "<header><h1>Subscribe to our weekly newsletter now</h1><h1>Weather forecast for tomorrow</h1></header>"
+            + MAIN,
         )
     )
     assert page.headline is None and not page.headline_added  # type: ignore[attr-defined]
-    assert "newsletter" not in page.text  # type: ignore[attr-defined]
+    assert "newsletter" not in page.text and "Weather" not in page.text  # type: ignore[attr-defined]
+    page = extract(
+        _headline_page(
+            '<meta property="og:title" content="Bank raises rates">',
+            "<header><h1>Subscribe to our weekly newsletter now</h1><h1>Bank raises rates sharply</h1></header>"
+            + MAIN,
+        )
+    )
+    assert page.headline == "Bank raises rates sharply"  # type: ignore[attr-defined]
+
+
+def test_the_decision_trail_explains_every_heading() -> None:
+    page = extract(NEWS_LAYOUT)
+    trail = "\n".join(page.diagnostics)  # type: ignore[attr-defined]
+    assert "trafilatura reported title" in trail and "2 visible <h1> element(s)" in trail
+    assert "skipped 'Example News': a site logo" in trail
+    assert "had been dropped by the extractor; restored" in trail
+    none = "\n".join(extract(article()).diagnostics)  # type: ignore[attr-defined]
+    assert "0 visible <h1> element(s)" in none and "no usable headline found" in none
+    off = "\n".join(extract(NEWS_LAYOUT, config=ExtractConfig(include_headline=False)).diagnostics)  # type: ignore[attr-defined]
+    assert "switched off" in off
 
 
 def test_a_heading_inside_the_story_is_accepted_even_when_the_title_differs() -> None:
@@ -569,4 +603,33 @@ def test_pick_headline_prefers_story_headings_and_title_matches() -> None:
     )
     assert _pick_headline([("Example News", False)], None, "Example News") is None
     assert _pick_headline([("Word", False)], None, None) is None  # one outside word is no headline
+    assert (
+        _pick_headline([("A lone unrelated heading", False)], "Something else entirely", None)
+        == "A lone unrelated heading"
+    )
+    assert (
+        _pick_headline(
+            [("First unrelated one", False), ("Second unrelated one", False)],
+            "Something else entirely",
+            None,
+        )
+        is None
+    )
     assert _pick_headline([], "Title", None) is None
+
+
+def test_a_story_heading_beats_competing_unrelated_outside_headings() -> None:
+    from meridian.tools.extract.extractor import _pick_headline
+
+    candidates = [
+        ("Governor defends decision at conference", True),
+        ("Subscribe to our newsletter today", False),
+    ]
+    assert (
+        _pick_headline(candidates, "Bank raises rates", None)
+        == "Governor defends decision at conference"
+    )
+    assert (
+        _pick_headline(list(reversed(candidates)), "Bank raises rates", None)
+        == "Governor defends decision at conference"
+    )

@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from meridian.core.textutil import sha256_hex
 
@@ -57,6 +58,10 @@ _FOLD = str.maketrans(
         "\u201e": '"',
         "\u2010": "-",  # hyphen
         "\u2011": "-",  # non-breaking hyphen
+        "\u00b4": "'",  # acute accent used as an apostrophe
+        "\u0060": "'",  # grave accent / backtick used as an apostrophe
+        "\u2032": "'",  # prime
+        "\u2033": '"',  # double prime
         "\u2013": "-",  # en dash
         "\u2014": "-",  # em dash
         "\u2212": "-",  # minus sign
@@ -153,3 +158,91 @@ def anchor_to_sentence(
         if score >= min_overlap and (best is None or score > best[0]):
             best = (score, start, end)
     return None if best is None else (best[1], best[2])
+
+
+_WORDS = re.compile(r"\w+")  # punctuation-free words, so quote marks never hide a match
+MAX_DIFFERENCES = 8
+MAX_GAP_WORDS = 3  # matched word runs further apart than this are not one passage
+MERGE_CHARS = 12  # differences closer than this are reported together
+
+
+@dataclass(frozen=True)
+class MismatchReport:
+    """Why a quote was not found: the closest region of the stored text and how it differs."""
+
+    excerpt_words: int
+    matched_words: int  # quote words found, in order, near the best match
+    longest_run: int  # longest run of consecutive quote words found verbatim
+    window: str  # the stored text around the best match (original characters), "" if none
+    window_start: int
+    window_end: int
+    differences: tuple[str, ...]  # human-readable, at most ``MAX_DIFFERENCES``
+
+
+def _context(text: str, start: int, end: int, size: int = 12) -> str:
+    return text[max(0, start - size) : min(len(text), end + size)]
+
+
+def describe_mismatch(text: str, excerpt: str, context: int = 60) -> MismatchReport | None:
+    """Find the region of ``text`` closest to ``excerpt`` and list the differences.
+
+    Diagnostic only (never used to accept evidence): comparison folds typography and works on
+    whitespace-separated words, so it points at the real cause of a failed verbatim match, for
+    example an inserted space before ``'s``, a changed word, or a passage that is simply missing.
+    Returns None when the excerpt has no words.
+    """
+    folded_text, folded_excerpt = fold_typography(text), fold_typography(excerpt)
+    ex_words = _WORDS.findall(folded_excerpt)
+    if not ex_words:
+        return None
+    spans = [(m.group(), m.start(), m.end()) for m in _WORDS.finditer(folded_text)]
+    matcher = SequenceMatcher(None, [w for w, _, _ in spans], ex_words, autojunk=False)
+    blocks = [b for b in matcher.get_matching_blocks() if b.size > 0]
+    if not blocks:
+        return MismatchReport(len(ex_words), 0, 0, "", 0, 0, ())
+    anchor = max(blocks, key=lambda b: b.size)
+    ordered = sorted(blocks, key=lambda b: b.a)
+    position = ordered.index(anchor)
+    first_i = last_i = position
+    while (
+        first_i > 0
+        and ordered[first_i].a - (ordered[first_i - 1].a + ordered[first_i - 1].size)
+        <= MAX_GAP_WORDS
+    ):
+        first_i -= 1
+    while (
+        last_i < len(ordered) - 1
+        and ordered[last_i + 1].a - (ordered[last_i].a + ordered[last_i].size) <= MAX_GAP_WORDS
+    ):
+        last_i += 1
+    cluster = ordered[first_i : last_i + 1]
+    lo, hi = cluster[0].a, cluster[-1].a + cluster[-1].size
+    region_start, region_end = spans[lo][1], spans[hi - 1][2]
+    window_start, window_end = max(0, region_start - context), min(len(text), region_end + context)
+    region_text = folded_text[region_start:region_end]
+    ops = [
+        op
+        for op in SequenceMatcher(None, region_text, folded_excerpt, autojunk=False).get_opcodes()
+        if op[0] != "equal"
+    ]
+    merged: list[list[int]] = []
+    for _op, i1, i2, j1, j2 in ops:  # one message per nearby cluster of changes
+        if merged and i1 - merged[-1][1] <= MERGE_CHARS:
+            merged[-1][1], merged[-1][3] = i2, j2
+        else:
+            merged.append([i1, i2, j1, j2])
+    stored_region = text[region_start:region_end]
+    differences = tuple(
+        f"stored {_context(stored_region, i1, i2)!r} but your quote has "
+        f"{_context(excerpt, j1, j2)!r}"
+        for i1, i2, j1, j2 in merged
+    )[:MAX_DIFFERENCES]
+    return MismatchReport(
+        excerpt_words=len(ex_words),
+        matched_words=sum(b.size for b in cluster),
+        longest_run=anchor.size,
+        window=text[window_start:window_end],
+        window_start=window_start,
+        window_end=window_end,
+        differences=differences,
+    )

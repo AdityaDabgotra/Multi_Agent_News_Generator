@@ -33,6 +33,7 @@ from meridian.evidence import (
     SnapshotCorrupt,
     SnapshotError,
     SnapshotNotFound,
+    describe_mismatch,
     locate_in_snapshot,
     verify_quote,
 )
@@ -77,7 +78,13 @@ def _print(out: TextIO, text: str = "") -> None:
     out.write(text + "\n")
 
 
-def _describe(out: TextIO, outcome: PageSnapshot, preview: int) -> None:
+def _describe(
+    out: TextIO,
+    outcome: PageSnapshot,
+    preview: int,
+    store: FileSnapshotStore | None = None,
+    debug: bool = False,
+) -> None:
     snap, page = outcome.snapshot, outcome.page
     _print(
         out,
@@ -99,17 +106,42 @@ def _describe(out: TextIO, outcome: PageSnapshot, preview: int) -> None:
     )
     for warning in page.warnings:
         _print(out, f"Warning: {warning}")
+    if store is not None:
+        _print(out, f"Stored file:   {(store.root / snap.text_ref).resolve()}")
+    if debug:
+        _print(out, "Extraction diagnostics:")
+        for note in page.diagnostics:
+            _print(out, f"  {note}")
     if preview > 0:
         _print(out, f"Start of text: {' '.join(page.text.split())[:preview]!r}")
 
 
 def _quote_report(out: TextIO, store: FileSnapshotStore, snapshot_id: UUID, quote: str) -> bool:
     span = locate_in_snapshot(store, snapshot_id, quote)
+    text = store.get_text(snapshot_id)
     if span is None:
         _print(out, f"Quote NOT found in the stored snapshot: {quote!r}")
+        report = describe_mismatch(text, quote)
+        if report is None or report.matched_words == 0:
+            _print(
+                out,
+                "  No word of the quote occurs in the stored text. The passage may have been "
+                "dropped by extraction (for example text in a sidebar, a video caption or an "
+                "embedded post), or the quote is not from this page.",
+            )
+            return False
+        _print(
+            out,
+            f"  Closest match: {report.matched_words} of {report.excerpt_words} quote words occur "
+            f"together (longest unbroken run: {report.longest_run} words)",
+        )
+        _print(out, f"  Stored text there: {' '.join(report.window.split())!r}")
+        if report.differences:
+            _print(out, "  Differences between the stored text and your quote:")
+            for difference in report.differences:
+                _print(out, f"    - {difference}")
         return False
     start, end = span
-    text = store.get_text(snapshot_id)
     check = verify_quote(text, text[start:end], start, end)
     _print(out, f"Quote found at characters [{start}, {end}): {text[start:end]!r} ({check.reason})")
     return check.ok
@@ -217,7 +249,7 @@ async def _get(
             _print(out, f"Extraction failed: {exc.code}")
             _print(out, f"  {exc.detail}")
             return 1
-    _describe(out, outcome, args.show)
+    _describe(out, outcome, args.show, store=store, debug=args.debug)
     if args.quote and not _quote_report(out, store, outcome.snapshot.snapshot_id, args.quote):
         return 1
     return 0
@@ -263,6 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
     get.add_argument("url")
     get.add_argument("--no-robots", action="store_true")
     get.add_argument("--show", type=int, default=400, help="characters of text to preview")
+    get.add_argument("--debug", action="store_true", help="show how the headline was decided")
     verify = sub.add_parser("verify", help="re-check a stored snapshot")
     verify.add_argument("snapshot_id")
     for command in (get, verify):

@@ -24,3 +24,6 @@ class ExtractedPage(MeridianModel):
     words: int = Field(ge=0)
     truncated: bool = False
     warnings: tuple[str, ...] = ()
+    # How decisions were made (headline candidates and why each was kept or skipped). For humans
+    # debugging extraction; not stored in snapshots.
+    diagnostics: tuple[str, ...] = ()

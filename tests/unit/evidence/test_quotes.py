@@ -1,3 +1,4 @@
+# ruff: noqa: E501  (long literals in this test module)
 import unicodedata
 
 import pytest
@@ -187,3 +188,126 @@ def test_verify_quote_stays_strict_about_typography() -> None:
     start = CURLY.index("bank")
     assert not verify_quote(CURLY, "bank's", start, start + 6).ok
     assert verify_quote(CURLY, "bank\u2019s", start, start + 6).ok
+
+
+# ---------------------------------------------------------------- describe_mismatch (diagnostic)
+
+from hypothesis import given  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
+from meridian.evidence import describe_mismatch  # noqa: E402
+
+STORED = (
+    "PM Modi praised DMK for \u201cplacing Tamil Nadu \u2019s interests above political "
+    "differences\u201d, even as he launched a sharp attack on Congress. The committee will meet again in December."
+)
+
+
+def test_a_stray_space_inside_the_page_text_is_pinpointed() -> None:
+    """An artifact seen in a real extraction: a space inside "Tamil Nadu \u2019s"."""
+    report = describe_mismatch(STORED, "placing Tamil Nadu's interests above political differences")
+    assert report is not None and report.matched_words == report.excerpt_words == 8
+    assert len(report.differences) == 1 and "Nadu \u2019s" in report.differences[0]
+    assert "Nadu's" in report.differences[0]
+
+
+def test_a_changed_word_is_pinpointed_in_context() -> None:
+    report = describe_mismatch(STORED, "launched a fierce attack on Congress")
+    assert report is not None and report.matched_words == 5 and report.longest_run == 3
+    assert len(report.differences) == 1
+    assert "sharp" in report.differences[0] and "fierce" in report.differences[0]
+    assert "launched a sharp attack on Congress" in report.window
+
+
+def test_extra_words_in_the_quote_are_reported() -> None:
+    report = describe_mismatch(
+        STORED, "The committee will meet again in December, with more details"
+    )
+    assert report is not None and report.matched_words == 7 and report.excerpt_words == 10
+    assert any("with more details" in d for d in report.differences)
+
+
+def test_text_that_is_not_there_has_no_closest_match() -> None:
+    report = describe_mismatch(STORED, "zebra giraffe antelope")
+    assert (
+        report is not None
+        and report.matched_words == 0
+        and report.window == ""
+        and report.differences == ()
+    )
+
+
+def test_a_quote_without_words_has_no_report() -> None:
+    assert describe_mismatch(STORED, "") is None and describe_mismatch(STORED, "  ... !!! ") is None
+
+
+def test_an_exactly_present_quote_reports_no_differences() -> None:
+    report = describe_mismatch(STORED, "even as he launched a sharp attack on Congress")
+    assert report is not None and report.differences == () and report.matched_words == 9
+
+
+def test_scattered_common_words_do_not_widen_the_region() -> None:
+    text = (
+        "the cat sat on the mat. "
+        + "filler words repeat here and there " * 40
+        + "the dog ran to the park."
+    )
+    report = describe_mismatch(text, "the dog ran to the lake")
+    assert report is not None and "park" in report.window and "cat" not in report.window
+
+
+def test_differences_are_capped_and_nearby_ones_are_merged() -> None:
+    stored = "one two three four five six seven eight nine ten eleven twelve"
+    quote = "one 2 three 4 five 6 seven 8 nine 10 eleven 12"
+    report = describe_mismatch(stored, quote)
+    assert report is not None and 1 <= len(report.differences) <= 8
+
+
+@given(st.text(max_size=300), st.text(max_size=80))
+def test_describe_mismatch_never_raises(text: str, excerpt: str) -> None:
+    report = describe_mismatch(text, excerpt)
+    assert report is None or 0 <= report.matched_words <= report.excerpt_words
+
+
+@pytest.mark.parametrize(
+    ("variant", "plain"),
+    [
+        ("l\u00b4ordre", "l'ordre"),
+        ("it`s", "it's"),
+        ("5\u2032 tall", "5' tall"),
+        ("a \u2033b\u2033", 'a "b"'),
+    ],
+)
+def test_more_apostrophe_lookalikes_are_tolerated_by_locate_quote(variant: str, plain: str) -> None:
+    span = locate_quote(f"Some text: {variant} and more.", plain)
+    assert span is not None and span[1] - span[0] == len(plain)
+
+
+def test_more_than_the_cap_of_separate_differences_are_truncated() -> None:
+    stored = " ".join(f"unchangedwordnumber{i} varying{i}" for i in range(12))
+    quote = " ".join(f"unchangedwordnumber{i} different{i}" for i in range(12))
+    report = describe_mismatch(stored, quote)
+    assert report is not None and len(report.differences) == 8
+
+
+def test_the_region_follows_the_best_passage_not_scattered_common_words() -> None:
+    text = (
+        "the cat sat on the mat. "
+        + "filler words repeat here and there " * 40
+        + "the dog ran to the park."
+    )
+    report = describe_mismatch(text, "the mat then the dog ran to the lake")
+    assert report is not None and report.longest_run == 5
+    assert "park" in report.window and "cat" not in report.window
+
+
+def test_typographic_variants_alone_are_not_reported_as_differences() -> None:
+    report = describe_mismatch(
+        "the country\u2019s course and \u201cquoted\u201d text",
+        'the country\'s course and "quoted" text',
+    )
+    assert (
+        report is not None
+        and report.differences == ()
+        and report.matched_words == report.excerpt_words
+    )

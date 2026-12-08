@@ -161,3 +161,69 @@ def test_broken_configuration_is_exit_code_2(tmp_path: Path) -> None:
         out=out, resolver=RESOLVER, transport=httpx.MockTransport(handler), clock=CLOCK,
     )  # fmt: skip
     assert code == 2 and "Configuration problem" in out.getvalue()
+
+
+def test_a_missing_quote_shows_the_closest_match_and_where_it_differs(tmp_path: Path) -> None:
+    code, text = run(
+        [
+            "get",
+            "https://news.example/story",
+            "--no-robots",
+            "--quote",
+            "raised its benchmark interest rate by 30 basis points on Tuesday",
+        ],
+        tmp_path,
+    )
+    assert code == 1 and "Quote NOT found" in text
+    assert "Closest match: 10 of 11 quote words occur together" in text
+    assert "Differences between the stored text and your quote:" in text
+    assert "25 basis point" in text and "30 basis point" in text
+
+
+def test_a_spacing_difference_is_pinpointed(tmp_path: Path) -> None:
+    code, text = run(
+        [
+            "get",
+            "https://news.example/story",
+            "--no-robots",
+            "--quote",
+            "The bank 's governor told reporters",
+        ],
+        tmp_path,
+    )
+    assert code == 1 and "Closest match: 6 of 6 quote words" in text and "bank 's" in text
+
+
+def test_a_quote_from_elsewhere_explains_possible_extraction_loss(tmp_path: Path) -> None:
+    code, text = run(
+        ["get", "https://news.example/story", "--no-robots", "--quote", "zebra giraffe antelope"],
+        tmp_path,
+    )
+    assert (
+        code == 1
+        and "No word of the quote occurs in the stored text" in text
+        and "dropped by extraction" in text
+    )
+
+
+def test_get_prints_the_stored_file_path_and_debug_shows_the_headline_decisions(
+    tmp_path: Path,
+) -> None:
+    code, text = run(["get", "https://news.example/story", "--no-robots", "--debug"], tmp_path)
+    assert code == 0
+    path = Path(re.search(r"Stored file:\s+(.+)", text).group(1).strip())  # type: ignore[union-attr]
+    assert path.is_file() and path.read_text(encoding="utf-8").startswith(
+        "Northern Reserve Bank raises rates"
+    )
+    assert "Extraction diagnostics:" in text and "headline: 1 visible <h1> element(s)" in text
+    assert "already at the top of the extracted text" in text
+    _, quiet = run(["get", "https://news.example/story", "--no-robots"], tmp_path)
+    assert "Extraction diagnostics:" not in quiet
+
+
+def test_verify_also_explains_a_missing_quote(tmp_path: Path) -> None:
+    sid = snapshot_id(run(["get", "https://news.example/story", "--no-robots"], tmp_path)[1])
+    code, text = run(
+        ["verify", sid, "--quote", "Inflation reached 9.9 percent in October"], tmp_path
+    )
+    assert code == 1 and "Closest match:" in text and "9.9" in text

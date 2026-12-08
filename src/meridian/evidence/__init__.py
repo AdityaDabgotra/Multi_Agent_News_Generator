@@ -14,8 +14,10 @@ from meridian.evidence.lineage import (
 )
 from meridian.evidence.numbers import extract_numbers, strip_dates, ungrounded_numbers
 from meridian.evidence.quotes import (
+    MismatchReport,
     QuoteCheck,
     anchor_to_sentence,
+    describe_mismatch,
     fold_typography,
     locate_quote,
     normalize_text,
@@ -42,7 +44,9 @@ __all__ = [
     "SnapshotError",
     "SnapshotNotFound",
     "SnapshotStore",
+    "MismatchReport",
     "build_snapshot",
+    "describe_mismatch",
     "locate_in_snapshot",
     "snapshot_id_for",
     "DerivationEdge",
