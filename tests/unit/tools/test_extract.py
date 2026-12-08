@@ -633,3 +633,82 @@ def test_a_story_heading_beats_competing_unrelated_outside_headings() -> None:
         _pick_headline(list(reversed(candidates)), "Bank raises rates", None)
         == "Governor defends decision at conference"
     )
+
+
+# --- Step 5.3.3: the font-size rule must only match a font size of zero --------------------------
+
+
+@pytest.mark.parametrize("favor_precision", [True, False])
+@pytest.mark.parametrize(
+    "style",
+    [
+        "font-size:0",
+        "font-size: 0",
+        "font-size:0;",
+        "color:red;font-size:0;color:blue",  # zero among other rules
+        "font-size:0px",
+        "font-size:0pt",
+        "font-size:0em",
+        "font-size:0rem",
+        "font-size:0%",
+        "font-size:0 !important",
+        "font-size: 0px !important;",
+    ],
+)
+def test_every_spelling_of_a_zero_font_size_hides_text(style: str, favor_precision: bool) -> None:
+    html = article(f'<p style="{style}">SECRET zero font {FILLER}</p>')
+    text = extract(html, config=ExtractConfig(favor_precision=favor_precision)).text  # type: ignore[attr-defined]
+    assert "SECRET" not in text and "Normal sentence one" in text
+
+
+@pytest.mark.parametrize("favor_precision", [True, False])
+@pytest.mark.parametrize(
+    "style",
+    [
+        "font-size:0.9em",
+        "font-size: 0.5rem",
+        "font-size:0.75",
+        "font-size:0.0001em",
+        "font-size:10px",
+        "font-size:80%",
+        "font-size:01.5em",
+        "line-height:0;font-size:12px",
+        "margin:0;font-size:1em",
+    ],
+)
+def test_a_small_but_visible_font_size_does_not_hide_text(
+    style: str, favor_precision: bool
+) -> None:
+    """``contains(style, "font-size:0")`` used to match ``font-size:0.9em`` and delete real text."""
+    text = extract(
+        article(f'<p style="{style}">Visible small text stays {FILLER}</p>'),
+        config=ExtractConfig(favor_precision=favor_precision),
+    ).text  # type: ignore[attr-defined]
+    assert "Visible small text stays" in text
+
+
+def test_a_headline_with_a_small_inline_font_size_is_still_the_headline() -> None:
+    page = extract(
+        _headline_page(
+            "<title>Rates rise</title>",
+            '<header><h1 style="font-size:0.9em">Northern Reserve Bank raises rates by 25 basis points'
+            "</h1></header>" + MAIN,
+        )
+    )
+    assert page.headline == "Northern Reserve Bank raises rates by 25 basis points"  # type: ignore[attr-defined]
+    assert not any("removed as hidden" in note for note in page.diagnostics)  # type: ignore[attr-defined]
+
+
+def test_the_debug_trail_says_when_a_headline_was_removed_as_hidden() -> None:
+    page = extract(
+        _headline_page(
+            "<title>Rates rise</title>",
+            '<h1 style="font-size:0">Hidden title text that nobody can see</h1>'
+            "<header><h1>Northern Reserve Bank raises rates by 25 basis points</h1></header>"
+            + MAIN,
+        )
+    )
+    notes = " | ".join(page.diagnostics)  # type: ignore[attr-defined]
+    assert "1 <h1> removed as hidden" in notes and "font-size:0" in notes
+    assert "1 visible <h1> element(s)" in notes and "(2 in the page)" in notes
+    assert page.headline == "Northern Reserve Bank raises rates by 25 basis points"  # type: ignore[attr-defined]
