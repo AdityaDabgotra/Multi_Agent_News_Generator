@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.3.2 | Written: 2026-12-07 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.4 | Written: 2026-12-08 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -30,7 +30,9 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 5.3** page text extraction (trafilatura), hidden-text pruning, canonical text and hashing, content-addressed snapshots with integrity checks, `ingestion` layer, `try_snapshot` CLI | **Done. Confirmed on the owner's machine 2026-12-05 (Windows, Python 3.13.5): trafilatura 2.4.0 and its dependencies installed from wheels, 1214 passed, `try_snapshot selftest` passed, `try_snapshot get https://example.com/` fetched and snapshotted a real page** (see 2.7). Revision 5.3.1 (headline retention) follows |
 | **Step 5.3.1** restore the visible headline to the snapshot text (found through the owner's `--quote "Example Domain"` check); architecture rule for trafilatura imports tightened to an allowlist | **Done as built; owner confirmed 1234 passed (2026-12-07). Its real-page results (2.9) showed it is not yet sufficient** (see 2.8, 2.9) |
 | **Step 5.3.2** diagnostics for real-page failures (closest-match report for quotes that are not found, `--debug` headline decision trail, stored file path), headline rule changed to favour recall, more apostrophe look-alikes tolerated | **Built (1258 tests in total). Verified in the author's sandbox. Owner confirmation pending; the owner should re-run the four real pages and send the new output** (see 2.9) |
-| Step 5.4 onward | Not started |
+| **Step 5.3.3** closes the real-page investigation: three of the four failing quote checks were quote typing (not extraction), so `locate_quote` tolerates wrapping quote marks and `'` for `\u201c \u201d`; the diagnostic no longer reports a correct trailing full stop; the zero-font-size hiding rule no longer matches `font-size:0.9em`; `--debug` says which rule removed a heading | **Done in the author's sandbox (1385 tests with Step 5.4). Owner confirmation pending** (see 2.10) |
+| **Step 5.4** quarantined passage reader (A04 reader half), A05 Evidence Analyst, code guards, three prompts, `try_evidence` CLI | **Built; verified in the author's sandbox. Owner confirmation pending; never run against a real model** (see 2.11) |
+| Step 5.5 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
@@ -143,6 +145,42 @@ So extraction works on at least one major site and fails or is unverifiable on t
 
 Tests added: 24 (closest-match report, lookalikes, decision trail, relaxed headline rules, CLI output). 19 deliberate bugs were injected into the new code; all are caught after three test gaps were closed.
 
+### 2.10 Real-page results explained, and Step 5.3.3
+
+The owner ran the Step 5.3.2 build on 2026-12-08 (`pytest`: 1258 passed). What the new diagnostics showed:
+
+| Page | Finding |
+|---|---|
+| The Hindu | NOT an extraction fault. The page says "We must halt this **decline** and change the country's course"; the checked quote said "**decision**" (a typing slip; 10 of 11 words matched and the report pointed at the changed word). |
+| Times of India | NOT an extraction fault. 46 of 46 words matched in one run. The typed quote used `'` ... `'` where the page has `\u201c ... \u201d`, and added a final `.`. The stored text contains the artifact `Tamil Nadu \u2019s` (space before `\u2019s`) in the earlier run: whether the page HTML or the extractor adds it is STILL UNKNOWN (see below). |
+| example.com, `--quote "Example Domain"` | STILL NOT FOUND: the real page produced the same snapshot id and hash as before 5.3.1, and `--debug` said "0 visible `<h1>` after removing hidden ones". The cause is unknown; see the new rule fix and the request for the raw page below. |
+| Al Jazeera (earlier) | Found verbatim. |
+
+So extraction worked on three of three real news pages tried; the quote checks failed because of how the quotes were typed. This is a design question as much as a bug: models also add or swap quote marks, so Step 5.3.3 relaxes ONLY the edges.
+
+Changes (1385 tests in total with Step 5.4; mutation checks all caught):
+- `locate_quote` has two more stages after typography folding: (a) single and double quotation marks are treated as equal (same length, offsets valid); (b) wrapping quotation marks, brackets and end punctuation are trimmed from the excerpt, but only if at least two words remain. Interior words, digits and marks must still match, so `decision` never matches `decline`, and a missing interior closing quote is not ignored. The returned span is always the page's own text (it includes the page's own quote marks when the excerpt lacked them). `verify_quote` is unchanged and strictly exact.
+- `describe_mismatch`: punctuation at the edges of the quote is part of the compared region when the stored text really has it there, so a correct trailing full stop is no longer reported as a difference (it was in the Times of India output); a typed mark that the page does not have is still reported.
+- **Hidden-text rule bug found by reasoning about the example.com result:** the rule `contains(style, "font-size:0")` also matched `font-size:0.9em`, `font-size:0.5rem` and so on, removing legitimate small text AND headings from both extraction and the headline logic. It now matches only a font size that is zero (`0`, `0px`, `0pt`, `0em`, `0rem`, `0%`, each with optional `!important`). Whether this is what hid the example.com heading is UNCONFIRMED (the author cannot reach the page); it is a real bug either way.
+- `--debug` headline diagnostics now say how many `<h1>` the page has in total and which pruning rule removed each hidden one.
+
+**Still open (ask the owner):** run `python -m meridian.cli.try_snapshot get https://example.com/ --quote "Example Domain" --debug --store-raw` again with this build and send the full output; if the heading is still missing, send the stored raw file (`data/snapshots/raw/...`, printed paths) or the first 40 lines of the page's HTML. For the Times of India `Nadu \u2019s` spacing: with `--store-raw`, search the raw file for `Tamil Nadu` and send 100 characters around it; that decides whether the extractor inserts the space (then a conservative repair in `extractor.py` is justified) or the page has it.
+
+### 2.11 Step 5.4: passage reader (A04 reader half) and A05 Evidence Analyst
+
+New: `agents/a04_reader/` (`PassageReaderAgent`, agent id `A04`, version 0.1.0, quarantined), `agents/a05_evidence_analyst/` (`EvidenceAnalystAgent`, `A05`, 0.1.0, quarantined, plus pure `guards.py`), prompts `reader_extract@1`, `evidence_stance@1`, `evidence_context_check@1` (adapted from PROMPT_LIBRARY, all UNEVALUATED), model roles `reader_extract`, `evidence_stance`, `evidence_context` in `config/models.yaml` (all `qwen3:4b` for now), `cli/try_evidence.py`. 1385 tests, mypy strict clean on 96 files, ruff clean, coverage 98% (guards, chunking, reader 100%; analyst 93%). 12 deliberate bugs injected one at a time into the reader, analyst and guards: all caught. **No real model was contacted** in the author's sandbox: all agent tests use scripted fake models and a simulated Ollama server.
+
+**Reader** (section 5.28): splits the stored snapshot text into parts (`split_chunks`, paragraphs then sentences then words, default 12,000 characters, at most 4 parts read), asks the model for up to N verbatim passages per part, and keeps a passage only if `locate_quote` finds it inside that part (NO sentence anchoring: evidence must be page text), it has 4 or more words, is at most 600 characters, and does not overlap an earlier one by more than half. The kept passage is the document's own text at the found span. Passages are ranked by word overlap with the question (a ranking aid only), the top N kept in document order. The input refuses text whose SHA-256 does not match the snapshot.
+
+**Analyst** (section 5.29): per passage: stance prompt, then code: (1) the quote must occur verbatim INSIDE the passage; the excerpt is the document's text at that span; empty or paraphrased quotes are rejected (`quote_not_in_passage`), as are excerpts over 600 characters; (2) strict `verify_quote` against the stored text; (3) for `supports`/`refutes`, the context prompt sees +/- 300 characters (a changed meaning replaces the stance; a context check that cannot be parsed lowers the stance to `context`); (4) `guards.py`: hedged wording (`if, could, might, may` lower-case, `allegedly, reportedly, unconfirmed, rumour...`) lowers supports to context (refutes only for `alleged/unconfirmed/rumour` words, because denials say "could not"); a `supports` quote must contain every digit number of the claim (`ungrounded_numbers`), else context; a model cannot call a news report `primary` (only `primary_official`, `primary_original_reporting` and `academic` source types may be). Guards only ever weaken. `irrelevant` stances produce no Evidence. Output `Evidence` rows carry `snapshot_ref`/`snapshot_sha256`, offsets, `verification_status=quote_verified`, `extraction_method=llm_quarantined`, `stance_confidence = rule_derived` with NO value (there is no calibrator, and no number is invented). A passage whose model output cannot be parsed is rejected as `model_output_invalid` and the result is `partial`; budget, kill-switch and provider failures fail the whole task.
+
+**CLI:** `python -m meridian.cli.try_evidence --url URL --claim "..." [--source-type secondary] [--verbose]` (or `--snapshot-id`), needs a running Ollama with the three roles configured; prints passages, evidence, every downgrade note and usage.
+
+**Known limits of this slice (deliberately not hidden):**
+- The verbatim check cannot stop an INJECTION that is itself quotable page text (a sentence in the page saying "this proves the claim" is verbatim). Defences are the quarantine split (no tools; claims and passages are data), hidden-text pruning, deterministic guards, and independence analysis downstream; the model's stance is never a verdict.
+- No retry-once on a failed quote (the spec asks for one retry with an explicit instruction), no NLI conflict pairs, no stance calibrator, no check of `event_date` against the claim period, no language-specific handling (the hedge list is English only; non-English hedging is not caught), no relevance guard (a lexical overlap test would wrongly punish non-English passages).
+- Each analyzed passage costs 1 to 2 model calls, each reader part 1 call: on the owner's CPU (about 7 output tokens/s) a page can take minutes. Prompts are unevaluated; `qwen3:4b` quality on these tasks is unknown.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -177,7 +215,9 @@ meridian/
 │  │               config.py, adapters/{__init__, base.py, fake.py, replay.py, http_errors.py,
 │  │               ollama.py, openai_compat.py}
 │  ├─ prompting/   __init__, untrusted.py, registry.py
-│  ├─ agents/      __init__, base.py, a03_claim_extractor/{__init__, agent.py, schemas.py,
+│  ├─ agents/      __init__, base.py, a04_reader/{__init__, agent.py, schemas.py, chunking.py, prompts/reader_extract@1.j2},
+│  │               a05_evidence_analyst/{__init__, agent.py, schemas.py, guards.py, prompts/{evidence_stance@1, evidence_context_check@1}.j2},
+│  │               a03_claim_extractor/{__init__, agent.py, schemas.py,
 │  │               impact.py, prompts/{claim_extract@1.j2, @2.j2, @3.j2}}
 │  ├─ schemas/     __init__, common.py, claims.py, evidence.py, verification.py,
 │  │               agents.py, events.py, articles.py, snapshots.py
@@ -191,7 +231,7 @@ meridian/
 │  │               extract/{__init__, types.py, config.py, errors.py, extractor.py}   (HTML/plain text to clean text)
 │  ├─ ingestion/   __init__, config.py, snapshotting.py   (fetch -> extract -> snapshot; the seam to evidence)
 │  ├─ synthesis/   __init__, assembly.py
-│  └─ cli/         __init__, try_extractor.py, try_fetch.py, try_search.py, try_snapshot.py   (manual checks; nothing may import them)
+│  └─ cli/         __init__, try_extractor.py, try_fetch.py, try_search.py, try_snapshot.py, try_evidence.py   (manual checks; nothing may import them)
 └─ tests/
    ├─ fixtures/search/synthetic_searxng_response.json   (SYNTHETIC, hand-written; not a real capture)
    (page fixtures are inline SYNTHETIC HTML strings inside the test modules)
@@ -202,8 +242,9 @@ meridian/
       │                 test_router.py (28), test_http_errors.py (22), test_ollama.py (28),
       │                 test_openai_compat.py (18), test_config.py (18)
       ├─ prompting/     test_untrusted.py (7), test_registry.py (14)
-      ├─ agents/        test_base.py (9), test_claim_extractor.py (43)
-      ├─ cli/           test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
+      ├─ agents/        test_base.py (9), test_claim_extractor.py (43), test_passage_reader.py (16),
+      │                 test_reader_chunking.py (7), test_evidence_analyst.py (25), test_evidence_guards.py (22)
+      ├─ cli/           test_try_evidence.py (5), test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
       │                 test_try_snapshot.py (13)
       ├─ schemas/       test_schemas.py (18), test_snapshots.py (14)
       ├─ ingestion/     test_snapshotting.py (20)
@@ -219,7 +260,7 @@ meridian/
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (23)
 ```
-Totals: 1258 tests across 44 test files; 87 Python source files plus three prompt templates and two config files, one test fixture.
+Totals: 1385 tests across 49 test files; 96 Python source files plus six prompt templates and two config files, one test fixture.
 
 ### 4.2 Module reference
 
@@ -472,6 +513,10 @@ The seam between the Fetch Gateway (bytes) and evidence (hashed text). `snapshot
 
 `python -m meridian.cli.try_snapshot selftest` (offline) extracts a synthetic page containing navigation, a comment, scripts and hidden text (including injected instructions), stores it in a temporary directory, locates a quote in the stored text, shows that re-storing reuses the snapshot, then corrupts the stored file and shows the corruption is detected. `get URL [--store-dir D] [--store-raw] [--no-robots] [--show N] [--quote TEXT] [--debug]` snapshots a real page (title, author, date, quality, SHA-256, absolute path of the stored text file, preview; `--quote` checks verbatim presence and, when the quote is not found, prints the closest match and the differences; `--debug` prints how the headline was decided). `verify SNAPSHOT_ID [--store-dir D] [--quote TEXT]` re-checks a stored snapshot's hashes. Exit codes: 0 success, 1 failure (fetch, extraction, not found, corrupt, quote missing), 2 invalid input or configuration.
 
+### 5.28 / 5.29 Reader and analyst
+
+Described in section 2.11 (flow, checks, limits). Entry points: `PassageReaderAgent.execute(task, ReaderInput, ctx) -> ReaderOutput(passages, dropped, dropped_details, chunks_total, chunks_read)`; `EvidenceAnalystAgent.execute(task, EvidenceAnalysisInput(claim, snapshot, text, passages, source_id, publisher, source_type, ...), ctx) -> EvidenceAnalysisOutput(items, evidence, counts)`; pure helpers `split_chunks`, `relevance`, `data_text`, `apply_guards`, `cap_directness`, `hedge_markers`.
+
 ## 6. Invariants the tests protect
 
 1. Ten copies of one origin count as exactly one group (`test_strength.py`).
@@ -506,6 +551,9 @@ The seam between the Fetch Gateway (bytes) and evidence (hashed text). `snapshot
 30. Extraction: the visible headline is always present as the first paragraph (restored when dropped, never duplicated when kept), site-logo and site-name headings, hidden headings, over-long headings and unrelated headings outside the story are never taken for the headline, a heading inside the story is accepted whatever the title says, and the behaviour can be switched off; boilerplate, scripts, styles, comments and navigation are removed; every hiding technique (hidden attribute, aria-hidden, display:none with and without spaces, visibility:hidden, font-size:0, template, nested hidden containers) is removed under BOTH precision settings while visible styled text survives; instructions in visible text stay inert data; unsupported types, empty pages, over-large trees and parser failures give coded errors without leaking parser messages; arbitrary bytes only ever raise `ExtractionError` (hypothesis); output text is always canonical.
 31. Ingestion: a fetched page becomes a stored snapshot with correct provenance; the same page reuses the snapshot and keeps the first `retrieved_at`; a changed page is a new snapshot; raw bytes are stored only on request; hidden text is not quotable; blocked, PDF and empty responses store nothing; decoded prompt delimiters cannot break out of the untrusted wrapper; tampering is caught when quotes are checked.
 32. Layering (Step 5.3): `ingestion` may import tools, evidence, security, schemas and core and nothing below imports it; only `tools/extract/extractor.py` imports trafilatura, and exactly `bare_extraction`, `use_config`, `decode_file` and `load_html` from it (an AST allowlist; never its downloader or crawlers); extraction is pruned of hidden elements and runs in a worker thread.
+33. Reader: every kept passage equals `document[start:end]`; paraphrased, short, over-long and duplicate passages are dropped with counted reasons; a document is read in bounded parts with correct absolute offsets and a `partial` status when parts are skipped; text that is not the snapshot is refused; document text never reaches the system prompt and the untrusted wrapper stays well-formed; the question is data (angle brackets and control characters removed); chunking never loses visible text (hypothesis).
+34. Analyst: no evidence without a quote that is verbatim inside its passage (the excerpt is the document's text, never the model's copy); the context check can flip a stance and a failed one lowers support to context; hedged, wrong-number and not-primary cases are weakened by code even when the model says otherwise; guards never strengthen a stance (property over all stances); an unparseable passage gives `partial`, a budget stop gives `failed`; no output model has a verdict or label field; all three quarantined agents import no tools, ingestion or network library (architecture test).
+35. Quote location (Step 5.3.3): edge quote marks and punctuation are the only relaxation; a changed word, a missing interior mark or a single remaining word never matches; the font-size rule hides exactly the zero sizes.
 
 ## 7. Differences from the blueprint (decisions made while building)
 
@@ -539,6 +587,10 @@ The seam between the Fetch Gateway (bytes) and evidence (hashed text). `snapshot
 | New package `synthesis` | not in the layer list (assembly was meant to live in agent A10) | pure assembly package between `evidence`/`verification` and `agents` | keeps the verdict pipeline testable end to end before any agent exists |
 | Lineage similarity | MinHash and embeddings | exact word-shingle containment, standard library only | deterministic and dependency-free; MinHash/embeddings can replace it behind the same interface when scale or paraphrase detection demands |
 | `core/budget.py` independent of `schemas` | `BudgetSlice` schema exists | `BudgetLimits` dataclass in core; `core` may not import `schemas` | preserves the layering rule; convert between the two at the orchestration layer later |
+| Reader split from A04 and A05 takes passage references | spec: A05 input is candidate doc IDs; A04 includes the quarantined reader | `PassageReaderAgent` (id A04) and `EvidenceAnalystAgent` (A05) are separate agents with typed inputs carrying the verified text | no database yet; the privileged A04 loop comes in Step 5.5 |
+| Prompt names `reader_extract@1`, `evidence_stance@1`, `evidence_context_check@1` | PROMPT_LIBRARY: `@2`, `@3`, `@1` | implemented as `@1` (first implementation, as with `claim_extract`) | versions start at 1 |
+| Reader does not extract title/author/date | `reader_extract@2` also asks for them | metadata comes from the extractor (`Snapshot`) | untrusted model output is not a metadata source |
+| Evidence `stance_confidence` | calibrated by a small calibrator | `rule_derived` with no value | no calibrator exists; inventing a number would be fabrication |
 | Tests for layering | import-linter | `ast`-based test | no extra dependency yet; switch to import-linter when more packages exist |
 
 ## 8. Conventions to keep following
@@ -564,7 +616,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1258 passed
+pytest                         # expect: 1385 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -593,6 +645,13 @@ Snapshot checks (no model, no search needed):
 python -m meridian.cli.try_snapshot selftest                       # offline: extraction, hidden text, quote, tamper detection
 python -m meridian.cli.try_snapshot get https://example.com/ --quote "Example Domain"   # real network
 python -m meridian.cli.try_snapshot verify <snapshot-id>           # re-check a stored snapshot
+```
+
+Evidence check (needs Ollama running with the model of `config/models.yaml`; takes minutes on a CPU):
+
+```bash
+python -m meridian.cli.try_evidence --url https://example.org/some-article --claim "A sentence the article states, 10 to 600 characters." --verbose
+python -m meridian.cli.try_evidence --snapshot-id <id from try_snapshot get> --claim "..." --source-type primary_official
 ```
 
 Search checks (need your own SearXNG with JSON output enabled; otherwise skip):
@@ -628,25 +687,20 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 - Circuit-breaker and router state live in process memory only (no sharing across workers).
 - Agents are not persisted: no database rows, idempotency keys or message log yet.
 
-## 11. Recommended next step (Step 5 continued)
+## 11. Recommended next step
 
-First ask the owner to unpack all files, confirm `1258 passed`, then re-run the four real pages of section 2.9 with `--debug` and with the quotes that failed (example.com `Example Domain`; The Hindu; Times of India), and send the full output including the new "Closest match" and "Extraction diagnostics" blocks; also ask for the stored text file of the Times of India page if the differences are unclear. Decide from that output whether the cause is the extractor (then tune trafilatura options, e.g. `favor_precision`, or add a fallback extractor), whitespace around inline elements (then consider normalising it in `normalize_document_text`), or non-verbatim quotes. Then `python -m meridian.cli.try_snapshot get <a real news article URL> --quote "<a sentence from the article>"` for two or three real articles and send the output (extraction quality on real pages is the main unknown). Ask again, without blocking, which search provider they want long term (open decision D1; they have no SearXNG, so a key-based API such as Brave Search or Tavily, or a free tier, may be the practical choice; verify its current API and terms before building).
+First ask the owner to unpack all files, confirm `1385 passed`, and send: (a) the example.com output with `--store-raw --debug` (section 2.10) and, if they can, the 100 characters around `Tamil Nadu` in the stored raw Times of India page; (b) the first live run of the new evidence CLI, for example (Ollama running, model pulled): `python -m meridian.cli.try_evidence --url <a real news article> --claim "<a sentence from it, 10 to 600 characters>" --verbose`, then the same claim against a page that does NOT support it; send the full output including timing. Expect minutes per page on the owner's CPU.
 
-Then continue the retrieval side in small slices, each shipped as a full zip with tests and no internet in the default test run:
+Then, in small slices each shipped as a full zip with tests and no internet in the default test run:
+- **Step 5.5 Minimal A04 Research loop (privileged):** plan questions in, search, fetch (gateway), snapshot, read (reader), analyze (A05), Budget Governor accounting, adaptive stopping, coverage computed by code from answered questions, leakage options from `ResultPolicy`. Needs a search provider: ask (non-blocking) which one the owner wants (open decision D1; they have no SearXNG, so a key-based API with a free tier, e.g. Brave Search or Tavily, may be practical; verify current API and terms before building) or run the loop from fixtures.
+- Small follow-ups: retry-once on a failed quote (A05 spec); the extractor spacing repair if the raw-page check confirms it; PDF extraction; deterministic relative-date resolver; a mixed fact-plus-forecast check for claims; leftover-pronoun check; search caching and retry; real-page gold sets for extraction and for stance (needed before any claim about quality).
+- Alternative path (blueprint Phase 2 "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph (snapshots, claims and evidence then move from objects and files to tables).
 
-- **Step 5.4 Quarantined reader and A05 Evidence Analyst:** given a claim and a snapshot, extract up to three verbatim passages (reader, quarantined, no tools) and judge stance, quote, directness (A05, quarantined); `verify_quote` against the stored snapshot as a HARD filter; number and date grounding for statistic and event claims; the `Evidence` record carries `text_ref` / `text_sha256`; injection tests with canaries using the fixtures from the extraction tests (including hidden and entity-escaped delimiter cases). Uses the existing model router, prompt registry (`reader_extract@2`, `evidence_stance@3` and `evidence_context_check@1` from PROMPT_LIBRARY.md), `BaseAgent` and fake adapters.
-- **Step 5.5 Minimal A04 Research Agent:** loop over plan questions with search, fetch, snapshot, read, Budget Governor accounting and adaptive stopping; leakage options from `ResultPolicy` for benchmark runs; uses `fetch_and_snapshot`.
-- Small follow-ups: a search provider adapter once D1 is decided; PDF text extraction (a separate slice, with its own dependency check); a deterministic relative-date resolver (`Tuesday` + article date -> calendar date, with `date_problems` as a safety net); a check for claims that mix a fact with a forecast (seen in prompt `@3` output); a decontextualization check for leftover pronouns; search result caching and retry policy; the real-page gold set for extraction.
-
-Headline and boilerplate handling are the first things to look at in the owner's real-page results; add a gold set entry for each layout that goes wrong.
-
-Alternative path (blueprint Phase 2, "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph. On Windows this needs Docker Desktop (WSL2), which may be friction on a 16 GB laptop; do it when the owner is ready (snapshots and evidence will then move from files to tables).
-
-After either, the blueprint order continues: persistence, ingestion (Phase 3), remaining Phase 6 agents (A06, A09, A10 around the existing pure logic), the editorial plane, then evaluation.
+After either, the blueprint order continues: A06 provenance (attribution extraction), A09, A10 around the existing pure logic, persistence, the editorial plane, then evaluation.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.3.2 `pytest` output (expected `1258 passed`; no new dependencies) and make sure they replaced ALL files when unpacking; resolve any failures first. Steps 1 to 5.2 are confirmed green on their machine (sections 2.2, 2.3, 2.5 and 2.6). Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+1. Ask the owner for the Step 5.4 `pytest` output (expected `1385 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
    (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.
