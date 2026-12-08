@@ -311,3 +311,101 @@ def test_typographic_variants_alone_are_not_reported_as_differences() -> None:
         and report.differences == ()
         and report.matched_words == report.excerpt_words
     )
+
+
+# --- Step 5.3.3: real-page findings (owner's run, 2026-12-07) --------------------------------------
+# The texts below are SYNTHETIC reconstructions of what the owner's `try_snapshot get` printed for
+# "Stored text there": the failures were differences in quotation marks and one changed word.
+
+TOI_STORED = (
+    "PM Modi praised DMK. \u201cWe have longstanding political and ideological differences with "
+    "DMK. But when the interest of the nation and Tamil Nadu arose, they came forward to support "
+    "these (delimitation and women reservation) bills. I appreciate their decision,\u201d Modi said "
+    "at a public meeting organised by BJP in Thiruparankundram. He accused Congress of attacks."
+)
+TOI_TYPED = (
+    "'We have longstanding political and ideological differences with DMK. But when the interest "
+    "of the nation and Tamil Nadu arose, they came forward to support these (delimitation and "
+    "women reservation) bills. I appreciate their decision,' Modi said at a public meeting "
+    "organised by BJP in Thiruparankundram."
+)
+HINDU_STORED = (
+    "\u201cIt is time to pull the emergency brake,\u201d Mr. Eisenkot said. \u201cWe must halt this "
+    "decline and change the country\u2019s course,\u201d he said. \u201cWe have no choice.\u201d"
+)
+
+
+def test_a_sentence_typed_with_straight_quotes_is_located_in_curly_quoted_text() -> None:
+    """The Times of India case: ' where the page has the pair of curly double quotes."""
+    from meridian.evidence import locate_quote
+
+    span = locate_quote(TOI_STORED, TOI_TYPED)
+    assert span is not None
+    found = TOI_STORED[span[0] : span[1]]
+    assert found.startswith("\u201cWe have longstanding") and found.endswith("Thiruparankundram.")
+    assert "decision,\u201d Modi said" in found  # verbatim article characters, not the typed ones
+
+
+def test_wrapping_quotation_marks_and_end_punctuation_are_trimmed_not_the_words() -> None:
+    from meridian.evidence import locate_quote
+
+    span = locate_quote(
+        HINDU_STORED, '"We must halt this decline and change the country\'s course."'
+    )
+    assert span is not None
+    assert (
+        HINDU_STORED[span[0] : span[1]]
+        == "We must halt this decline and change the country\u2019s course"
+    )
+
+
+def test_a_changed_word_is_still_not_located_whatever_the_quote_marks() -> None:
+    """The Hindu case: the user typed 'decision' where the page says 'decline'."""
+    from meridian.evidence import locate_quote
+
+    assert (
+        locate_quote(HINDU_STORED, "We must halt this decision and change the country's course")
+        is None
+    )
+    assert (
+        locate_quote(HINDU_STORED, '"We must halt this decision and change the country\'s course."')
+        is None
+    )
+
+
+def test_a_quote_mark_missing_inside_the_excerpt_is_not_ignored() -> None:
+    """Only the EDGES are relaxed: an interior difference (here the closing mark) must still match."""
+    from meridian.evidence import locate_quote
+
+    interior_dropped = TOI_TYPED.replace("decision,'", "decision,")
+    assert locate_quote(TOI_STORED, interior_dropped) is None
+
+
+def test_edge_trimming_never_accepts_a_single_remaining_word() -> None:
+    from meridian.evidence import locate_quote
+
+    assert locate_quote("He said Yes. Then he left.", '"Yes."') is None
+    assert locate_quote("He said Yes. Then he left.", "Yes.") is not None  # plain exact match
+
+
+def test_trailing_full_stop_of_a_correct_quote_is_not_reported_as_a_difference() -> None:
+    """The owner's run printed 'parankundram' vs 'parankundram.' although the page has the full stop."""
+    report = describe_mismatch(TOI_STORED, TOI_TYPED.replace("decision,'", "decision!,'"))
+    assert report is not None
+    joined = " | ".join(report.differences)
+    assert "Thiruparankundram." not in joined  # the final full stop is in the stored text
+    assert "decision!" in joined  # the real difference is still reported
+
+
+def test_a_quote_mark_that_differs_at_the_start_is_reported() -> None:
+    report = describe_mismatch(HINDU_STORED, "'We must halt this decision and change")
+    assert report is not None
+    assert any("decline" in d and "decision" in d for d in report.differences)
+    assert any("'We" in d for d in report.differences)  # the typed opening mark is not in the page
+
+
+def test_a_quote_ending_exactly_with_the_stored_punctuation_has_no_edge_difference() -> None:
+    report = describe_mismatch(
+        HINDU_STORED, "We must halt this decline and change the country's course,\""
+    )
+    assert report is not None and report.differences == ()
