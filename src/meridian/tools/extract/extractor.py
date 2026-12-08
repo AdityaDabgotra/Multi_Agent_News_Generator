@@ -41,12 +41,24 @@ with warnings.catch_warnings():
 # Elements a human reader never sees. Text in them is a classic channel for injected instructions
 # or fake evidence ("visible only to scrapers"), and a verbatim-quote check would accept it, so it
 # is removed BEFORE extraction. CSS classes and external stylesheets cannot be evaluated here.
+_STYLE = 'translate(@style, " ", "")'
+# Only a font size that really is zero hides text. ``contains(style, "font-size:0")`` would also
+# match ``font-size:0.9em`` and ``font-size:0.5rem`` and delete a legitimate (small) heading.
+_ZERO_SIZES = tuple(
+    f"font-size:0{unit}{important};"
+    for unit in ("", "px", "pt", "em", "rem", "%")
+    for important in ("", "!important")
+)
+_FONT_SIZE_ZERO = (
+    "//*[" + " or ".join(f'contains(concat({_STYLE}, ";"), "{size}")' for size in _ZERO_SIZES) + "]"
+)
+
 HIDDEN_ELEMENTS: tuple[str, ...] = (
     "//*[@hidden]",
     '//*[@aria-hidden="true"]',
     '//*[contains(translate(@style, " ", ""), "display:none")]',
     '//*[contains(translate(@style, " ", ""), "visibility:hidden")]',
-    '//*[contains(translate(@style, " ", ""), "font-size:0")]',
+    _FONT_SIZE_ZERO,
     "//template",
 )
 
@@ -109,7 +121,13 @@ def _visible_headline_candidates(
     if tree is None:
         notes.append("headline: the HTML could not be parsed a second time")
         return []
+    total_headings = len(tree.xpath("//h1"))
     for rule in HIDDEN_ELEMENTS:
+        hidden_headings = len(tree.xpath(f"({rule})/descendant-or-self::h1"))
+        if hidden_headings:
+            notes.append(
+                f"headline: {hidden_headings} <h1> removed as hidden by {_short(rule, 90)}"
+            )
         for element in tree.xpath(rule):
             parent = element.getparent()
             if parent is not None:
@@ -120,7 +138,8 @@ def _visible_headline_candidates(
     found: list[tuple[str, bool]] = []
     all_headings = tree.xpath("//h1")
     notes.append(
-        f"headline: {len(all_headings)} visible <h1> element(s) after removing hidden ones"
+        f"headline: {len(all_headings)} visible <h1> element(s) after removing hidden ones "
+        f"({total_headings} in the page)"
     )
     for heading in all_headings:
         links = heading.xpath("./a")
