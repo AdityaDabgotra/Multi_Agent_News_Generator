@@ -93,11 +93,27 @@ def test_nothing_outside_cli_imports_the_cli_package() -> None:
         assert "meridian.cli" not in py_file.read_text(encoding="utf-8"), py_file
 
 
-def test_quarantined_agent_is_not_given_tools() -> None:
-    """A03 must not import anything that could give it tool access."""
-    agent_dir = SRC / "agents" / "a03_claim_extractor"
+QUARANTINED_AGENT_DIRS = ("a03_claim_extractor", "a04_reader", "a05_evidence_analyst")
+
+
+@pytest.mark.parametrize("name", QUARANTINED_AGENT_DIRS)
+def test_quarantined_agent_is_not_given_tools(name: str) -> None:
+    """Quarantined agents read untrusted text: nothing that could give them tool access."""
+    agent_dir = SRC / "agents" / name
+    assert agent_dir.is_dir()
     for py_file in agent_dir.rglob("*.py"):
-        assert "meridian.tools" not in py_file.read_text(encoding="utf-8")
+        text = py_file.read_text(encoding="utf-8")
+        assert "meridian.tools" not in text and "meridian.ingestion" not in text, py_file
+        assert _imports_network(py_file) == [], py_file
+
+
+def test_every_agent_that_reads_page_text_is_declared_quarantined() -> None:
+    from meridian.agents.a03_claim_extractor import ClaimExtractorAgent
+    from meridian.agents.a04_reader import PassageReaderAgent
+    from meridian.agents.a05_evidence_analyst import EvidenceAnalystAgent
+
+    for agent in (ClaimExtractorAgent, PassageReaderAgent, EvidenceAnalystAgent):
+        assert agent.quarantined is True
 
 
 NETWORK_MODULES = (
