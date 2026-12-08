@@ -72,6 +72,17 @@ _FOLD = str.maketrans(
 )
 
 
+# Characters that may wrap an excerpt without being part of the sentence it quotes. Applied after
+# ``fold_typography``, so every typographic quote is already ASCII here.
+_EDGE_CHARS = " \t\r\n\"'`.,;:!?\u2026()[]"
+
+
+def _loosen(text: str) -> str:
+    """Make double and single quotation marks equal (same length). Used only as a last resort in
+    ``locate_quote``: a model that closes ``\u201c...\u201d`` with ``'`` has not changed a word."""
+    return text.replace('"', "'")
+
+
 def fold_typography(text: str) -> str:
     """Map typographic quotes, dashes and special spaces to plain ASCII (same length)."""
     return text.translate(_FOLD)
@@ -91,8 +102,11 @@ def locate_quote(snapshot_text: str, excerpt: str) -> tuple[int, int] | None:
 
     Tried in order: exact match; whitespace-flexible match (runs of whitespace in the excerpt may
     match any run of whitespace in the snapshot, e.g. line wraps); then the same two after folding
-    typographic quotes, dashes and special spaces to ASCII on both sides (a model typing ``bank's``
-    for an article that says ``bank\u2019s``). Returned offsets always refer to the original
+    typographic quotes, dashes and special spaces to ASCII on both sides (a model typing
+    ``bank's`` for an article that says ``bank\u2019s``); then with single and double quotation
+    marks treated as equal; finally without wrapping quotation marks, brackets and end
+    punctuation, when at least two words remain. Every word and digit must always match
+    exactly. Returned offsets always refer to the original
     snapshot text, so ``snapshot_text[start:end]`` is verbatim article text. ``verify_quote`` stays
     strictly exact; callers store the text found at the returned span, not the model's variant.
     """
@@ -102,7 +116,23 @@ def locate_quote(snapshot_text: str, excerpt: str) -> tuple[int, int] | None:
     found = _find(snapshot_text, needle)
     if found is not None:
         return found
-    return _find(fold_typography(snapshot_text), fold_typography(needle))
+    folded_text = fold_typography(snapshot_text)
+    found = _find(folded_text, fold_typography(needle))
+    if found is not None:
+        return found
+    # Last stage: quotation marks or sentence punctuation wrapped around the excerpt that are not
+    # part of the article text at that place (a model quoting a sentence writes ``'We ... it.'``
+    # where the article has ``\u201cWe ... it,\u201d``). Only edge characters are dropped; the
+    # words and everything inside stay exact, and the returned span is verbatim article text.
+    folded_needle = fold_typography(needle)
+    loose_text, loose_needle = _loosen(folded_text), _loosen(folded_needle)
+    found = _find(loose_text, loose_needle)
+    if found is not None:
+        return found
+    trimmed = loose_needle.strip(_EDGE_CHARS)
+    if trimmed != loose_needle and len(_WORD.findall(trimmed)) >= 2:
+        return _find(loose_text, trimmed)
+    return None
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])(?P<q>[\"')\]\u201d\u2019]*)(?P<ws>\s+)")
@@ -179,6 +209,22 @@ class MismatchReport:
     differences: tuple[str, ...]  # human-readable, at most ``MAX_DIFFERENCES``
 
 
+def _is_edge_mark(char: str) -> bool:
+    """Punctuation or a quotation mark (not a letter, digit or whitespace)."""
+    return not (char.isspace() or char.isalnum() or char == "_")
+
+
+def _edge_marks(text: str, *, start: bool) -> str:
+    """The run of punctuation at the start (or end) of ``text``, in text order."""
+    count = 0
+    chars = text if start else text[::-1]
+    for char in chars:
+        if not _is_edge_mark(char):
+            break
+        count += 1
+    return text[:count] if start else text[len(text) - count :]
+
+
 def _context(text: str, start: int, end: int, size: int = 12) -> str:
     return text[max(0, start - size) : min(len(text), end + size)]
 
@@ -218,6 +264,20 @@ def describe_mismatch(text: str, excerpt: str, context: int = 60) -> MismatchRep
     cluster = ordered[first_i : last_i + 1]
     lo, hi = cluster[0].a, cluster[-1].a + cluster[-1].size
     region_start, region_end = spans[lo][1], spans[hi - 1][2]
+    # Quotation marks and punctuation at the very edges of the excerpt belong to the region when
+    # the stored text really has them there; otherwise a correct quote that ends with the
+    # sentence's full stop would be reported as differing only because the matched words stop
+    # one character earlier.
+    lead = _edge_marks(folded_excerpt.strip(), start=True)
+    for size in range(len(lead), 0, -1):
+        if region_start >= size and folded_text[region_start - size : region_start] == lead[-size:]:
+            region_start -= size
+            break
+    trail = _edge_marks(folded_excerpt.strip(), start=False)
+    for size in range(len(trail), 0, -1):
+        if folded_text[region_end : region_end + size] == trail[:size]:
+            region_end += size
+            break
     window_start, window_end = max(0, region_start - context), min(len(text), region_end + context)
     region_text = folded_text[region_start:region_end]
     ops = [
