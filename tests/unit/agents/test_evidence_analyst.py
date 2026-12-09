@@ -405,3 +405,91 @@ def test_no_agent_output_field_can_set_a_verdict_label() -> None:
 
     for model in (StanceReply, EvidenceAnalysisOutput):
         assert not any("label" in name or "verdict" in name for name in model.model_fields)
+
+
+# --- Step 5.4.1: findings from the first real run (qwen3:4b, 2026-12-08) --------------------------
+
+
+def test_a_quote_the_model_corrupted_is_recovered_as_the_whole_passage() -> None:
+    """Real run: the model wrote 'Mr. Eisenk: informed' for 'Mr. Eisenkot informed'."""
+    corrupted = QUOTE1.replace("Northern", "Northern:").replace("Tuesday", "Tuesd")
+    inp = make_input()
+    outcome = run(make_ctx(FakeAdapter([stance(quote=corrupted), context()])), inp)
+    assert outcome.output is not None
+    ev = outcome.output.evidence[0]
+    assert ev.excerpt == P1 and (ev.excerpt_char_start, ev.excerpt_char_end) == (
+        inp.passages[0].start,
+        inp.passages[0].end,
+    )
+    assert verify_quote(inp.text, ev.excerpt, ev.excerpt_char_start, ev.excerpt_char_end).ok
+    assert "not an exact copy" in outcome.output.items[0].notes[0]
+
+
+def test_a_quote_with_few_shared_words_or_an_overlong_passage_is_still_rejected() -> None:
+    few = run(
+        make_ctx(FakeAdapter([stance(quote="Rates rose sharply across the whole country")])),
+        make_input(),
+    )
+    assert few.output is not None and few.output.items[0].reason == "quote_not_in_passage"
+    long_p = (
+        P1 + " " + "Further detail about the decision follows in this sentence. " * 12
+    ).strip()
+    inp = make_input(DOC.replace(P1, long_p), (long_p,))
+    corrupted = QUOTE1.replace("Northern", "Northern:")
+    too_long = run(make_ctx(FakeAdapter([stance(quote=corrupted)])), inp)
+    assert too_long.output is not None and too_long.output.items[0].reason == "quote_not_in_passage"
+
+
+def test_a_recovered_excerpt_is_still_checked_by_the_guards() -> None:
+    p2_corrupted = (
+        "Analysts said the bank could raise: its benchmark rate by 25 basis points in December"
+    )
+    outcome = run(
+        make_ctx(FakeAdapter([stance(quote=p2_corrupted), context()])), make_input(which=(P2,))
+    )
+    assert outcome.output is not None and outcome.output.evidence[0].stance is Stance.CONTEXT
+
+
+def test_a_quote_that_does_not_address_the_claim_cannot_support_or_refute_it() -> None:
+    """Real run: 'Netanyahu resigned on Sunday' was called refuted by a passage about Eisenkot."""
+    answer = json.dumps(
+        {
+            "addresses_claim": False,
+            "changes_meaning": False,
+            "reason": "",
+            "revised_stance": "refutes",
+        }
+    )
+    outcome = run(make_ctx(FakeAdapter([stance("refutes", quote=QUOTE1), answer])), make_input())
+    assert outcome.output is not None
+    assert outcome.output.evidence[0].stance is Stance.CONTEXT
+    assert "does not address" in outcome.output.items[0].notes[0]
+
+
+def test_a_context_reply_without_addresses_claim_means_true() -> None:
+    from meridian.agents.a05_evidence_analyst import ContextReply
+
+    reply_v1 = ContextReply.model_validate({"changes_meaning": False, "revised_stance": "supports"})
+    assert reply_v1.addresses_claim is True
+
+
+def test_both_prompt_versions_render_and_the_newest_is_the_default() -> None:
+    prompts = PromptRegistry(PROMPTS_DIR)
+    for name in ("evidence_stance", "evidence_context_check"):
+        assert prompts.versions(name) == [1, 2]
+    stance_v2 = prompts.render(
+        "evidence_stance", claim="c", period="p", passage="x", passage_id="i", source_url=None
+    )
+    assert stance_v2.prompt_id == "evidence_stance@2" and "NOT mentioning" in stance_v2.system
+    ctx_v1 = prompts.render(
+        "evidence_context_check",
+        version=1,
+        claim="c",
+        stance="supports",
+        quote="q",
+        quote_id="i",
+        context_window="w",
+        passage_id="i",
+        source_url=None,
+    )
+    assert ctx_v1.prompt_id == "evidence_context_check@1"
