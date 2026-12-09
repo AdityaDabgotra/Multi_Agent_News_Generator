@@ -49,6 +49,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--provider", choices=["searxng", "tavily", "fixture"], default=None)
     parser.add_argument(
+        "--tavily-topic",
+        choices=["general", "news"],
+        default=None,
+        help="Tavily only: 'news' returns publication dates (needed for date cut-offs)",
+    )
+    parser.add_argument(
         "--base-url", default=None, help="SearXNG address, e.g. http://localhost:8080"
     )
     parser.add_argument("--fixture", default=None, help="recorded responses to replay (JSON Lines)")
@@ -77,6 +83,8 @@ def _config(args: argparse.Namespace) -> SearchConfig:
     if args.fixture:
         updates["fixture_path"] = args.fixture
         updates.setdefault("provider", "fixture")
+    if args.tavily_topic:
+        updates["tavily_topic"] = args.tavily_topic
     if args.exclude_fact_check:
         updates["exclude_fact_check"] = True
     try:
