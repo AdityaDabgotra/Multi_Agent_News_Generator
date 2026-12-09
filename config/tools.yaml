@@ -38,7 +38,7 @@ fetch:
 
 # Section `search` configures web search (Step 5.2). Every key is optional.
 search:
-  provider: searxng              # searxng | fixture (replay recorded responses, no network)
+  provider: searxng              # searxng | tavily | fixture (replay recorded responses, no network)
   # SearXNG: your own instance; JSON output must be enabled in its settings.yml:
   #   search:
   #     formats: [html, json]
@@ -46,6 +46,13 @@ search:
   categories: [general]
   # engines: [duckduckgo, bing]    # optional: restrict engines
   user_agent: "MeridianBot/0.1 (+https://github.com/AdityaDabgotra/Multi_Agent_News_Generator)"
+  # Tavily (hosted; free plan, no card; check current limits and terms at tavily.com before relying
+  # on them). Set provider: tavily and put the key in the ENVIRONMENT, never in this file:
+  #   PowerShell:  $env:TAVILY_API_KEY = "tvly-..."
+  # tavily_api_key_env: TAVILY_API_KEY   # NAME of the variable
+  # tavily_depth: basic                  # basic = 1 credit per search, advanced = 2
+  # tavily_topic: general                # general | news
+  # tavily_max_results: 20               # one credit however many results (1..20)
   # fixture_path: "evaluation/search_cache/run1.jsonl"   # used when provider: fixture
   timeout_s: 15
   max_response_bytes: 2097152
