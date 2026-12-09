@@ -197,13 +197,22 @@ def test_the_gateway_pipeline_always_validates_before_sending() -> None:
     assert "follow_redirects=False" in text and "trust_env=False" in text
 
 
-def test_search_adapters_never_fetch_result_urls_and_never_follow_redirects() -> None:
+@pytest.mark.parametrize("adapter", ["searxng.py", "tavily.py"])
+def test_search_adapters_never_fetch_result_urls_and_never_follow_redirects(adapter: str) -> None:
     """Result URLs are untrusted: only the Fetch Gateway may request them."""
-    text = (SRC / "tools" / "search" / "adapters" / "searxng.py").read_text(encoding="utf-8")
+    text = (SRC / "tools" / "search" / "adapters" / adapter).read_text(encoding="utf-8")
     assert "follow_redirects=False" in text and "trust_env=False" in text
     assert text.count("self._client.stream(") == 1  # a single request site: {base_url}/search
     for other in (SRC / "tools" / "search").glob("*.py"):
         assert "httpx" not in other.read_text(encoding="utf-8"), other
+
+
+def test_the_search_api_key_is_only_ever_read_in_build_provider() -> None:
+    """The key comes from the environment in one place and is used in one header."""
+    adapter = (SRC / "tools" / "search" / "adapters" / "tavily.py").read_text(encoding="utf-8")
+    assert "os.environ" not in adapter and "getenv" not in adapter
+    assert adapter.count("self._api_key") == 2  # stored once, used once: the Authorization header
+    assert "logging" not in adapter and "print(" not in adapter
 
 
 def test_only_the_extractor_imports_trafilatura_and_only_parsing_functions() -> None:
