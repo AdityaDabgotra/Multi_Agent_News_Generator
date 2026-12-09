@@ -15,7 +15,7 @@ from meridian.tools.search.process import ResultPolicy, UnknownDatePolicy
 
 
 class SearchConfig(MeridianModel):
-    provider: Literal["searxng", "fixture"] = "searxng"
+    provider: Literal["searxng", "tavily", "fixture"] = "searxng"
 
     # SearXNG. The operator chooses this endpoint (typically a local instance such as
     # http://localhost:8080); it is NOT a result URL, so private addresses are allowed here.
@@ -25,6 +25,13 @@ class SearchConfig(MeridianModel):
     user_agent: str = (
         "MeridianBot/0.1 (+https://github.com/AdityaDabgotra/Multi_Agent_News_Generator)"
     )
+
+    # Tavily (hosted API; the key is read from an environment variable, never from this file).
+    tavily_base_url: str = "https://api.tavily.com"
+    tavily_api_key_env: str = Field(default="TAVILY_API_KEY", pattern=r"^[A-Z][A-Z0-9_]*$")
+    tavily_depth: Literal["basic", "advanced"] = "basic"  # advanced costs 2 credits per search
+    tavily_topic: Literal["general", "news"] = "general"
+    tavily_max_results: int = Field(default=20, ge=1, le=20)  # one credit, however many results
 
     # Fixtures: JSON Lines file of recorded responses (see ``RecordingProvider``).
     fixture_path: str | None = None
@@ -47,6 +54,16 @@ class SearchConfig(MeridianModel):
             raise ValueError("base_url must be an http(s) URL with a host")
         if parts.username or parts.password or parts.query or parts.fragment:
             raise ValueError("base_url must not contain credentials, a query or a fragment")
+        return value.strip().rstrip("/")
+
+    @field_validator("tavily_base_url")
+    @classmethod
+    def _https_tavily_url(cls, value: str) -> str:
+        parts = urlsplit(value.strip())
+        if parts.scheme != "https" or not parts.hostname:
+            raise ValueError("tavily_base_url must be an https URL with a host")
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("tavily_base_url must not contain credentials, a query or a fragment")
         return value.strip().rstrip("/")
 
     @field_validator("user_agent")

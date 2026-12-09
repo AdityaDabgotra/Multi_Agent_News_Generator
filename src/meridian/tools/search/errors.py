@@ -12,6 +12,7 @@ BAD_RESPONSE = "search_bad_response"
 FORMAT_DISABLED = "search_format_disabled"
 FIXTURE_MISS = "search_fixture_miss"
 BAD_QUERY = "search_bad_query"
+QUOTA = "search_quota_exhausted"
 
 
 class SearchError(MeridianError):
