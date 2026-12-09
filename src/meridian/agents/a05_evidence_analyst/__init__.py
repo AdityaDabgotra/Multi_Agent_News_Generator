@@ -8,12 +8,15 @@ from meridian.agents.a05_evidence_analyst.guards import (
     apply_guards,
     cap_directness,
     hedge_markers,
+    stance_from_facts,
+    ungrounded_day_names,
 )
 from meridian.agents.a05_evidence_analyst.schemas import (
     AnalyzedPassage,
     ContextReply,
     EvidenceAnalysisInput,
     EvidenceAnalysisOutput,
+    FactCheck,
     PassageRef,
     StanceReply,
 )
@@ -27,10 +30,13 @@ __all__ = [
     "EvidenceAnalysisInput",
     "EvidenceAnalysisOutput",
     "EvidenceAnalystAgent",
+    "FactCheck",
     "GuardResult",
     "PassageRef",
     "StanceReply",
     "apply_guards",
     "cap_directness",
     "hedge_markers",
+    "stance_from_facts",
+    "ungrounded_day_names",
 ]

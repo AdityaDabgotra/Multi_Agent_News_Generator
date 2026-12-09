@@ -473,14 +473,24 @@ def test_a_context_reply_without_addresses_claim_means_true() -> None:
     assert reply_v1.addresses_claim is True
 
 
-def test_both_prompt_versions_render_and_the_newest_is_the_default() -> None:
+def test_all_prompt_versions_render_and_the_newest_is_the_default() -> None:
     prompts = PromptRegistry(PROMPTS_DIR)
-    for name in ("evidence_stance", "evidence_context_check"):
-        assert prompts.versions(name) == [1, 2]
-    stance_v2 = prompts.render(
+    assert prompts.versions("evidence_stance") == [1, 2, 3]
+    assert prompts.versions("evidence_context_check") == [1, 2]
+    newest = prompts.render(
         "evidence_stance", claim="c", period="p", passage="x", passage_id="i", source_url=None
     )
-    assert stance_v2.prompt_id == "evidence_stance@2" and "NOT mentioning" in stance_v2.system
+    assert newest.prompt_id == "evidence_stance@3" and "Step 1" in newest.system
+    v2 = prompts.render(
+        "evidence_stance",
+        version=2,
+        claim="c",
+        period="p",
+        passage="x",
+        passage_id="i",
+        source_url=None,
+    )
+    assert "NOT mentioning" in v2.system
     ctx_v1 = prompts.render(
         "evidence_context_check",
         version=1,
@@ -493,3 +503,63 @@ def test_both_prompt_versions_render_and_the_newest_is_the_default() -> None:
         source_url=None,
     )
     assert ctx_v1.prompt_id == "evidence_context_check@1"
+
+
+# --- Step 5.5c: fact checklist (evidence_stance@3) -------------------------------------------------
+
+
+def checklist(*statuses: str) -> list[dict[str, str]]:
+    return [{"fact": f"fact {i}", "status": s} for i, s in enumerate(statuses)]
+
+
+def test_a_contradicted_fact_makes_the_stance_refutes_whatever_the_model_said() -> None:
+    reply = stance("supports", quote=QUOTE1, facts=checklist("found", "contradicted"))
+    outcome = run(make_ctx(FakeAdapter([reply, context(False, "refutes")])), make_input())
+    assert outcome.output is not None
+    item = outcome.output.items[0]
+    assert item.model_stance is Stance.REFUTES and item.evidence is not None
+    assert item.evidence.stance is Stance.REFUTES
+    assert (
+        "derived from the fact checklist" in item.notes[0]
+        and "the model had said supports" in item.notes[0]
+    )
+    assert [f.status for f in item.facts] == ["found", "contradicted"]
+
+
+def test_an_unproven_fact_makes_support_only_context() -> None:
+    reply = stance("supports", quote=QUOTE1, facts=checklist("found", "absent"))
+    outcome = run(make_ctx(FakeAdapter([reply])), make_input())
+    assert outcome.output is not None and outcome.output.evidence[0].stance is Stance.CONTEXT
+    assert len(outcome.output.items[0].notes) >= 1
+
+
+def test_all_facts_found_support_the_claim_and_keep_the_context_check() -> None:
+    adapter = FakeAdapter(
+        [stance("context", quote=QUOTE1, facts=checklist("found", "found")), context()]
+    )
+    outcome = run(make_ctx(adapter), make_input())
+    assert outcome.output is not None and outcome.output.evidence[0].stance is Stance.SUPPORTS
+    assert len(adapter.calls) == 2  # derived supports is context-checked like any support
+
+
+def test_a_checklist_with_nothing_found_is_irrelevant_and_needs_no_quote() -> None:
+    reply = stance("supports", quote="", facts=checklist("absent", "absent"))
+    outcome = run(make_ctx(FakeAdapter([reply])), make_input())
+    assert outcome.output is not None and outcome.output.items[0].outcome == "irrelevant"
+    assert outcome.output.evidence == []
+
+
+def test_without_a_checklist_the_models_own_stance_is_used() -> None:
+    outcome = run(make_ctx(FakeAdapter([stance(quote=QUOTE1), context()])), make_input())
+    assert outcome.output is not None and outcome.output.evidence[0].stance is Stance.SUPPORTS
+    assert outcome.output.items[0].facts == []
+
+
+def test_a_rejected_quote_still_reports_the_checklist() -> None:
+    reply = stance(
+        "supports", quote="Totally different words appear here", facts=checklist("found")
+    )
+    outcome = run(make_ctx(FakeAdapter([reply])), make_input())
+    assert outcome.output is not None
+    item = outcome.output.items[0]
+    assert item.reason == "quote_not_in_passage" and len(item.facts) == 1

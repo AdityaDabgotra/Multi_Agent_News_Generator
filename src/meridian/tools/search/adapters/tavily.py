@@ -39,7 +39,7 @@ from meridian.tools.search.errors import (
     UNAVAILABLE,
     SearchError,
 )
-from meridian.tools.search.process import RawHit, process_hits
+from meridian.tools.search.process import RawHit, parse_published, process_hits
 from meridian.tools.search.text import sanitize_query
 from meridian.tools.search.types import SearchQuery, SearchResponse
 
@@ -55,6 +55,30 @@ def _retry_after(value: str | None) -> float | None:
     except ValueError:
         return None
     return seconds if seconds is not None and seconds >= 0 else None
+
+
+def _date_report(raw_hits: list[RawHit]) -> list[str]:
+    """Say what Tavily gave for dates: missing, unreadable (with a sample) or fine."""
+    if not raw_hits:
+        return []
+    missing = sum(1 for h in raw_hits if h.published in (None, ""))
+    unreadable = [
+        h.published
+        for h in raw_hits
+        if h.published not in (None, "") and parse_published(h.published) is None
+    ]
+    notes: list[str] = []
+    if missing:
+        notes.append(
+            f"{missing} of {len(raw_hits)} results had no published_date from Tavily "
+            "(only topic 'news' returns dates, and not for every page)"
+        )
+    if unreadable:
+        sample = str(unreadable[0])[:60]
+        notes.append(
+            f"{len(unreadable)} published_date value(s) could not be read, for example {sample!r}"
+        )
+    return notes
 
 
 class TavilyProvider:
@@ -131,6 +155,7 @@ class TavilyProvider:
             if query.date_to is not None
             else ""
         )
+        warnings.extend(_date_report(raw_hits))
         if query.language:
             warnings.append("Tavily does not support a language option; it was ignored")
         processed = process_hits(

@@ -9,8 +9,10 @@ related text.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
+from meridian.agents.a05_evidence_analyst.schemas import FactCheck
 from meridian.evidence import ungrounded_numbers
 from meridian.schemas import Directness, SourceType, Stance
 
@@ -30,6 +32,53 @@ _REFUTE_HEDGES = re.compile(
 _PRIMARY_SOURCES = frozenset(
     {SourceType.PRIMARY_OFFICIAL, SourceType.PRIMARY_ORIGINAL_REPORTING, SourceType.ACADEMIC}
 )
+
+
+_DAYS_AND_MONTHS = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "january",
+    "february",
+    "april",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+)  # fmt: skip  ("may" and "march" are also ordinary words: left out on purpose)
+_DAY_MONTH = re.compile(r"\b(" + "|".join(_DAYS_AND_MONTHS) + r")\b", re.IGNORECASE)
+
+
+def ungrounded_day_names(claim_text: str, quote: str) -> list[str]:
+    """Weekday and month names of the claim that the quote does not contain (English only)."""
+    present = {m.group(1).lower() for m in _DAY_MONTH.finditer(quote)}
+    wanted = dict.fromkeys(m.group(1).lower() for m in _DAY_MONTH.finditer(claim_text))
+    return [name for name in wanted if name not in present]
+
+
+def stance_from_facts(facts: Sequence[FactCheck]) -> Stance | None:
+    """The stance a fact checklist implies, or None when the model gave no checklist.
+
+    A contradicted fact makes the passage a refutation; all facts found make it support; some
+    found and the rest absent is context; nothing found at all is irrelevant.
+    """
+    if not facts:
+        return None
+    statuses = {f.status for f in facts}
+    if "contradicted" in statuses:
+        return Stance.REFUTES
+    if statuses == {"found"}:
+        return Stance.SUPPORTS
+    if "found" in statuses:
+        return Stance.CONTEXT
+    return Stance.IRRELEVANT
 
 
 def hedge_markers(quote: str, stance: Stance) -> list[str]:
@@ -80,8 +129,15 @@ def apply_guards(
         final = Stance.CONTEXT
         notes.append(f"stance {stance.value} lowered to context: hedged wording {hedges}")
     elif stance is Stance.SUPPORTS:
+        days = ungrounded_day_names(claim_text, quote)
+        if days:
+            final = Stance.CONTEXT
+            notes.append(
+                "stance supports lowered to context: day or month names of the claim are not in "
+                "the quote: " + ", ".join(days)
+            )
         missing = ungrounded_numbers(claim_text, quote)
-        if missing:
+        if missing and final is stance:
             final = Stance.CONTEXT
             notes.append(
                 "stance supports lowered to context: numbers of the claim are not in the quote: "

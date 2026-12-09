@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
 from typing import Literal
 
 from meridian.security import UrlPolicy
@@ -58,13 +59,18 @@ class Processed:
 
 
 def parse_published(value: object) -> datetime | None:
-    """ISO 8601 (with or without time zone, 'Z' allowed) to aware UTC; None when unusable."""
+    """ISO 8601 (with or without time zone, 'Z' allowed) or an RFC 2822 date such as
+    ``Sun, 06 Dec 2026 12:00:00 GMT`` to aware UTC; None when unusable."""
     if not isinstance(value, str) or not value.strip():
         return None
+    text = value.strip()
     try:
-        parsed = datetime.fromisoformat(value.strip())
+        parsed = datetime.fromisoformat(text)
     except ValueError:
-        return None
+        try:
+            parsed = parsedate_to_datetime(text)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC)

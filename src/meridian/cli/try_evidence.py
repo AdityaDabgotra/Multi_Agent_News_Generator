@@ -213,6 +213,8 @@ async def _run(args: argparse.Namespace, bundle: Any, out: TextIO) -> int:
             )
         if item.reason and args.verbose:
             _print(out, f"    model's quote: {item.model_quote!r}")
+        for fact in item.facts:
+            _print(out, f"    fact [{fact.status}] {fact.fact}")
         for note in item.notes:
             _print(out, f"    note: {note}")
         if item.attributed_to:

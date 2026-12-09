@@ -288,3 +288,38 @@ def test_the_key_can_never_be_stored_in_the_config() -> None:
 def test_base_url_must_be_plain_https(url: str) -> None:
     with pytest.raises(ValueError):
         SearchConfig(tavily_base_url=url)
+
+
+# --- Step 5.5c: dates (the owner's first live runs showed `published: unknown` for every result) ----
+
+
+def _news_payload(*dates: object) -> dict[str, Any]:
+    return {
+        "results": [
+            {
+                "url": f"https://site{i}.example.com/a",
+                "title": f"T{i}",
+                "content": "c",
+                "score": 0.5,
+                "published_date": d,
+            }
+            for i, d in enumerate(dates)
+        ]
+    }
+
+
+def test_rfc_2822_dates_are_read() -> None:
+    response = Server(respond(200, json=_news_payload("Sun, 06 Dec 2026 12:30:00 GMT"))).search()
+    assert response.hits[0].published_at == datetime(2026, 12, 6, 12, 30, tzinfo=UTC)
+    assert not any("published_date" in w for w in response.warnings)
+
+
+def test_missing_dates_are_reported_in_the_warnings() -> None:
+    response = Server(respond(200, json=_news_payload(None, "2026-12-01", None))).search()
+    assert any("2 of 3 results had no published_date" in w for w in response.warnings)
+
+
+def test_unreadable_dates_are_reported_with_a_sample_so_the_format_can_be_fixed() -> None:
+    response = Server(respond(200, json=_news_payload("yesterday-ish", "2026-12-01"))).search()
+    assert any("could not be read, for example 'yesterday-ish'" in w for w in response.warnings)
+    assert response.hits[0].published_at is None and response.hits[1].published_at is not None

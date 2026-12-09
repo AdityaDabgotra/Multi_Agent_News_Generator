@@ -18,12 +18,13 @@ from collections import Counter
 from datetime import date
 
 from meridian.agents.a04_reader.agent import data_text
-from meridian.agents.a05_evidence_analyst.guards import apply_guards
+from meridian.agents.a05_evidence_analyst.guards import apply_guards, stance_from_facts
 from meridian.agents.a05_evidence_analyst.schemas import (
     AnalyzedPassage,
     ContextReply,
     EvidenceAnalysisInput,
     EvidenceAnalysisOutput,
+    FactCheck,
     PassageRef,
     StanceReply,
 )
@@ -155,17 +156,36 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
         usage = usage.plus(result.usage)
         reply = result.value
         model_quote = reply.quote[:DEBUG_LIMIT]
+        notes: list[str] = []
+        # With a fact checklist (evidence_stance@3) the stance is derived by code from it.
+        said = reply.stance
+        derived = stance_from_facts(reply.facts)
+        if derived is not None:
+            counts_by_status = Counter(f.status for f in reply.facts)
+            if derived is not said:
+                notes.append(
+                    f"stance {derived.value} derived from the fact checklist "
+                    f"(found {counts_by_status['found']}, contradicted "
+                    f"{counts_by_status['contradicted']}, absent {counts_by_status['absent']}); "
+                    f"the model had said {said.value}"
+                )
+            said = derived
+        facts = [f.model_copy() for f in reply.facts]
 
-        if reply.stance is Stance.IRRELEVANT:
+        if said is Stance.IRRELEVANT:
             return (
                 AnalyzedPassage(
-                    **base, outcome="irrelevant", model_stance=reply.stance, model_quote=model_quote
+                    **base,
+                    outcome="irrelevant",
+                    model_stance=said,
+                    facts=facts,
+                    notes=notes,
+                    model_quote=model_quote,
                 ),
                 usage,
             )
 
         # (1) the quote must be verbatim text of the passage; the excerpt is the document's own.
-        notes: list[str] = []
         span = locate_quote(passage_text, reply.quote) if reply.quote.strip() else None
         if (
             span is None
@@ -180,16 +200,18 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
                 "the model's quote was not an exact copy; the whole passage is the excerpt"
             )
         if span is None:
-            return self._rejected(base, "quote_not_in_passage", reply, model_quote), usage
+            return self._rejected(base, "quote_not_in_passage", said, model_quote, facts), usage
         start, end = ref.start + span[0], ref.start + span[1]
         excerpt = text[start:end]
         if len(excerpt) > MAX_EXCERPT:
-            return self._rejected(base, "quote_too_long", reply, model_quote), usage
+            return self._rejected(base, "quote_too_long", said, model_quote, facts), usage
         # (2) strict re-verification against the stored text at the recorded offsets.
         if not verify_quote(text, excerpt, start, end).ok:  # defence in depth; true by construction
-            return self._rejected(base, "quote_verification_failed", reply, model_quote), usage
+            return self._rejected(
+                base, "quote_verification_failed", said, model_quote, facts
+            ), usage
 
-        stance: Stance = reply.stance
+        stance: Stance = said
         checked = False
         # (3) context check for the two stances that move a verdict.
         if inp.check_context and stance in (Stance.SUPPORTS, Stance.REFUTES):
@@ -218,9 +240,7 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
                 if exc.code is not FailureCode.SCHEMA_INVALID:
                     raise
                 stance = Stance.CONTEXT
-                notes.append(
-                    f"stance {reply.stance.value} lowered to context: the context check failed"
-                )
+                notes.append(f"stance {said.value} lowered to context: the context check failed")
             else:
                 usage = usage.plus(checked_result.usage)
                 checked = True
@@ -242,7 +262,8 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
                 AnalyzedPassage(
                     **base,
                     outcome="irrelevant",
-                    model_stance=reply.stance,
+                    model_stance=said,
+                    facts=facts,
                     final_stance=stance,
                     context_checked=checked,
                     notes=notes,
@@ -289,7 +310,8 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
             AnalyzedPassage(
                 **base,
                 outcome="accepted",
-                model_stance=reply.stance,
+                model_stance=said,
+                facts=facts,
                 final_stance=guarded.stance,
                 context_checked=checked,
                 evidence=evidence,
@@ -308,13 +330,15 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
     def _rejected(
         base: dict[str, int],
         reason: str,
-        reply: StanceReply | None = None,
+        stance: Stance | None = None,
         model_quote: str = "",
+        facts: list[FactCheck] | None = None,
     ) -> AnalyzedPassage:
         return AnalyzedPassage(
             **base,
             outcome="rejected",
             reason=reason,
-            model_stance=reply.stance if reply else None,
+            model_stance=stance,
+            facts=facts or [],
             model_quote=model_quote,
         )

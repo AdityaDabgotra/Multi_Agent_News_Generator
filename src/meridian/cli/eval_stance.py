@@ -34,7 +34,7 @@ from meridian.agents.a05_evidence_analyst import (
     EvidenceAnalystAgent,
     PassageRef,
 )
-from meridian.core import PROFILES, BudgetGovernor, SystemClock, uuid7
+from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, uuid7
 from meridian.core.errors import ConfigError
 from meridian.evidence import build_snapshot
 from meridian.models import build_router, load_models_config
@@ -59,6 +59,7 @@ class RunResult:
     repeat: int
     raw: str  # the model's own stance, or "rejected"/"error"
     final: str  # after the code guards
+    error: str = ""  # why the run produced no answer (budget, model, parsing)
 
 
 def load_gold(path: Path) -> list[GoldCase]:
@@ -81,7 +82,9 @@ def summarize(
 ) -> dict[str, Any]:
     """Counts per prompt version, over every run (pure; tested without a model)."""
     expected = {c.id: c.expected.value for c in cases}
-    runs = [r for r in results if r.version == version]
+    all_runs = [r for r in results if r.version == version]
+    errors = sum(1 for r in all_runs if r.raw == "error")
+    runs = [r for r in all_runs if r.raw != "error"]  # only runs that produced an answer count
     total = len(runs)
     right = sum(1 for r in runs if r.raw == expected[r.case_id])
     false_support = sum(
@@ -100,7 +103,7 @@ def summarize(
         1 for r in runs if r.final == "supports" and expected[r.case_id] != "supports"
     )
     return {
-        "runs": total, "right": right, "false_support": false_support, "false_refute": false_refute,
+        "runs": total, "errors": errors, "right": right, "false_support": false_support, "false_refute": false_refute,
         "missed_support": missed_support, "missed_refute": missed_refute,
         "unstable_cases": unstable, "cases": len(per_case), "final_false_support": final_false_support,
     }  # fmt: skip
@@ -122,7 +125,9 @@ def _task(now: datetime) -> AgentTask:
     )
 
 
-async def _one(case: GoldCase, version: int, ctx: AgentContext, now: datetime) -> tuple[str, str]:
+async def _one(
+    case: GoldCase, version: int, ctx: AgentContext, now: datetime
+) -> tuple[str, str, str]:
     snapshot, text = build_snapshot(
         url=f"https://gold.example/{case.id}",
         final_url=f"https://gold.example/{case.id}",
@@ -143,13 +148,15 @@ async def _one(case: GoldCase, version: int, ctx: AgentContext, now: datetime) -
     )  # fmt: skip
     outcome = await EvidenceAnalystAgent().execute(_task(now), analysis, ctx)
     if outcome.output is None or not outcome.output.items:
-        return "error", "error"
+        error = outcome.result.error
+        why = f"{error.code.value}: {error.message}" if error else "no output"
+        return "error", "error", why[:200]
     item = outcome.output.items[0]
     if item.outcome == "rejected":
-        return "rejected", "rejected"
+        return "rejected", "rejected", item.reason or ""
     raw = item.model_stance.value if item.model_stance else "error"
     final = item.final_stance.value if item.final_stance else raw
-    return raw, final
+    return raw, final, ""
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -164,7 +171,6 @@ def _build_parser() -> argparse.ArgumentParser:
         "--allow-test", action="store_true", help="needed to touch the locked test split"
     )
     p.add_argument("--config", default="config/models.yaml")
-    p.add_argument("--profile", default="standard", choices=sorted(PROFILES))
     return p
 
 
@@ -174,10 +180,12 @@ def _print(out: TextIO, text: str = "") -> None:
 
 async def _run(args: argparse.Namespace, cases: list[GoldCase], bundle: Any, out: TextIO) -> int:
     clock = SystemClock()
+    # An evaluation makes many calls on purpose: its budget is not one investigation's budget.
+    limits = BudgetLimits(100_000, 1_000_000_000, 0, 2, 7 * 86_400)
     ctx = AgentContext(
         router=bundle.router,
         prompts=PromptRegistry(READER_PROMPTS, ANALYST_PROMPTS),
-        governor=BudgetGovernor(PROFILES[args.profile], name="eval", clock=clock),
+        governor=BudgetGovernor(limits, name="eval", clock=clock),
         clock=clock,
     )
     total = len(cases) * args.repeats * len(args.versions)
@@ -190,15 +198,25 @@ async def _run(args: argparse.Namespace, cases: list[GoldCase], bundle: Any, out
     for version in args.versions:
         for repeat in range(1, args.repeats + 1):
             for case in cases:
-                raw, final = await _one(case, version, ctx, datetime.now(UTC))
-                results.append(RunResult(case.id, version, repeat, raw, final))
+                raw, final, error = await _one(case, version, ctx, datetime.now(UTC))
+                results.append(RunResult(case.id, version, repeat, raw, final, error))
                 _print(
                     out,
-                    f"  @{version} run {repeat} {case.id}: expected={case.expected.value} got={raw}",
+                    f"  @{version} run {repeat} {case.id}: expected={case.expected.value} got={raw}"
+                    + (f" ({error})" if error else ""),
                 )
     for version in args.versions:
         s = summarize(cases, results, version)
-        _print(out, f"\nevidence_stance@{version}: {s['right']}/{s['runs']} runs match the label")
+        _print(
+            out,
+            f"\nevidence_stance@{version}: {s['right']}/{s['runs']} answered runs match the label",
+        )
+        if s["errors"]:
+            first = next(r.error for r in results if r.version == version and r.error)
+            _print(
+                out,
+                f"  runs WITHOUT an answer (not counted above): {s['errors']}; first reason: {first}",
+            )
         _print(out, f"  false supports: {s['false_support']}   false refutes: {s['false_refute']}")
         _print(
             out, f"  missed supports: {s['missed_support']}   missed refutes: {s['missed_refute']}"

@@ -23,6 +23,15 @@ MAX_QUOTE_CHARS = 400  # in the prompt; the Evidence schema itself allows 600
 MAX_PASSAGE_CHARS_IN = 2_000
 
 
+class FactCheck(BaseModel):
+    """One fact asserted by the claim and what the passage says about it (evidence_stance@3)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    fact: str = Field(default="", max_length=400)
+    status: Literal["found", "contradicted", "absent"]
+
+
 class StanceReply(BaseModel):
     """Model output for one passage. Extra keys are ignored."""
 
@@ -34,6 +43,7 @@ class StanceReply(BaseModel):
     attributed_to: str | None = None
     event_date: str | None = None
     scope_differences: list[str] = Field(default_factory=list, max_length=20)
+    facts: list[FactCheck] = Field(default_factory=list, max_length=12)
 
 
 class ContextReply(BaseModel):
@@ -93,6 +103,7 @@ class AnalyzedPassage(MeridianModel):
     event_date: date | None = None
     scope_differences: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)  # every downgrade and why
+    facts: list[FactCheck] = Field(default_factory=list)  # evidence_stance@3 checklist
     model_quote: str = ""  # clipped; kept for debugging only
 
 

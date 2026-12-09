@@ -95,7 +95,7 @@ def test_summarize_counts_each_kind_of_error() -> None:
     ]  # fmt: skip
     s = summarize(cases, results, 1)
     assert s == {
-        "runs": 6, "right": 3, "false_support": 1, "false_refute": 1, "missed_support": 1,
+        "runs": 6, "errors": 0, "right": 3, "false_support": 1, "false_refute": 1, "missed_support": 1,
         "missed_refute": 1, "unstable_cases": 3, "cases": 3, "final_false_support": 0,
     }  # fmt: skip
     assert summarize(cases, results, 2)["runs"] == 1 and summarize(cases, results, 3)["runs"] == 0
@@ -111,8 +111,8 @@ def test_a_run_prints_every_attempt_and_a_summary_per_version(tmp_path: Path) ->
         serve(["supports", "supports", "supports", "context"]),
     )
     assert code == 0, text
-    assert "4 model calls" in text and "evidence_stance@1: 1/2 runs match" in text
-    assert "evidence_stance@2: 2/2 runs match" in text and "false supports: 1" in text
+    assert "4 model calls" in text and "evidence_stance@1: 1/2 answered runs match" in text
+    assert "evidence_stance@2: 2/2 answered runs match" in text and "false supports: 1" in text
     assert "-- c2" in text and "ok c1" in text and "indicative only" in text
 
 
@@ -215,3 +215,52 @@ def test_each_version_really_uses_its_own_prompt(tmp_path: Path) -> None:
     )
     assert code == 0 and len(systems) == 2
     assert "NOT mentioning" not in systems[0] and "NOT mentioning" in systems[1]
+
+
+def test_runs_without_an_answer_are_reported_and_not_counted_as_wrong() -> None:
+    cases = [GoldCase(id="a", claim="c" * 10, passage="p", expected=Stance.SUPPORTS)]
+    results = [
+        RunResult("a", 1, 1, "supports", "supports"),
+        RunResult("a", 1, 2, "error", "error", "budget_exhausted: x"),
+    ]
+    s = summarize(cases, results, 1)
+    assert s["runs"] == 1 and s["errors"] == 1 and s["right"] == 1 and s["unstable_cases"] == 0
+
+
+def test_a_failing_model_is_reported_with_its_reason_instead_of_silent_errors(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "models.yaml"
+    config.write_text(CONFIG, encoding="utf-8")
+    gold = write_gold(tmp_path, [case("c1", "supports")])
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    code, text = run([gold, "--versions", "1", "--repeats", "1", "--config", str(config)], refuse)
+    assert (
+        code == 0
+        and "got=error (" in text
+        and "runs WITHOUT an answer" in text
+        and "first reason" in text
+    )
+
+
+def test_many_calls_do_not_exhaust_a_budget(tmp_path: Path) -> None:
+    """The first real run died at call 29 of 72 on the 'standard' investigation budget."""
+    config = tmp_path / "models.yaml"
+    config.write_text(CONFIG, encoding="utf-8")
+    gold = write_gold(tmp_path, [case(f"c{i}", "supports") for i in range(10)])
+    code, text = run(
+        [gold, "--versions", "1", "2", "--repeats", "5", "--config", str(config)],
+        lambda r: httpx.Response(
+            200,
+            json={
+                "model": "m",
+                "message": {"role": "assistant", "content": stance_reply("supports")},
+                "prompt_eval_count": 3000,
+                "eval_count": 900,
+            },
+        ),
+    )
+    assert code == 0 and "WITHOUT an answer" not in text and "100 model calls" in text

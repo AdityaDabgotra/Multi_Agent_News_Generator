@@ -116,3 +116,78 @@ def test_hedge_markers_lists_each_marker_once() -> None:
         "if",
     ]
     assert hedge_markers("anything allegedly", Stance.CONTEXT) == []
+
+
+# --- Step 5.5c: facts checklist and day/month names -----------------------------------------------
+
+from meridian.agents.a05_evidence_analyst import FactCheck, stance_from_facts, ungrounded_day_names  # noqa: E402
+
+
+def facts(*statuses: str) -> list[FactCheck]:
+    return [FactCheck(fact=f"fact {i}", status=s) for i, s in enumerate(statuses)]  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected"),
+    [
+        ((), None),
+        (("found",), Stance.SUPPORTS),
+        (("found", "found", "found"), Stance.SUPPORTS),
+        (("found", "contradicted"), Stance.REFUTES),
+        (("absent", "contradicted"), Stance.REFUTES),
+        (("contradicted",), Stance.REFUTES),
+        (("found", "absent"), Stance.CONTEXT),
+        (("absent", "found", "absent"), Stance.CONTEXT),
+        (("absent",), Stance.IRRELEVANT),
+        (("absent", "absent"), Stance.IRRELEVANT),
+    ],
+)
+def test_the_stance_is_derived_from_the_checklist(
+    statuses: tuple[str, ...], expected: Stance | None
+) -> None:
+    assert stance_from_facts(facts(*statuses)) is expected
+
+
+def test_a_checklist_with_an_unknown_status_is_not_accepted() -> None:
+    with pytest.raises(ValueError):
+        FactCheck(fact="x", status="maybe")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("claim", "quote", "missing"),
+    [
+        ("He spoke on Saturday.", "He spoke on Sunday (December 6, 2026).", ["saturday"]),
+        ("He spoke on Sunday.", "He spoke on Sunday (December 6, 2026).", []),
+        ("It happened in November.", "It happened in december.", ["november"]),
+        ("In May the bank met.", "The bank met.", []),  # 'may' and 'march' are ordinary words
+        ("On Monday and Tuesday.", "On monday only.", ["tuesday"]),
+        ("No names here.", "Sunday", []),
+    ],
+)
+def test_day_and_month_names_of_the_claim_must_be_in_the_quote(
+    claim: str, quote: str, missing: list[str]
+) -> None:
+    assert ungrounded_day_names(claim, quote) == missing
+
+
+def test_a_wrong_day_cannot_support_even_when_the_model_says_so() -> None:
+    result = apply_guards(
+        Stance.SUPPORTS,
+        claim_text="He said on Saturday that he had won enough support.",
+        quote="He said on Sunday (December 6, 2026) that he had won enough support.",
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+    )
+    assert result.stance is Stance.CONTEXT and "saturday" in result.notes[0]
+    assert len(result.notes) == 1  # lowered once, not twice
+
+
+def test_a_wrong_day_and_a_missing_number_give_one_lowering_note_not_two() -> None:
+    result = apply_guards(
+        Stance.SUPPORTS,
+        claim_text="On Saturday the bank raised rates by 25 basis points.",
+        quote="On Sunday the bank raised rates.",
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+    )
+    assert result.stance is Stance.CONTEXT and len(result.notes) == 1
