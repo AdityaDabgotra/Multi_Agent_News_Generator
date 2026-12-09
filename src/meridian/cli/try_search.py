@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="try_search", description=__doc__.split("\n\n")[0])
     parser.add_argument("query")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
-    parser.add_argument("--provider", choices=["searxng", "fixture"], default=None)
+    parser.add_argument("--provider", choices=["searxng", "tavily", "fixture"], default=None)
     parser.add_argument(
         "--base-url", default=None, help="SearXNG address, e.g. http://localhost:8080"
     )
