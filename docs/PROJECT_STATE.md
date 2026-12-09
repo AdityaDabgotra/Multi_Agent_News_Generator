@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.5a | Written: 2026-12-09 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.5b | Written: 2026-12-09 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -35,6 +35,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 5.4 confirmed by the owner (2026-12-09):** `pytest` 1385 passed; first real-model runs of `try_evidence` with `qwen3:4b` worked (section 2.12) | **Done and confirmed** |
 | **Step 5.4.1** fixes from those real runs: stance prompt `@2` and context prompt `@2` (`addresses_claim`), whole-passage recovery of a corrupted quote | **Built; verified in the author's sandbox. Owner confirmation pending; not yet re-run on a real model** (section 2.12) |
 | **Step 5.5a** Tavily search provider (hosted, free credits, key from an environment variable) | **Built; verified against a fake server only. NEVER called against the real Tavily API** (section 2.13) |
+| **Step 5.4.1 and 5.5a confirmed by the owner (2026-12-09):** `pytest` 1429 passed; first real Tavily search worked (10 results, section 2.14); both evidence runs executed with the new prompts and the quote recovery fired | **Done and confirmed** |
+| **Step 5.5b** stance evaluation tool `eval_stance` + a 12-case seed gold set (labels NOT yet reviewed by the owner), `--tavily-topic` option for `try_search` | **Built; verified in the author's sandbox (1439 tests). Owner confirmation pending; not yet run on a real model** (section 2.14) |
 | Step 5.5 research loop onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
@@ -211,6 +213,21 @@ Built: `tools/search/adapters/tavily.py` (`TavilyProvider`), config fields `tavi
 
 **Unverified against the real service:** the response shape (`results[].title/url/content/score/published_date`) and the parameter names come from Tavily's documentation and third-party clients, not from a capture by this project. The first live call may need a small fix. Also unknown: Tavily's terms on storing or redistributing results; do not commit `--record`ed Tavily responses to GitHub until the terms are read (put them under a git-ignored folder).
 
+### 2.14 Owner's first live runs of Tavily and of the 5.4.1 prompts, and Step 5.5b
+
+**Tavily, live (2026-12-09, `try_search "Eisenkot minority government Netanyahu" --provider tavily`):** worked on the first call: 10 relevant results (Straits Times, DW, Arab News, Cyprus Mail, The Vibes, a YouTube link and others; one `over_max_results` drop). The response shape in the adapter matched. **Every result shows `published: unknown`**: with the default topic `general`, Tavily returns no `published_date`. Consequence: date cut-offs (`date_to`, leakage control for benchmark claims) cannot work on `general` results, and `unknown_date_policy: keep` lets everything through. For news claims use `topic: news` (new option `try_search ... --tavily-topic news`, or `tavily_topic: news` in `config/tools.yaml`); UNCONFIRMED whether `news` returns dates for every result: please check with the command in section 11. Credits: each call costs one (basic).
+
+**Evidence runs with the 5.4.1 prompts (same Hindu snapshot, `qwen3:4b`):**
+
+| Claim | Result | Reading |
+|---|---|---|
+| Eisenkot said he had won enough support (supported by the page) | Passage 1 now `context` (the model's own first answer, not a guard); passage 2 `context`; 116 s. | **WORSE than the first run (`supports`).** The model took "still trying to broaden" as a difference. Likely cause: the v2 rule "when unsure choose context" plus "same numbers, same dates". |
+| Netanyahu resigned on Sunday (not in the page) | Passage 1 still `refutes`; passage 2: quote recovered as whole passage (the 5.4.1 recovery worked), stance `context`; 144 s. | The v2 prompt did NOT change the false-looking refute. **Correction of my earlier reading:** that refute is arguable, not clearly wrong: the page implies Netanyahu is still in office (it is about replacing him) but never says he did not resign. A single secondary refuting passage cannot create `contradicted` by itself under the decision table, but the label quality matters. |
+
+Honest conclusion: two runs per prompt, a non-deterministic 4B model: v2 made a clear supports weaker and did not fix the ambiguous case. **Do not keep tuning prompts on single runs.** Step 5.5b adds the tool to compare prompt versions properly.
+
+**Step 5.5b:** `python -m meridian.cli.eval_stance evaluation/stance_gold/seed_hindu_2026-12-07.jsonl --versions 1 2 --repeats 3` runs the stance step of A05 on each labelled (claim, passage) case, several repeats per case and per `evidence_stance` version, and prints: runs matching the label, false supports, false refutes, missed supports and refutes, cases whose answer changed between repeats, false supports remaining after the code guards, and each case's tally. It refuses the `test` split unless `--allow-test`. The seed set has 12 cases (real passages printed by the project's own runs from the Hindu/AFP article captured 2026-12-07; claims written for the test; labels proposed by the assistant by literal reading, owner review pending; `hindu-11` is deliberately ambiguous). Cost: 12 cases x 3 repeats x 2 versions = 72 model calls, roughly 20 to 35 minutes on the owner's CPU (stance only; no context check). `try_search --tavily-topic {general,news}` added.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -261,7 +278,7 @@ meridian/
 │  │               extract/{__init__, types.py, config.py, errors.py, extractor.py}   (HTML/plain text to clean text)
 │  ├─ ingestion/   __init__, config.py, snapshotting.py   (fetch -> extract -> snapshot; the seam to evidence)
 │  ├─ synthesis/   __init__, assembly.py
-│  └─ cli/         __init__, try_extractor.py, try_fetch.py, try_search.py, try_snapshot.py, try_evidence.py   (manual checks; nothing may import them)
+│  └─ cli/         __init__, try_extractor.py, try_fetch.py, try_search.py, try_snapshot.py, try_evidence.py, eval_stance.py   (manual checks; nothing may import them)
 └─ tests/
    ├─ fixtures/search/synthetic_searxng_response.json   (SYNTHETIC, hand-written; not a real capture)
    (page fixtures are inline SYNTHETIC HTML strings inside the test modules)
@@ -275,7 +292,7 @@ meridian/
       ├─ agents/        test_base.py (9), test_claim_extractor.py (43), test_passage_reader.py (16),
       │                 test_reader_chunking.py (7), test_evidence_analyst.py (25), test_evidence_guards.py (22)
       ├─ tools/         test_search_tavily.py (34), (plus the files below)
-      ├─ cli/           test_try_evidence.py (5), test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
+      ├─ cli/           test_eval_stance.py (9), test_try_evidence.py (5), test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
       │                 test_try_snapshot.py (13)
       ├─ schemas/       test_schemas.py (18), test_snapshots.py (14)
       ├─ ingestion/     test_snapshotting.py (20)
@@ -291,7 +308,7 @@ meridian/
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (23)
 ```
-Totals: 1429 tests across 50 test files; 97 Python source files plus eight prompt templates and two config files, one test fixture.
+Totals: 1439 tests across 51 test files; 98 Python source files plus eight prompt templates and two config files, one test fixture.
 
 ### 4.2 Module reference
 
@@ -649,7 +666,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1429 passed
+pytest                         # expect: 1439 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -722,20 +739,22 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to unpack all files, confirm `1429 passed`, then:
-1. **Create a Tavily account and key** (tavily.com, free plan; check the current limits shown in their dashboard), set it for the current PowerShell session only: `$env:TAVILY_API_KEY = "tvly-..."` (never put it in a file or in Git), then run `python -m meridian.cli.try_search "Eisenkot minority government Netanyahu" --provider tavily` and send the full output. This is the first real call: if it fails or the results look wrong, the adapter's parsing is the first suspect.
-2. Re-run the second `try_evidence` command from section 2.12 (the "Netanyahu resigned" claim) and the first one, and send the output: does the false `refutes` now become `context`, and is the corrupted passage recovered?
+First ask the owner to unpack all files, confirm `1439 passed`, then run (Ollama and the Tavily key as before):
+1. `python -m meridian.cli.try_search "Eisenkot minority government Netanyahu" --provider tavily --tavily-topic news` and report whether the results now show `published:` dates (all of them, some, none).
+2. `python -m meridian.cli.eval_stance evaluation/stance_gold/seed_hindu_2026-12-07.jsonl --versions 1 2 --repeats 3` (20 to 35 minutes; can be run with `--repeats 2` first) and send the full output. Also ask the owner to open the JSONL file and say which labels they disagree with (especially `hindu-11` and `hindu-08`).
+
+Decision rules once the numbers arrive (do not decide before): prefer the version with fewer false supports first, then fewer false refutes, then fewer missed supports; if neither version is acceptable, write `evidence_stance@3` and compare again. Consider a larger local model or a hosted model for `evidence_stance` (config role only, no code change) if the 4B model stays unstable.
 
 Then, in small slices each shipped as a full zip with tests and no internet in the default test run:
-- **Step 5.5 Minimal A04 Research loop (privileged):** plan questions in, search (Tavily or fixtures), fetch (gateway), snapshot, read (reader), analyze (A05), Budget Governor accounting (each search costs a tool call and a credit), adaptive stopping, coverage computed by code from answered questions, leakage options from `ResultPolicy`. Keep credits in mind: 1,000 a month on the free plan.
-- Small follow-ups: retry-once on a failed quote; the extractor spacing repair if it is ever confirmed; PDF extraction; deterministic relative-date resolver; a mixed fact-plus-forecast check for claims; leftover-pronoun check; real-page gold sets for extraction and for stance (needed before any claim about quality); a Brave adapter if wanted.
+- **Step 5.5 Minimal A04 Research loop (privileged):** plan questions in, search (Tavily, fixtures or SearXNG), fetch (gateway), snapshot, read (reader), analyze (A05), Budget Governor accounting (each search costs a tool call and a Tavily credit), adaptive stopping, coverage computed by code from answered questions, leakage options from `ResultPolicy`.
+- Small follow-ups: retry-once on a failed quote; PDF extraction; deterministic relative-date resolver; fact-plus-forecast claim check; leftover-pronoun check; grow the gold sets (extraction, stance) from real snapshots with a second annotator; a Brave adapter if wanted.
 - Alternative path (blueprint Phase 2 "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph.
 
 After either, the blueprint order continues: A06 provenance, A09, A10 around the existing pure logic, persistence, the editorial plane, then evaluation.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.4 `pytest` output (expected `1429 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+1. Ask the owner for the Step 5.4 `pytest` output (expected `1439 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
    (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.
