@@ -128,3 +128,57 @@ def test_fixture_provider_without_a_file_is_reported() -> None:
         ["x", "--provider", "fixture", "--config", "does-not-exist.yaml"], out=out
     )
     assert code == 1 and "fixture_path" in out.getvalue()
+
+
+# --- Step 5.5a: the Tavily provider through the command line (fake server, SYNTHETIC payload) ---
+
+
+def test_tavily_provider_prints_results_and_never_prints_the_key(
+    monkeypatch, tmp_path: Path
+) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-SECRET-KEY-123")
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "url": "https://www.example-news.com/a",
+                        "title": "Rates rise",
+                        "content": "The bank raised rates.",
+                        "score": 0.9,
+                        "published_date": "2026-11-28",
+                    }
+                ]
+            },
+        )
+
+    out = io.StringIO()
+    code = try_search.main(
+        [
+            "northern reserve bank rate rise",
+            "--provider",
+            "tavily",
+            "--config",
+            str(tmp_path / "none.yaml"),
+        ],
+        out=out,
+        transport=httpx.MockTransport(handler),
+        clock=CLOCK,
+    )
+    text = out.getvalue()
+    assert code == 0 and "Rates rise" in text and "tavily" in text
+    assert "tvly-SECRET-KEY-123" not in text and seen[0].url.host == "api.tavily.com"
+
+
+def test_tavily_without_a_key_is_a_clear_failure(monkeypatch, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    out = io.StringIO()
+    code = try_search.main(
+        ["some query here", "--provider", "tavily", "--config", str(tmp_path / "none.yaml")],
+        out=out,
+    )
+    assert code == 1 and "search_auth" in out.getvalue() and "TAVILY_API_KEY" in out.getvalue()
