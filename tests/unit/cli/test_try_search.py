@@ -182,3 +182,28 @@ def test_tavily_without_a_key_is_a_clear_failure(monkeypatch, tmp_path: Path) ->
         out=out,
     )
     assert code == 1 and "search_auth" in out.getvalue() and "TAVILY_API_KEY" in out.getvalue()
+
+
+def test_tavily_topic_news_is_sent_when_asked(monkeypatch, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-SECRET-KEY-123")
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(__import__("json").loads(request.content))
+        return httpx.Response(200, json={"results": []})
+
+    code = try_search.main(
+        [
+            "some news query",
+            "--provider",
+            "tavily",
+            "--tavily-topic",
+            "news",
+            "--config",
+            str(tmp_path / "none.yaml"),
+        ],
+        out=io.StringIO(),
+        transport=httpx.MockTransport(handler),
+        clock=CLOCK,
+    )
+    assert code == 0 and bodies[0]["topic"] == "news"
