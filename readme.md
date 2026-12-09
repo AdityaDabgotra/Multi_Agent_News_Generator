@@ -5,7 +5,7 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 5.4 of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search, page snapshots, and the quarantined evidence reader and analyst. No database yet. Tests never need the internet or a running model.
+Steps 1 to 5.5a of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search (SearXNG, Tavily, recorded fixtures), page snapshots, and the quarantined evidence reader and analyst. No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
