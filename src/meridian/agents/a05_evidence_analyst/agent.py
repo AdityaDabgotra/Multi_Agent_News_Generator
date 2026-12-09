@@ -13,6 +13,7 @@ The model never sets a verdict label and never sees a tool.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import date
 
@@ -43,6 +44,18 @@ STANCE_PROMPT = "evidence_stance"
 CONTEXT_PROMPT = "evidence_context_check"
 DEBUG_LIMIT = 200
 MAX_EXCERPT = 600
+RECOVER_OVERLAP = 0.8  # share of the model quote's distinct words that must occur in the passage
+RECOVER_MIN_WORDS = 4
+_WORD = re.compile(r"\w+", re.UNICODE)
+
+
+def _mostly_from(quote: str, passage: str) -> bool:
+    """True if nearly all words of ``quote`` occur in ``passage`` (a corrupted copy of it)."""
+    wanted = {w.casefold() for w in _WORD.findall(quote)}
+    if len(wanted) < RECOVER_MIN_WORDS:
+        return False
+    present = {w.casefold() for w in _WORD.findall(passage)}
+    return len(wanted & present) / len(wanted) >= RECOVER_OVERLAP
 
 
 def _period(claim: Claim) -> str:
@@ -152,7 +165,20 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
             )
 
         # (1) the quote must be verbatim text of the passage; the excerpt is the document's own.
+        notes: list[str] = []
         span = locate_quote(passage_text, reply.quote) if reply.quote.strip() else None
+        if (
+            span is None
+            and _mostly_from(reply.quote, passage_text)
+            and len(passage_text) <= MAX_EXCERPT
+        ):
+            # Small models corrupt a character or two when copying (real runs: "Eisenk:" for
+            # "Eisenkot", "2:25" for "25"). The passage itself IS verbatim page text, so the whole
+            # passage becomes the excerpt; nothing the model wrote is stored.
+            span = (0, len(passage_text))
+            notes.append(
+                "the model's quote was not an exact copy; the whole passage is the excerpt"
+            )
         if span is None:
             return self._rejected(base, "quote_not_in_passage", reply, model_quote), usage
         start, end = ref.start + span[0], ref.start + span[1]
@@ -164,7 +190,6 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
             return self._rejected(base, "quote_verification_failed", reply, model_quote), usage
 
         stance: Stance = reply.stance
-        notes: list[str] = []
         checked = False
         # (3) context check for the two stances that move a verdict.
         if inp.check_context and stance in (Stance.SUPPORTS, Stance.REFUTES):
@@ -200,7 +225,13 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
                 usage = usage.plus(checked_result.usage)
                 checked = True
                 answer = checked_result.value
-                if answer.changes_meaning and answer.revised_stance is not stance:
+                if not answer.addresses_claim:
+                    notes.append(
+                        f"stance {stance.value} lowered to context: the quote does not address "
+                        "the claimed matter directly"
+                    )
+                    stance = Stance.CONTEXT
+                elif answer.changes_meaning and answer.revised_stance is not stance:
                     notes.append(
                         f"context check changed the stance from {stance.value} to "
                         f"{answer.revised_stance.value}: {' '.join(answer.reason.split())[:200]}"

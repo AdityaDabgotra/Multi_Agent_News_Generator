@@ -39,6 +39,7 @@ class StanceReply(BaseModel):
 class ContextReply(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    addresses_claim: bool = True  # absent in context_check@1 replies
     changes_meaning: bool
     reason: str = ""
     revised_stance: Stance
