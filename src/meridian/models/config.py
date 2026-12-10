@@ -23,6 +23,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -56,7 +57,24 @@ class OpenAICompatProvider(_Strict):
     base_url: str
     api_key_env: str | None = None
     json_mode: Literal["json_schema", "json_object", "off"] = "json_schema"
+    # Newer hosted models can reject `max_tokens` (they want `max_completion_tokens`) and any
+    # temperature other than their default: set these per provider; check the provider's docs.
+    max_tokens_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
+    send_temperature: bool = True
     timeout_s: float = Field(default=60.0, gt=0)
+
+    @model_validator(mode="after")
+    def _key_only_over_https(self) -> OpenAICompatProvider:
+        """An API key must never travel over plain http (except to this machine)."""
+        parts = urlsplit(self.base_url)
+        local = parts.hostname in ("localhost", "127.0.0.1", "::1")
+        if self.api_key_env and parts.scheme != "https" and not local:
+            raise ValueError("a provider with api_key_env must use an https base_url")
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("base_url must be an http(s) URL with a host")
+        if parts.username or parts.password:
+            raise ValueError("base_url must not contain credentials")
+        return self
 
 
 ProviderConfig = Annotated[OllamaProvider | OpenAICompatProvider, Field(discriminator="kind")]
@@ -166,6 +184,8 @@ def build_router(
                 provider.base_url,
                 api_key=api_key,
                 json_mode=provider.json_mode,
+                max_tokens_param=provider.max_tokens_param,
+                send_temperature=provider.send_temperature,
                 timeout_s=provider.timeout_s,
                 transport=transport,
             )

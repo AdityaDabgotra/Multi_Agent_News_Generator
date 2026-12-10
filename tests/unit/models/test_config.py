@@ -215,3 +215,66 @@ def test_default_config_disables_thinking_for_the_example_qwen3_model() -> None:
     config = load_models_config(REPO_ROOT / "config" / "models.yaml")
     provider = config.providers["local"]
     assert provider.kind == "ollama" and provider.think is False  # type: ignore[union-attr]
+
+
+# --- Step 5.5e: hosted provider options and key safety ------------------------------------------
+
+OPENAI_STYLE = """
+providers:
+  local: {kind: ollama}
+  openai:
+    kind: openai_compatible
+    base_url: "https://api.openai.com/v1"
+    api_key_env: OPENAI_KEY_TEST
+    max_tokens_param: max_completion_tokens
+    send_temperature: false
+roles:
+  r:
+    - {provider: openai, model: "some-model", family: openai}
+    - {provider: local, model: "qwen3:4b", family: qwen}
+"""
+
+
+def test_hosted_options_are_read_and_reach_the_adapter(tmp_path: Path) -> None:
+    config = load_models_config(write(tmp_path, OPENAI_STYLE))
+    provider = config.providers["openai"]
+    assert (
+        provider.max_tokens_param == "max_completion_tokens" and provider.send_temperature is False
+    )  # type: ignore[union-attr]
+    bundle = build_router(config, environ={"OPENAI_KEY_TEST": "sk-secret"})
+    adapter = bundle.adapters["openai"]
+    assert adapter._max_tokens_param == "max_completion_tokens"  # type: ignore[attr-defined]
+    assert adapter._send_temperature is False and "sk-secret" not in repr(adapter)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://api.openai.com/v1",
+        "ftp://x/v1",
+        "https://user:pw@api.openai.com/v1",
+        "api.openai.com/v1",
+    ],
+)
+def test_a_provider_with_an_api_key_must_use_plain_https_without_credentials(
+    tmp_path: Path, base_url: str
+) -> None:
+    text = OPENAI_STYLE.replace("https://api.openai.com/v1", base_url)
+    with pytest.raises(ConfigError):
+        load_models_config(write(tmp_path, text))
+
+
+def test_a_local_http_endpoint_is_allowed_even_with_a_key(tmp_path: Path) -> None:
+    text = OPENAI_STYLE.replace("https://api.openai.com/v1", "http://localhost:8000/v1")
+    assert (
+        load_models_config(write(tmp_path, text))
+        .providers["openai"]
+        .base_url.startswith("http://localhost")
+    )
+
+
+def test_an_unknown_token_parameter_name_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError):
+        load_models_config(
+            write(tmp_path, OPENAI_STYLE.replace("max_completion_tokens", "max_new_tokens"))
+        )

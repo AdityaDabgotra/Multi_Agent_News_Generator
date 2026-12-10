@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.5d | Written: 2026-12-09 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.5e | Written: 2026-12-10 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -41,6 +41,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 5.5c** fixes from the first `eval_stance` run: evaluation budget bug, errors reported separately, `evidence_stance@3` (fact checklist, stance derived by code), weekday/month guard, Tavily/RFC 2822 date handling and date diagnostics | **Built; verified in the author's sandbox (1470 tests). Owner confirmation pending; v3 never run on a real model** (section 2.15) |
 | **Step 5.5c confirmed by the owner (2026-12-09):** `pytest` 1470 passed; Tavily news search now returns a date for all 10 results; `eval_stance` ran for versions 1, 2, 3 (section 2.16) | **Done and confirmed** |
 | **Step 5.5d** evidence-based pin of the stance prompt (`@2` is the default; v3 stays selectable), diagnostics for v3 (`eval_stance --verbose`, recovery of a missing quote when a checklist exists), `try_evidence --stance-version`, three gold labels confirmed by the owner | **Built; verified in the author's sandbox (1475 tests). Owner confirmation pending; v3 still undiagnosed** (section 2.16) |
+| **Step 5.5d confirmed by the owner (2026-12-10):** `pytest` 1475 passed; `eval_stance --versions 3 --verbose` ran (section 2.17) | **Done and confirmed** |
+| **Step 5.5e** hosted-model readiness (OpenAI-compatible provider options `max_tokens_param`, `send_temperature`, https-only rule for keys, commented OpenAI example in `config/models.yaml`); decision on stance prompts after the `@3` run | **Built; verified in the author's sandbox against a fake server only (1485 tests). NEVER called against the real OpenAI API** (section 2.17) |
 | Step 5.5 research loop onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
@@ -271,6 +273,22 @@ Reading (12 cases, 2 repeats: indicative only; but the model gave the SAME answe
 - When a fact checklist exists and the model gave NO quote, the whole short passage (at most 600 characters) becomes the excerpt (note "the model gave no quote"): with the checklist as the justification, a missing quote only means no span was copied. Without a checklist, an empty quote is still rejected.
 - Not done on purpose: no rule for minority vs majority; a word-pair list would be brittle. That error needs a stronger model or a good `@3`.
 
+### 2.17 Version 3 diagnosed, the model plan, and Step 5.5e
+
+**Owner's plan (stated 2026-12-10):** for PRODUCTION the owner can buy OpenAI API credit and use a hosted model; for TESTING they will keep using local Ollama with `qwen3:4b`. Consequence: stop tuning prompts to the quirks of the 4B model; prompts and guards must work with the strongest model that will be used, and the local model is for cheap offline development and plumbing. Same-family rule to remember: judge roles (A09, A13, A14) must come from a different model family than the writer roles (A02, A10, A12): if production writers are OpenAI, the judges must not be OpenAI (the local qwen can do for tests; a second provider for production).
+
+**`eval_stance --versions 3 --repeats 1 --verbose` (12 calls, 198 s, about 16 s per call):**
+- `qwen3:4b` NEVER wrote a `quote` under `@3` (always empty), which is why every run was rejected before the Step 5.5d recovery; with the recovery all 12 produced answers.
+- 10 of 12 match the labels. Right: `hindu-01`..`-07`, `-09`, `-10`, `-12`. **`@3` is the only version that got the wrong-day (`hindu-06`) and minority/majority (`hindu-07`) cases right (`refutes`)**; `@2` missed both (`context` and a false `supports`).
+- Wrong: `hindu-08` (deputy role) and `hindu-11` (Netanyahu resigned), both answered `supports` because the model marked every fact `found` (3 of 3 for `hindu-11`): it hallucinated "found". These two are the owner-confirmed `refutes` and `context` labels.
+- By the decision rule (fewest false supports first): `@2` has 1 case with a false support (`hindu-07`, in both repeats); `@3` has 2 cases (`hindu-08`, `hindu-11`) in one repeat. Overall accuracy favours `@3` (10/12 vs 8/12 cases). With 12 cases and one repeat this is not decisive.
+
+**Decision:** keep `@2` as the pinned default (fewest false supports); keep `@3` selectable. Do NOT tune further on 12 cases or on this model. Two options for later, both cheap: (a) a conservative consensus of two prompts (supports only if `@2` and `@3` both say supports; any disagreement lowers to `context`): on the existing results it would give 0 false supports and 0 false refutes (it was NOT built, and it was derived from these same 12 cases, so it is probably over-fitted); (b) re-run the same comparison with the production hosted model, which is the comparison that matters.
+
+**Step 5.5e:** `OpenAICompatProvider` gained `max_tokens_param` (`max_tokens` default, or `max_completion_tokens`) and `send_temperature` (default true). Reason: from general knowledge of the OpenAI API (NOT verified in this session) newer OpenAI models can reject `max_tokens` and any temperature other than their default; other OpenAI-compatible servers use the classic names, so the defaults are unchanged. A provider with `api_key_env` must now use an `https` `base_url` (or localhost), without credentials in the URL, so a key can never be sent in clear text. `config/models.yaml` has a commented OpenAI example and a commented hosted fallback line for `evidence_stance`.
+
+**Before spending money (checklist for the owner and the next session):** (1) read OpenAI's current model list and pricing and put the EXACT model name in `config/models.yaml`; (2) set `$env:OPENAI_API_KEY` for the session only; (3) first run a tiny call with `python -m meridian.cli.try_extractor ping` style checks (change the role to the hosted model first) and read any error: the likely first failures are the token parameter name, `temperature`, or the `json_schema` response format (our schemas are sent as non-strict JSON Schema; OpenAI "strict" mode is not used); (4) put a hard monthly limit in the OpenAI dashboard; (5) repeat `eval_stance` with the hosted model and compare with the local table; (6) each investigation's cost is bounded by the Budget Governor profiles (calls and tokens), and `eval_stance` has its own large budget: do not run it casually on a paid model (72 calls with long prompts is small but not free).
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -351,7 +369,7 @@ meridian/
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (23)
 ```
-Totals: 1475 tests across 51 test files; 98 Python source files plus nine prompt templates and two config files, one test fixture.
+Totals: 1485 tests across 51 test files; 98 Python source files plus nine prompt templates and two config files, one test fixture.
 
 ### 4.2 Module reference
 
@@ -709,7 +727,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1475 passed
+pytest                         # expect: 1485 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -782,22 +800,20 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to unpack all files and confirm `1475 passed`, then run (Ollama running):
-1. `python -m meridian.cli.eval_stance evaluation/stance_gold/seed_hindu_2026-12-07.jsonl --versions 3 --repeats 1 --verbose` (12 calls, about 5 to 10 minutes) and send the full output: it shows what the model puts in `quote` and the checklist for each case, and whether the new recovery now yields usable answers.
-2. Optionally the same with `--versions 2 --repeats 1`, to confirm the new default behaves as in the table of section 2.16.
+First ask the owner to unpack all files and confirm `1485 passed` (no other command is needed to validate Step 5.5e; the hosted options are only exercised when a hosted provider is configured).
 
-Decision rules: if `@3` becomes usable and has fewer false supports than `@2` with similar recall, make it the pin; otherwise keep `@2`. The remaining false support (`hindu-07`) probably needs a larger model for the `evidence_stance` role (config only); ask the owner what hardware or API budget exists for a bigger model. Never decide from a single run; grow the gold set beyond 12 cases first (a second annotator, more articles, 30+ cases).
+Then build **Step 5.5, the first end-to-end research loop**, in a bounded slice: (the agents layer may not import tools or ingestion, so the loop takes its search and fetch capabilities as injected ports)
+- `agents/a04_research/`: ports (`SearchPort`, `FetchSnapshotPort` with small dataclasses of its own), `ResearchInput` (claim, max rounds, max pages, `date_to`, domain exclusions), `ResearchAgent` that: builds queries deterministically from the claim (no model in this slice), searches, picks result URLs by CODE (dedupe, domain diversity, cut-off, already fetched), fetches and snapshots through the port, runs the reader (A04 reader) and the analyst (A05) with the pinned stance prompt, collects `Evidence` plus a per-domain table, and stops by CODE (enough independent domains with a supporting or refuting stance, no new results, budget). Budget Governor accounting for each search and fetch (tool calls).
+- Wiring (outside agents): `cli/try_research.py` with the Tavily provider and the Fetch Gateway; prints the table (domain, date, stance, quote) and the cost (Tavily credits = number of searches). A fake-ports test suite; no network in tests.
+- Later slices: LLM-written queries (privileged prompt `research_queries`), refutation-seeking rounds (A09), origin groups via lineage, persistence.
 
-Then, in small slices each shipped as a full zip with tests and no internet in the default test run:
-- **Step 5.5 Minimal A04 Research loop (privileged):** plan questions in, search (Tavily, fixtures or SearXNG), fetch (gateway), snapshot, read (reader), analyze (A05), Budget Governor accounting (each search costs a tool call and a Tavily credit), adaptive stopping, coverage computed by code from answered questions, leakage options from `ResultPolicy`. Tavily `news` topic returns dates, so date cut-offs work.
-- Small follow-ups: retry-once on a failed quote; PDF extraction; deterministic relative-date resolver; fact-plus-forecast claim check; leftover-pronoun check; a Brave adapter if wanted.
-- Alternative path (blueprint Phase 2 "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph.
+Parallel small follow-ups: retry-once on a failed quote; PDF extraction; relative-date resolver; fact-plus-forecast check; grow the gold set (30+ cases, second annotator); a Brave adapter if ever wanted; the consensus option of section 2.17 only if the hosted-model comparison still shows false supports.
 
-After either, the blueprint order continues: A06 provenance, A09, A10 around the existing pure logic, persistence, the editorial plane, then evaluation.
+After the loop, the blueprint order continues: A06 provenance, A09, A10 around the existing pure logic, persistence, the editorial plane, then evaluation.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.4 `pytest` output (expected `1475 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+1. Ask the owner for the Step 5.4 `pytest` output (expected `1485 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
    (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.

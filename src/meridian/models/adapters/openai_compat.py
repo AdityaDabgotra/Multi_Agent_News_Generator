@@ -22,6 +22,7 @@ from meridian.models.errors import ProviderUnavailable
 from meridian.models.types import CompletionRequest, RawCompletion
 
 JsonMode = Literal["json_schema", "json_object", "off"]
+MaxTokensParam = Literal["max_tokens", "max_completion_tokens"]
 
 
 class OpenAICompatibleAdapter:
@@ -31,12 +32,16 @@ class OpenAICompatibleAdapter:
         *,
         api_key: str | None = None,
         json_mode: JsonMode = "json_schema",
+        max_tokens_param: MaxTokensParam = "max_tokens",
+        send_temperature: bool = True,
         timeout_s: float = 60.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base = base_url.rstrip("/")
         self._api_key = api_key
         self._json_mode = json_mode
+        self._max_tokens_param = max_tokens_param
+        self._send_temperature = send_temperature
         self._timeout_s = timeout_s
         self._client = httpx.AsyncClient(transport=transport)
 
@@ -50,10 +55,11 @@ class OpenAICompatibleAdapter:
         payload: dict[str, Any] = {
             "model": request.model_id,
             "messages": [{"role": m.role, "content": m.content} for m in request.messages],
-            "temperature": request.temperature,
-            "max_tokens": request.max_tokens,
+            self._max_tokens_param: request.max_tokens,
             "stream": False,
         }
+        if self._send_temperature:  # some hosted "reasoning" models accept only the default
+            payload["temperature"] = request.temperature
         if self._json_mode == "json_schema" and request.json_schema is not None:
             payload["response_format"] = {
                 "type": "json_schema",

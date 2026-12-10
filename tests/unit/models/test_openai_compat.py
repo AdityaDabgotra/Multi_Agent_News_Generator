@@ -181,3 +181,43 @@ def test_usage_falls_back_to_estimates() -> None:
     body = {"choices": [{"message": {"content": "abcdefgh"}}]}
     raw = call(lambda r: httpx.Response(200, json=body))
     assert raw.tokens_out == 2 and raw.tokens_in >= 1 and raw.model_id == "gpt-x"
+
+
+# --- Step 5.5e: options for hosted models that differ from the classic API --------------------
+
+
+def _body(adapter: OpenAICompatibleAdapter) -> dict[str, Any]:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json=ok_body())
+
+    adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))  # type: ignore[attr-defined]
+    asyncio.run(adapter.complete(make_request(temperature=0.2)))
+    return seen[0]
+
+
+def test_default_payload_is_unchanged() -> None:
+    body = _body(OpenAICompatibleAdapter("https://api.example.com/v1", api_key=KEY))
+    assert (
+        body["max_tokens"] == 50
+        and body["temperature"] == 0.2
+        and "max_completion_tokens" not in body
+    )
+
+
+def test_max_completion_tokens_can_replace_max_tokens() -> None:
+    body = _body(
+        OpenAICompatibleAdapter(
+            "https://api.example.com/v1", api_key=KEY, max_tokens_param="max_completion_tokens"
+        )
+    )
+    assert body["max_completion_tokens"] == 50 and "max_tokens" not in body
+
+
+def test_temperature_can_be_left_out_for_models_that_accept_only_the_default() -> None:
+    body = _body(
+        OpenAICompatibleAdapter("https://api.example.com/v1", api_key=KEY, send_temperature=False)
+    )
+    assert "temperature" not in body and body["max_tokens"] == 50
