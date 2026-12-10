@@ -563,3 +563,44 @@ def test_a_rejected_quote_still_reports_the_checklist() -> None:
     assert outcome.output is not None
     item = outcome.output.items[0]
     assert item.reason == "quote_not_in_passage" and len(item.facts) == 1
+
+
+def test_the_pinned_default_stance_prompt_is_version_2_and_can_be_overridden() -> None:
+    from meridian.agents.a05_evidence_analyst.agent import DEFAULT_STANCE_PROMPT_VERSION
+
+    assert DEFAULT_STANCE_PROMPT_VERSION == 2
+    adapter = FakeAdapter([stance("irrelevant"), stance("irrelevant"), stance("irrelevant")])
+    run(make_ctx(adapter), make_input())
+    run(make_ctx(adapter), make_input(stance_prompt_version=1))
+    run(make_ctx(adapter), make_input(stance_prompt_version=3))
+    systems = [call.messages[0].content for call in adapter.calls]
+    assert "NOT mentioning" in systems[0] and "NOT mentioning" not in systems[1]
+    assert "Step 1" in systems[2]
+
+
+def test_a_missing_quote_is_recovered_as_the_whole_passage_only_with_a_checklist() -> None:
+    with_facts = run(
+        make_ctx(
+            FakeAdapter(
+                [stance("supports", quote="", facts=checklist("found", "found")), context()]
+            )
+        ),
+        make_input(),
+    )
+    assert with_facts.output is not None
+    item = with_facts.output.items[0]
+    assert item.evidence is not None and item.evidence.excerpt == P1
+    assert "gave no quote" in item.notes[0]
+    without = run(make_ctx(FakeAdapter([stance("supports", quote="")])), make_input())
+    assert without.output is not None and without.output.items[0].reason == "quote_not_in_passage"
+
+
+def test_a_missing_quote_with_a_long_passage_is_still_rejected() -> None:
+    long_p = (
+        P1 + " " + "Further detail about the decision follows in this sentence. " * 12
+    ).strip()
+    inp = make_input(DOC.replace(P1, long_p), (long_p,))
+    outcome = run(
+        make_ctx(FakeAdapter([stance("supports", quote="", facts=checklist("found"))])), inp
+    )
+    assert outcome.output is not None and outcome.output.items[0].reason == "quote_not_in_passage"

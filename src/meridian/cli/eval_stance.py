@@ -60,6 +60,7 @@ class RunResult:
     raw: str  # the model's own stance, or "rejected"/"error"
     final: str  # after the code guards
     error: str = ""  # why the run produced no answer (budget, model, parsing)
+    detail: str = ""  # the model's quote, checklist and notes of the checks (for --verbose)
 
 
 def load_gold(path: Path) -> list[GoldCase]:
@@ -127,7 +128,7 @@ def _task(now: datetime) -> AgentTask:
 
 async def _one(
     case: GoldCase, version: int, ctx: AgentContext, now: datetime
-) -> tuple[str, str, str]:
+) -> tuple[str, str, str, str]:
     snapshot, text = build_snapshot(
         url=f"https://gold.example/{case.id}",
         final_url=f"https://gold.example/{case.id}",
@@ -150,13 +151,17 @@ async def _one(
     if outcome.output is None or not outcome.output.items:
         error = outcome.result.error
         why = f"{error.code.value}: {error.message}" if error else "no output"
-        return "error", "error", why[:200]
+        return "error", "error", why[:200], ""
     item = outcome.output.items[0]
+    detail = (
+        f"quote={item.model_quote[:100]!r} facts={[f.status for f in item.facts]} "
+        f"notes={item.notes}"
+    )
     if item.outcome == "rejected":
-        return "rejected", "rejected", item.reason or ""
+        return "rejected", "rejected", item.reason or "", detail
     raw = item.model_stance.value if item.model_stance else "error"
     final = item.final_stance.value if item.final_stance else raw
-    return raw, final, ""
+    return raw, final, "", detail
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -166,6 +171,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--versions", type=int, nargs="+", default=[1, 2], help="evidence_stance versions"
     )
     p.add_argument("--repeats", type=int, default=3)
+    p.add_argument(
+        "--verbose", action="store_true", help="show the model's quote, checklist, notes"
+    )
     p.add_argument("--split", choices=["dev", "test"], default="dev")
     p.add_argument(
         "--allow-test", action="store_true", help="needed to touch the locked test split"
@@ -198,13 +206,15 @@ async def _run(args: argparse.Namespace, cases: list[GoldCase], bundle: Any, out
     for version in args.versions:
         for repeat in range(1, args.repeats + 1):
             for case in cases:
-                raw, final, error = await _one(case, version, ctx, datetime.now(UTC))
-                results.append(RunResult(case.id, version, repeat, raw, final, error))
+                raw, final, error, detail = await _one(case, version, ctx, datetime.now(UTC))
+                results.append(RunResult(case.id, version, repeat, raw, final, error, detail))
                 _print(
                     out,
                     f"  @{version} run {repeat} {case.id}: expected={case.expected.value} got={raw}"
                     + (f" ({error})" if error else ""),
                 )
+                if args.verbose and detail:
+                    _print(out, f"        {detail}")
     for version in args.versions:
         s = summarize(cases, results, version)
         _print(

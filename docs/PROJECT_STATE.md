@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.5c | Written: 2026-12-09 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.5d | Written: 2026-12-09 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -39,6 +39,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 5.5b** stance evaluation tool `eval_stance` + a 12-case seed gold set (labels NOT yet reviewed by the owner), `--tavily-topic` option for `try_search` | **Done; confirmed by the owner's run (next row)** (section 2.14) |
 | **Step 5.5b confirmed by the owner (2026-12-09):** `pytest` 1439 passed; `eval_stance` ran (and exposed two problems, section 2.15) | **Done and confirmed** |
 | **Step 5.5c** fixes from the first `eval_stance` run: evaluation budget bug, errors reported separately, `evidence_stance@3` (fact checklist, stance derived by code), weekday/month guard, Tavily/RFC 2822 date handling and date diagnostics | **Built; verified in the author's sandbox (1470 tests). Owner confirmation pending; v3 never run on a real model** (section 2.15) |
+| **Step 5.5c confirmed by the owner (2026-12-09):** `pytest` 1470 passed; Tavily news search now returns a date for all 10 results; `eval_stance` ran for versions 1, 2, 3 (section 2.16) | **Done and confirmed** |
+| **Step 5.5d** evidence-based pin of the stance prompt (`@2` is the default; v3 stays selectable), diagnostics for v3 (`eval_stance --verbose`, recovery of a missing quote when a checklist exists), `try_evidence --stance-version`, three gold labels confirmed by the owner | **Built; verified in the author's sandbox (1475 tests). Owner confirmation pending; v3 still undiagnosed** (section 2.16) |
 | Step 5.5 research loop onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
@@ -245,6 +247,30 @@ Honest conclusion: two runs per prompt, a non-deterministic 4B model: v2 made a 
 - Tests: 1470 total, 11 more deliberate bugs injected, all caught.
 Honest uncertainty: whether v3 beats v1 and v2 is unknown until `eval_stance` is run with all three versions; it may also be slower (longer output) or worse at recall.
 
+### 2.16 The first complete `eval_stance` comparison (2026-12-09) and Step 5.5d
+
+**Tavily dates:** with `--tavily-topic news` and the RFC 2822 parser every one of the 10 results now has a `published:` date (2026-08-23 to 2026-12-07). Confirmed: the cause was the date format. `general` topic still returns no dates (earlier run).
+
+**Labels:** the owner confirmed that `hindu-08` (refutes), `hindu-09` (context) and `hindu-11` (context) are right; the other nine are still only the assistant's literal reading (the owner did not object, but did not review them one by one).
+
+**`eval_stance`, `qwen3:4b`, 12 cases x 2 repeats x 3 versions, 1606 s, no budget errors:**
+
+| Version | Answered runs matching the label | False supports | False refutes | Missed supports | Missed refutes | Unstable cases |
+|---|---|---|---|---|---|---|
+| `@1` | 14 / 24 | 8 | 2 | 0 | 6 | 0 / 12 |
+| `@2` | 16 / 24 | 2 | 0 | 0 | 6 | 0 / 12 |
+| `@3` | 4 / 24 answered; 20 runs rejected | 0 | 0 | 10 | 6 | 0 / 12 |
+
+Reading (12 cases, 2 repeats: indicative only; but the model gave the SAME answer on both repeats for every case, so repeats add little):
+- `@2` is clearly better than `@1` on the dangerous errors: false supports 8 -> 2, false refutes 2 -> 0. Its remaining errors: `hindu-07` (minority vs majority) answered `supports` twice (a false support); `hindu-06` (wrong day) and `hindu-08` answered `context` (safe misses; the label is `refutes`); `hindu-10` (unrelated) answered `context` instead of `irrelevant` (harmless). `@1` answered `supports` for `hindu-06`..`hindu-09` and `refutes` for `hindu-11`.
+- `@3` is BROKEN as run: every case except the two irrelevant ones was rejected `quote_not_in_passage`, so no stance was usable. The cause is not yet known: either the model returned an empty or non-verbatim `quote` (likely, because the long checklist prompt pushes the quote field out of its attention) or something else. `eval_stance` did not print the quote, so this could not be told from the output.
+
+**Step 5.5d:**
+- The default stance prompt is now PINNED to `@2` (`DEFAULT_STANCE_PROMPT_VERSION` in `agents/a05_evidence_analyst/agent.py`) because the registry would otherwise pick the newest (`@3`). `@1` and `@3` stay selectable (`stance_prompt_version`, `try_evidence --stance-version N`, `eval_stance --versions`). Change the pin only after a new comparison.
+- `eval_stance --verbose` prints, for every run, the model's quote (clipped), the checklist statuses and the notes of the checks, so the `@3` failure can be seen.
+- When a fact checklist exists and the model gave NO quote, the whole short passage (at most 600 characters) becomes the excerpt (note "the model gave no quote"): with the checklist as the justification, a missing quote only means no span was copied. Without a checklist, an empty quote is still rejected.
+- Not done on purpose: no rule for minority vs majority; a word-pair list would be brittle. That error needs a stronger model or a good `@3`.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -325,7 +351,7 @@ meridian/
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (23)
 ```
-Totals: 1470 tests across 51 test files; 98 Python source files plus nine prompt templates and two config files, one test fixture.
+Totals: 1475 tests across 51 test files; 98 Python source files plus nine prompt templates and two config files, one test fixture.
 
 ### 4.2 Module reference
 
@@ -683,7 +709,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1470 passed
+pytest                         # expect: 1475 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -756,22 +782,22 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to unpack all files, confirm `1470 passed`, then run (Ollama and the Tavily key as before):
-1. `python -m meridian.cli.try_search "Eisenkot minority government Netanyahu" --provider tavily --tavily-topic news`: read the NEW warning lines (how many results had no date, or an unreadable sample). If dates are still missing, consider another Tavily option or a Brave adapter, or take publication dates from the fetched page instead (the snapshot already has `published_at`).
-2. `python -m meridian.cli.eval_stance evaluation/stance_gold/seed_hindu_2026-12-07.jsonl --versions 1 2 3 --repeats 2` (about 72 calls, 25 to 35 minutes) and send the full output. Also ask the owner to review the labels in the JSONL file (especially `hindu-08`, `hindu-09`, `hindu-11`).
+First ask the owner to unpack all files and confirm `1475 passed`, then run (Ollama running):
+1. `python -m meridian.cli.eval_stance evaluation/stance_gold/seed_hindu_2026-12-07.jsonl --versions 3 --repeats 1 --verbose` (12 calls, about 5 to 10 minutes) and send the full output: it shows what the model puts in `quote` and the checklist for each case, and whether the new recovery now yields usable answers.
+2. Optionally the same with `--versions 2 --repeats 1`, to confirm the new default behaves as in the table of section 2.16.
 
-Decision rules (do not decide before the numbers): prefer the version with the fewest false supports, then false refutes, then missed supports and stability. If v3 helps, keep it as the default and grow the gold set; if none is acceptable, change the model role (a larger local model or a hosted one: config only) before writing more prompts. Never judge a prompt by a single run.
+Decision rules: if `@3` becomes usable and has fewer false supports than `@2` with similar recall, make it the pin; otherwise keep `@2`. The remaining false support (`hindu-07`) probably needs a larger model for the `evidence_stance` role (config only); ask the owner what hardware or API budget exists for a bigger model. Never decide from a single run; grow the gold set beyond 12 cases first (a second annotator, more articles, 30+ cases).
 
 Then, in small slices each shipped as a full zip with tests and no internet in the default test run:
-- **Step 5.5 Minimal A04 Research loop (privileged):** plan questions in, search (Tavily, fixtures or SearXNG), fetch (gateway), snapshot, read (reader), analyze (A05), Budget Governor accounting (each search costs a tool call and a Tavily credit), adaptive stopping, coverage computed by code from answered questions, leakage options from `ResultPolicy`.
-- Small follow-ups: retry-once on a failed quote; PDF extraction; deterministic relative-date resolver; fact-plus-forecast claim check; leftover-pronoun check; grow the gold sets with a second annotator; a Brave adapter if wanted.
+- **Step 5.5 Minimal A04 Research loop (privileged):** plan questions in, search (Tavily, fixtures or SearXNG), fetch (gateway), snapshot, read (reader), analyze (A05), Budget Governor accounting (each search costs a tool call and a Tavily credit), adaptive stopping, coverage computed by code from answered questions, leakage options from `ResultPolicy`. Tavily `news` topic returns dates, so date cut-offs work.
+- Small follow-ups: retry-once on a failed quote; PDF extraction; deterministic relative-date resolver; fact-plus-forecast claim check; leftover-pronoun check; a Brave adapter if wanted.
 - Alternative path (blueprint Phase 2 "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph.
 
 After either, the blueprint order continues: A06 provenance, A09, A10 around the existing pure logic, persistence, the editorial plane, then evaluation.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.4 `pytest` output (expected `1470 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+1. Ask the owner for the Step 5.4 `pytest` output (expected `1475 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
    (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.

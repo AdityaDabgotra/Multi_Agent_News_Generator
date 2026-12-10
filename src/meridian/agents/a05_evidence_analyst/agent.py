@@ -42,6 +42,9 @@ from meridian.schemas import (
 )
 
 STANCE_PROMPT = "evidence_stance"
+# Pinned on evidence (eval_stance, 2026-12-09, qwen3:4b, 12 cases x 2 repeats): @2 had 2 false
+# supports, @1 had 8; @3 is still being diagnosed. Change only after a new comparison.
+DEFAULT_STANCE_PROMPT_VERSION = 2
 CONTEXT_PROMPT = "evidence_context_check"
 DEBUG_LIMIT = 200
 MAX_EXCERPT = 600
@@ -134,7 +137,7 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
 
         rendered = ctx.prompts.render(
             STANCE_PROMPT,
-            version=inp.stance_prompt_version,
+            version=inp.stance_prompt_version or DEFAULT_STANCE_PROMPT_VERSION,
             claim=data_text(inp.claim.text),
             period=_period(inp.claim),
             passage=passage_text,
@@ -187,11 +190,13 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
 
         # (1) the quote must be verbatim text of the passage; the excerpt is the document's own.
         span = locate_quote(passage_text, reply.quote) if reply.quote.strip() else None
-        if (
-            span is None
-            and _mostly_from(reply.quote, passage_text)
-            and len(passage_text) <= MAX_EXCERPT
-        ):
+        short = len(passage_text) <= MAX_EXCERPT
+        if span is None and short and not reply.quote.strip() and facts:
+            # evidence_stance@3 justifies its stance with the fact checklist; a missing quote then
+            # only means the model did not copy a span. The passage is verbatim page text.
+            span = (0, len(passage_text))
+            notes.append("the model gave no quote; the whole passage is the excerpt")
+        elif span is None and short and _mostly_from(reply.quote, passage_text):
             # Small models corrupt a character or two when copying (real runs: "Eisenk:" for
             # "Eisenkot", "2:25" for "25"). The passage itself IS verbatim page text, so the whole
             # passage becomes the excerpt; nothing the model wrote is stored.

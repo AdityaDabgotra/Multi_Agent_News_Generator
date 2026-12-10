@@ -162,3 +162,17 @@ def test_a_bad_claim_or_unknown_snapshot_is_an_input_problem(tmp_path: Path) -> 
         serve([]),
     )
     assert code == 2 and "Snapshot problem" in text
+
+
+def test_stance_version_can_be_chosen_on_the_command_line(tmp_path: Path) -> None:
+    config, snapshot_id = setup(tmp_path)
+    systems: list[str] = []
+    replies = [json.dumps({"passages": [P1]}), json.dumps({"stance": "irrelevant"})]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        systems.append(body["messages"][0]["content"])
+        return httpx.Response(200, json=reply(replies.pop(0)))
+
+    code, _ = run(args(tmp_path, config, snapshot_id, "--stance-version", "3"), handler)
+    assert code == 0 and "Step 1" in systems[1]

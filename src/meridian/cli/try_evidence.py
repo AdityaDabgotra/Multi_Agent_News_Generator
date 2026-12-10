@@ -66,6 +66,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--max-passages", type=int, default=3)
     p.add_argument("--no-context-check", action="store_true")
+    p.add_argument(
+        "--stance-version", type=int, help="evidence_stance prompt version (default: pinned)"
+    )
     p.add_argument("--store-dir", help="snapshot directory (default from config/tools.yaml)")
     p.add_argument("--no-robots", action="store_true")
     p.add_argument("--config", default="config/models.yaml", help="models config")
@@ -186,6 +189,7 @@ async def _run(args: argparse.Namespace, bundle: Any, out: TextIO) -> int:
         or (snapshot.final_url.split("/")[2] if "//" in snapshot.final_url else "unknown"),
         source_type=SourceType(args.source_type),
         check_context=not args.no_context_check,
+        stance_prompt_version=args.stance_version,
     )
     judged = await EvidenceAnalystAgent().execute(
         _task("A05", EvidenceAnalystAgent.agent_version, "evidence_stance", now), analysis_in, ctx

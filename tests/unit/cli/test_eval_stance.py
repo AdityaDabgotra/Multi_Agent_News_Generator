@@ -69,7 +69,7 @@ def run(argv: list[str], handler: Any) -> tuple[int, str]:
     return main(argv, transport=httpx.MockTransport(handler), out=out), out.getvalue()
 
 
-def test_the_shipped_seed_gold_set_loads_and_is_labelled_as_unreviewed() -> None:
+def test_the_shipped_seed_gold_set_loads_and_records_who_reviewed_which_label() -> None:
     cases = load_gold(Path("evaluation/stance_gold/seed_hindu_2026-12-07.jsonl"))
     assert len(cases) == 12 and len({c.id for c in cases}) == 12
     assert {c.expected for c in cases} == {
@@ -78,7 +78,10 @@ def test_the_shipped_seed_gold_set_loads_and_is_labelled_as_unreviewed() -> None
         Stance.CONTEXT,
         Stance.IRRELEVANT,
     }
-    assert all("owner to review" in c.labelled_by and c.split == "dev" for c in cases)
+    assert all(c.split == "dev" for c in cases)
+    confirmed = {c.id for c in cases if "owner confirmed" in c.labelled_by}
+    assert confirmed == {"hindu-08", "hindu-09", "hindu-11"}
+    assert all("owner to review" in c.labelled_by for c in cases if c.id not in confirmed)
 
 
 def test_summarize_counts_each_kind_of_error() -> None:
@@ -264,3 +267,33 @@ def test_many_calls_do_not_exhaust_a_budget(tmp_path: Path) -> None:
         ),
     )
     assert code == 0 and "WITHOUT an answer" not in text and "100 model calls" in text
+
+
+def test_verbose_shows_the_quote_checklist_and_notes_of_each_run(tmp_path: Path) -> None:
+    config = tmp_path / "models.yaml"
+    config.write_text(CONFIG, encoding="utf-8")
+    gold = write_gold(tmp_path, [case("c1", "supports")])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        reply = json.dumps(
+            {
+                "stance": "supports",
+                "quote": "words that are not in the passage at all",
+                "directness": "indirect",
+                "facts": [{"fact": "f", "status": "found"}],
+            }
+        )
+        return httpx.Response(
+            200, json={"model": "m", "message": {"role": "assistant", "content": reply}}
+        )
+
+    code, quiet = run([gold, "--versions", "3", "--repeats", "1", "--config", str(config)], handler)
+    code2, loud = run(
+        [gold, "--versions", "3", "--repeats", "1", "--verbose", "--config", str(config)], handler
+    )
+    assert code == code2 == 0 and "quote=" not in quiet
+    assert (
+        "got=rejected (quote_not_in_passage)" in loud
+        and "quote='words that are not" in loud
+        and "facts=['found']" in loud
+    )
