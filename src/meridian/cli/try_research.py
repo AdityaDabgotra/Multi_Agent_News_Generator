@@ -1,0 +1,331 @@
+# ruff: noqa: E501
+"""Run the first end-to-end research loop by hand: claim -> search -> fetch -> read -> judge.
+
+python -m meridian.cli.try_research --claim "The bank raised rates by 25 basis points on Tuesday."
+    [--provider tavily --tavily-topic news] [--max-pages 5] [--min-sites 3] [--date-to 2026-12-01]
+
+Needs a running local model (roles reader_extract, evidence_stance, evidence_context in
+config/models.yaml) and, for --provider tavily, TAVILY_API_KEY in the environment. Every search costs
+one Tavily credit; every page is fetched through the Fetch Gateway and stored as a snapshot. The
+output is a table of what each site says about the claim. It is NOT a verdict: a verdict needs
+independent origin analysis and the decision table (later steps). Sites are counted by host name.
+
+Exit codes: 0 finished (also when it stopped early: read the stop reason), 1 failure, 2 input or config.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+import time
+from collections.abc import Mapping, Sequence
+from datetime import date
+from pathlib import Path
+from typing import Any, TextIO
+
+from meridian.agents import AgentContext
+from meridian.agents.a04_reader import PROMPTS_DIR as READER_PROMPTS
+from meridian.agents.a04_research import (
+    FetchedDocument,
+    FetchFailed,
+    FetchPort,
+    ResearchAgent,
+    ResearchInput,
+    SearchFailed,
+    SearchItem,
+    SearchPort,
+)
+from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
+from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, uuid7
+from meridian.core.errors import ConfigError
+from meridian.evidence import FileSnapshotStore, SnapshotError
+from meridian.ingestion import SnapshotsConfig, fetch_and_snapshot, load_snapshots_config
+from meridian.models import build_router, load_models_config
+from meridian.prompting import PromptRegistry
+from meridian.schemas import AgentTask, BudgetSlice, Claim, ClaimType, Impact
+from meridian.tools.extract import ExtractionError, load_extract_config
+from meridian.tools.fetch_gateway import FetchConfig, FetchError, FetchGateway, load_fetch_config
+from meridian.tools.search import (
+    SearchConfig,
+    SearchError,
+    SearchQuery,
+    build_provider,
+    load_search_config,
+)
+
+ROLES = ("reader_extract", "evidence_stance", "evidence_context")
+
+
+def _print(out: TextIO, text: str = "") -> None:
+    out.write(text + "\n")
+
+
+class SearchProviderPort:
+    """Adapts a ``tools.search`` provider to the loop's ``SearchPort``."""
+
+    def __init__(self, provider: Any) -> None:
+        self._provider = provider
+
+    async def search(
+        self, query: str, *, max_results: int, date_to: date | None
+    ) -> list[SearchItem]:
+        try:
+            response = await self._provider.search(
+                SearchQuery(text=query[:300], max_results=max_results, date_to=date_to)
+            )
+        except SearchError as exc:
+            raise SearchFailed(exc.code, exc.detail, retryable=exc.retryable) from exc
+        return [
+            SearchItem(url=h.url, title=h.title, snippet=h.snippet, published_at=h.published_at)
+            for h in response.hits
+        ]
+
+
+class GatewayFetchPort:
+    """Fetch through the Fetch Gateway, store a snapshot, return its checked text."""
+
+    def __init__(
+        self, gateway: FetchGateway, store: FileSnapshotStore, extract_config: Any
+    ) -> None:
+        self._gateway = gateway
+        self._store = store
+        self._extract_config = extract_config
+
+    async def fetch(self, url: str) -> FetchedDocument:
+        try:
+            outcome = await fetch_and_snapshot(
+                self._gateway,
+                url,
+                self._store,
+                extract_config=self._extract_config,
+                store_raw=False,
+            )
+            text = self._store.get_text(outcome.snapshot.snapshot_id)
+        except FetchError as exc:
+            raise FetchFailed(str(exc.code), str(exc.detail)[:200]) from exc
+        except ExtractionError as exc:
+            raise FetchFailed(str(exc.code), str(exc.detail)[:200]) from exc
+        except (SnapshotError, ValueError) as exc:
+            raise FetchFailed("snapshot_error", str(exc)[:200]) from exc
+        return FetchedDocument(snapshot=outcome.snapshot, text=text)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="try_research", description=__doc__.split("\n")[0])
+    p.add_argument("--claim", required=True, help="the claim to research (10 to 600 characters)")
+    p.add_argument("--provider", choices=["searxng", "tavily", "fixture"], help="search provider")
+    p.add_argument("--tavily-topic", choices=["general", "news"])
+    p.add_argument("--max-rounds", type=int, default=3, help="search queries to run (1 to 5)")
+    p.add_argument("--max-pages", type=int, default=5, help="pages to read in total (1 to 30)")
+    p.add_argument(
+        "--min-sites", type=int, default=3, help="stop when this many sites support or refute"
+    )
+    p.add_argument("--date-to", help="YYYY-MM-DD: ignore anything published after this day")
+    p.add_argument("--exclude-fact-check", action="store_true")
+    p.add_argument("--no-context-check", action="store_true")
+    p.add_argument("--stance-version", type=int)
+    p.add_argument("--max-llm-calls", type=int, default=200)
+    p.add_argument("--store-dir")
+    p.add_argument("--no-robots", action="store_true")
+    p.add_argument("--config", default="config/models.yaml", help="models config")
+    p.add_argument("--tools-config", default="config/tools.yaml")
+    p.add_argument("--verbose", action="store_true")
+    return p
+
+
+def _search_config(args: argparse.Namespace) -> SearchConfig:
+    path = Path(args.tools_config)
+    base = load_search_config(path) if path.exists() else SearchConfig()
+    updates: dict[str, Any] = {}
+    if args.provider:
+        updates["provider"] = args.provider
+    if args.tavily_topic:
+        updates["tavily_topic"] = args.tavily_topic
+    return SearchConfig.model_validate({**base.model_dump(), **updates}) if updates else base
+
+
+def _report(out: TextIO, result: Any, output: Any, verbose: bool, wall: float) -> None:
+    for q in output.queries:
+        extra = f", left out: {q.left_out}" if q.left_out else ""
+        err = f"  ERROR {q.error}" if q.error else ""
+        _print(
+            out,
+            f"Round {q.round}: {q.query!r} -> {q.results} results, {q.selected} selected{extra}{err}",
+        )
+    _print(out)
+    for d in output.documents:
+        info = f" ({d.detail})" if d.detail else ""
+        _print(out, f"  [{d.status}] {d.domain}  {d.url}{info}")
+    _print(out, "\nWhat each site says (by host name):")
+    by_domain: dict[str, list[Any]] = {}
+    ids = {e.evidence_id: e for e in output.evidence}
+    for d in output.documents:
+        by_domain.setdefault(d.domain, []).extend(ids[i] for i in d.evidence_ids)
+    for s in output.domains:
+        _print(out, f"  {s.domain}: supports={s.supports} refutes={s.refutes} context={s.context}")
+        for e in by_domain.get(s.domain, []):
+            when = e.published_at.date().isoformat() if e.published_at else "undated"
+            _print(
+                out,
+                f"    [{e.stance.value}] ({e.evidence_type.value}, {e.directness.value}, {when}) {e.excerpt[:200]!r}",
+            )
+    if not output.domains:
+        _print(out, "  (no evidence found)")
+    usage = result.usage
+    _print(
+        out,
+        f"\nStopped: {output.stop_reason}. Sites supporting: {output.supporting_domains}, refuting: {output.refuting_domains}.",
+    )
+    _print(
+        out,
+        f"Searches (= Tavily credits when using Tavily): {output.searches}; pages fetched: {output.fetches}.",
+    )
+    _print(
+        out,
+        f"Model calls: {usage.llm_calls}; tokens in/out: {usage.tokens_in}/{usage.tokens_out}; models: {usage.model_ids}; wall time: {wall:.0f}s.",
+    )
+    for w in result.warnings:
+        _print(out, f"  warning: {w}")
+    _print(
+        out,
+        "Note: this is evidence per site, not a verdict. Sites may copy one source; origin analysis comes later.",
+    )
+
+
+async def _run(
+    args: argparse.Namespace,
+    bundle: Any,
+    out: TextIO,
+    search: SearchPort | None,
+    fetch: FetchPort | None,
+    environ: Mapping[str, str] | None,
+    search_transport: Any,
+) -> int:
+    clock = SystemClock()
+    claim_text = " ".join(args.claim.split())
+    if not 10 <= len(claim_text) <= 600:
+        _print(out, "The claim must be 10 to 600 characters long.")
+        return 2
+    date_to = None
+    if args.date_to:
+        try:
+            date_to = date.fromisoformat(args.date_to)
+        except ValueError:
+            _print(out, "--date-to must look like 2026-12-01.")
+            return 2
+    closers: list[Any] = []
+    try:
+        if search is None:
+            provider = build_provider(
+                _search_config(args), environ=environ, transport=search_transport
+            )
+            closers.append(provider)
+            search = SearchProviderPort(provider)
+        if fetch is None:
+            tools = Path(args.tools_config)
+            snapshots = load_snapshots_config(tools) if tools.exists() else SnapshotsConfig()
+            store = FileSnapshotStore(args.store_dir or snapshots.directory)
+            fetch_config = load_fetch_config(tools) if tools.exists() else FetchConfig()
+            if args.no_robots:
+                fetch_config = fetch_config.model_copy(update={"respect_robots": False})
+            gateway = FetchGateway(fetch_config, clock=clock)
+            await gateway.__aenter__()
+            closers.append(gateway)
+            extract_config = load_extract_config(tools) if tools.exists() else None
+            fetch = GatewayFetchPort(gateway, store, extract_config)
+        ctx = AgentContext(
+            router=bundle.router,
+            prompts=PromptRegistry(READER_PROMPTS, ANALYST_PROMPTS),
+            governor=BudgetGovernor(
+                BudgetLimits(args.max_llm_calls, 5_000_000, 60, 4, 3600),
+                name="research",
+                clock=clock,
+            ),
+            clock=clock,
+        )
+        claim = Claim(
+            claim_id=uuid7(), article_id=uuid7(), text=claim_text, original_span=(0, len(claim_text)),
+            claim_type=ClaimType.EVENT, check_worthiness=0.5, verifiable=True, impact=Impact.LOW,
+        )  # fmt: skip
+        inp = ResearchInput(
+            claim=claim, max_rounds=args.max_rounds, max_pages=args.max_pages,
+            min_decisive_domains=args.min_sites, date_to=date_to,
+            exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
+            stance_prompt_version=args.stance_version,
+        )  # fmt: skip
+        now = clock.now()
+        task = AgentTask(
+            task_id=uuid7(), investigation_id=uuid7(), agent_id="A04", agent_version=ResearchAgent.agent_version,
+            prompt_version="research", objective="manual research run",
+            budget=BudgetSlice(max_llm_calls=args.max_llm_calls, max_tokens=5_000_000, max_tool_calls=60, deadline=now, max_depth=2),
+            idempotency_key=f"manual-{uuid7()}", created_at=now,
+        )  # fmt: skip
+        _print(out, f"Claim: {claim_text}")
+        started = time.perf_counter()
+        outcome = await ResearchAgent(search, fetch).execute(task, inp, ctx)
+        if outcome.output is None:
+            err = outcome.result.error
+            _print(
+                out,
+                f"Research failed: {err.code.value if err else '?'}: {err.message if err else ''}",
+            )
+            return 1
+        _report(out, outcome.result, outcome.output, args.verbose, time.perf_counter() - started)
+        return 0
+    except SearchError as exc:
+        _print(out, f"Search problem: {exc.code}: {exc.detail}")
+        return 2
+    except (ValueError, ConfigError) as exc:
+        _print(out, f"Problem: {exc}")
+        return 2
+    finally:
+        for closer in closers:
+            if hasattr(closer, "aclose"):
+                await closer.aclose()
+            elif hasattr(closer, "__aexit__"):
+                await closer.__aexit__(None, None, None)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    transport: Any | None = None,
+    search_transport: Any | None = None,
+    environ: Mapping[str, str] | None = None,
+    out: TextIO | None = None,
+    search: SearchPort | None = None,
+    fetch: FetchPort | None = None,
+) -> int:
+    stream = out if out is not None else sys.stdout
+    if out is None and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    args = _build_parser().parse_args(argv)
+    if (
+        not 1 <= args.max_rounds <= 5
+        or not 1 <= args.max_pages <= 30
+        or not 1 <= args.min_sites <= 10
+    ):
+        _print(stream, "--max-rounds must be 1 to 5, --max-pages 1 to 30, --min-sites 1 to 10.")
+        return 2
+    try:
+        config = load_models_config(args.config)
+        missing = [r for r in ROLES if r not in config.roles]
+        if missing:
+            raise ConfigError(f"roles missing in {args.config}: {', '.join(missing)}")
+        bundle = build_router(config, environ=environ, transport=transport)
+    except ConfigError as exc:
+        _print(stream, f"Configuration problem: {exc}")
+        return 2
+
+    async def go() -> int:
+        try:
+            return await _run(args, bundle, stream, search, fetch, environ, search_transport)
+        finally:
+            await bundle.aclose()
+
+    return asyncio.run(go())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

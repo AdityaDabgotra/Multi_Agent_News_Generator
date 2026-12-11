@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.5e | Written: 2026-12-10 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.5 (research loop) | Written: 2026-12-10 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -43,7 +43,9 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 5.5d** evidence-based pin of the stance prompt (`@2` is the default; v3 stays selectable), diagnostics for v3 (`eval_stance --verbose`, recovery of a missing quote when a checklist exists), `try_evidence --stance-version`, three gold labels confirmed by the owner | **Built; verified in the author's sandbox (1475 tests). Owner confirmation pending; v3 still undiagnosed** (section 2.16) |
 | **Step 5.5d confirmed by the owner (2026-12-10):** `pytest` 1475 passed; `eval_stance --versions 3 --verbose` ran (section 2.17) | **Done and confirmed** |
 | **Step 5.5e** hosted-model readiness (OpenAI-compatible provider options `max_tokens_param`, `send_temperature`, https-only rule for keys, commented OpenAI example in `config/models.yaml`); decision on stance prompts after the `@3` run | **Built; verified in the author's sandbox against a fake server only (1485 tests). NEVER called against the real OpenAI API** (section 2.17) |
-| Step 5.5 research loop onward | Not started |
+| **Step 5.5e confirmed by the owner (2026-12-10):** `pytest` 1485 passed | **Done and confirmed** |
+| **Step 5.5 research loop** `agents/a04_research/` (ports, deterministic queries, URL selection, the loop with code-decided stopping), `cli/try_research.py` wiring Tavily and the Fetch Gateway to it | **Built; verified in the author's sandbox with fake search, fake pages and a scripted model (1549 tests). Owner confirmation pending; NEVER run live end to end** (section 2.18) |
+| Step 5.6 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
@@ -289,6 +291,22 @@ Reading (12 cases, 2 repeats: indicative only; but the model gave the SAME answe
 
 **Before spending money (checklist for the owner and the next session):** (1) read OpenAI's current model list and pricing and put the EXACT model name in `config/models.yaml`; (2) set `$env:OPENAI_API_KEY` for the session only; (3) first run a tiny call with `python -m meridian.cli.try_extractor ping` style checks (change the role to the hosted model first) and read any error: the likely first failures are the token parameter name, `temperature`, or the `json_schema` response format (our schemas are sent as non-strict JSON Schema; OpenAI "strict" mode is not used); (4) put a hard monthly limit in the OpenAI dashboard; (5) repeat `eval_stance` with the hosted model and compare with the local table; (6) each investigation's cost is bounded by the Budget Governor profiles (calls and tokens), and `eval_stance` has its own large budget: do not run it casually on a paid model (72 calls with long prompts is small but not free).
 
+### 2.18 Step 5.5: the first end-to-end research loop
+
+New: `agents/a04_research/` (the PRIVILEGED half of A04) and `cli/try_research.py`. 1549 tests, mypy strict clean on 105 files, ruff clean; 19 deliberate bugs injected into the loop, selection, queries and CLI adapter: all caught (3 survivors found at first were closed with new tests). Not run live: only fake search, fake pages and a scripted model were used.
+
+**Design.** The agents layer may not import tools or ingestion, so the loop receives two injected ports (`SearchPort`, `FetchPort`, with their own small dataclasses `SearchItem`, `FetchedDocument` and failure types `SearchFailed`, `FetchFailed`). The real adapters (`SearchProviderPort` over `tools.search`, `GatewayFetchPort` over the Fetch Gateway, `fetch_and_snapshot` and the snapshot store) are in `cli/try_research.py`. Everything that decides what happens next is CODE, no model:
+- `queries.build_queries`: one query per round: the claim itself, then its keywords (distinct words of 4+ letters that are not stop words, plus numbers, at most 8), then the keywords plus `official statement`, `denied`, `confirmed`, `report`.
+- `selection.select_urls`: rank order, drops already-seen URLs, pages beyond the per-domain cap (default 1 page per site), skipped domains (YouTube, Facebook, Instagram, TikTok, X/Twitter, Reddit, Telegram), optionally known fact-check sites (`exclude_fact_check`, for benchmark runs); records why each result was left out. `classify_source` guesses the source type from the host name only: official sites (`.gov`, `.mil`, `.int`, `.nic.in`, `.europa.eu`, `.gov.xx`, `gov.xx`) `primary_official`, a short fact-checker list `fact_check`, everything else `secondary`.
+- Per page: search-result date vs `date_to` (leakage control), fetch (a failed fetch is recorded and the loop goes on), snapshot date vs `date_to`, a minimum text length (default 400 characters, no model call for thin pages), the quarantined reader, the quarantined A05 analyst with the pinned stance prompt.
+- Stopping (all by code): `enough_domains` (default 3 sites with at least one supporting or refuting passage; sites counted by host name, NOT independence), `max_pages`, `queries_exhausted`, `search_failed` (a search error that cannot be fixed by retrying: auth, quota, bad query; retryable errors skip to the next query), `model_unavailable` (two pages in a row failed at the model), `budget_exhausted`, `deadline`, `kill_switch`. An early stop gives `status = partial`, keeps everything found and adds a warning.
+- Budget: each search and each fetch reserves one tool call in the Budget Governor and counts as spent even when it fails (`Usage.tool_calls`, equal to Tavily credits for searches when Tavily is used); the reader and A05 spend model calls through the router as before.
+- Safety: search titles and snippets are never shown to any model (test); page text goes only to the quarantined agents; source ids are one per site; the output has no label or verdict field.
+
+**CLI:** `python -m meridian.cli.try_research --claim "..." [--provider tavily --tavily-topic news] [--max-pages 5] [--min-sites 3] [--max-rounds 3] [--date-to 2026-12-01] [--exclude-fact-check] [--no-context-check] [--stance-version N]`. Prints each round (query, results, selected, why others were left out), each page with its status, per site the supports, refutes and context counts with each quote, the stop reason, searches (credits), pages, model calls and tokens. The CLI uses its own generous budget (200 model calls, 60 tool calls); change with `--max-llm-calls`. It reads the key from `TAVILY_API_KEY` and fetches through the gateway with robots.txt respected (`--no-robots` to disable for testing only).
+
+**Known limits (not hidden):** queries are generic and not written by a model, so recall depends on the search engine; no refutation-seeking round beyond the `denied` suffix; the same agency copy on three sites counts as three sites (origin analysis is the next evidence step); PDFs and script-rendered pages give little text; no persistence (snapshots are stored by the existing file store, evidence is only in memory and printed); a local 4B model makes a page cost roughly 1 to 3 minutes.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -323,7 +341,8 @@ meridian/
 │  │               config.py, adapters/{__init__, base.py, fake.py, replay.py, http_errors.py,
 │  │               ollama.py, openai_compat.py}
 │  ├─ prompting/   __init__, untrusted.py, registry.py
-│  ├─ agents/      __init__, base.py, a04_reader/{__init__, agent.py, schemas.py, chunking.py, prompts/reader_extract@1.j2},
+│  ├─ agents/      __init__, base.py, a04_research/{__init__, agent.py, schemas.py, ports.py, queries.py, selection.py},
+│  │               a04_reader/{__init__, agent.py, schemas.py, chunking.py, prompts/reader_extract@1.j2},
 │  │               a05_evidence_analyst/{__init__, agent.py, schemas.py, guards.py, prompts/{evidence_stance@1,@2, evidence_context_check@1,@2}.j2},
 │  │               a03_claim_extractor/{__init__, agent.py, schemas.py,
 │  │               impact.py, prompts/{claim_extract@1.j2, @2.j2, @3.j2}}
@@ -339,7 +358,7 @@ meridian/
 │  │               extract/{__init__, types.py, config.py, errors.py, extractor.py}   (HTML/plain text to clean text)
 │  ├─ ingestion/   __init__, config.py, snapshotting.py   (fetch -> extract -> snapshot; the seam to evidence)
 │  ├─ synthesis/   __init__, assembly.py
-│  └─ cli/         __init__, try_extractor.py, try_fetch.py, try_search.py, try_snapshot.py, try_evidence.py, eval_stance.py   (manual checks; nothing may import them)
+│  └─ cli/         __init__, try_extractor.py, try_fetch.py, try_search.py, try_snapshot.py, try_evidence.py, eval_stance.py, try_research.py   (manual checks; nothing may import them)
 └─ tests/
    ├─ fixtures/search/synthetic_searxng_response.json   (SYNTHETIC, hand-written; not a real capture)
    (page fixtures are inline SYNTHETIC HTML strings inside the test modules)
@@ -350,10 +369,10 @@ meridian/
       │                 test_router.py (28), test_http_errors.py (22), test_ollama.py (28),
       │                 test_openai_compat.py (18), test_config.py (18)
       ├─ prompting/     test_untrusted.py (7), test_registry.py (14)
-      ├─ agents/        test_base.py (9), test_claim_extractor.py (43), test_passage_reader.py (16),
+      ├─ agents/        test_research_loop.py (22), test_research_queries_selection.py (26), test_base.py (9), test_claim_extractor.py (43), test_passage_reader.py (16),
       │                 test_reader_chunking.py (7), test_evidence_analyst.py (25), test_evidence_guards.py (22)
       ├─ tools/         test_search_tavily.py (34), (plus the files below)
-      ├─ cli/           test_eval_stance.py (9), test_try_evidence.py (5), test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
+      ├─ cli/           test_try_research.py (12), test_eval_stance.py (13), test_try_evidence.py (5), test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
       │                 test_try_snapshot.py (13)
       ├─ schemas/       test_schemas.py (18), test_snapshots.py (14)
       ├─ ingestion/     test_snapshotting.py (20)
@@ -369,7 +388,7 @@ meridian/
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (23)
 ```
-Totals: 1485 tests across 51 test files; 98 Python source files plus nine prompt templates and two config files, one test fixture.
+Totals: 1549 tests across 54 test files; 105 Python source files plus nine prompt templates and two config files, one test fixture.
 
 ### 4.2 Module reference
 
@@ -727,7 +746,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1485 passed
+pytest                         # expect: 1549 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -800,20 +819,24 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to unpack all files and confirm `1485 passed` (no other command is needed to validate Step 5.5e; the hosted options are only exercised when a hosted provider is configured).
+First ask the owner to unpack all files and confirm `1549 passed`, then the first live end-to-end run (Ollama running, `TAVILY_API_KEY` set for the session):
 
-Then build **Step 5.5, the first end-to-end research loop**, in a bounded slice: (the agents layer may not import tools or ingestion, so the loop takes its search and fetch capabilities as injected ports)
-- `agents/a04_research/`: ports (`SearchPort`, `FetchSnapshotPort` with small dataclasses of its own), `ResearchInput` (claim, max rounds, max pages, `date_to`, domain exclusions), `ResearchAgent` that: builds queries deterministically from the claim (no model in this slice), searches, picks result URLs by CODE (dedupe, domain diversity, cut-off, already fetched), fetches and snapshots through the port, runs the reader (A04 reader) and the analyst (A05) with the pinned stance prompt, collects `Evidence` plus a per-domain table, and stops by CODE (enough independent domains with a supporting or refuting stance, no new results, budget). Budget Governor accounting for each search and fetch (tool calls).
-- Wiring (outside agents): `cli/try_research.py` with the Tavily provider and the Fetch Gateway; prints the table (domain, date, stance, quote) and the cost (Tavily credits = number of searches). A fake-ports test suite; no network in tests.
-- Later slices: LLM-written queries (privileged prompt `research_queries`), refutation-seeking rounds (A09), origin groups via lineage, persistence.
+`python -m meridian.cli.try_research --claim "Gadi Eisenkot told President Isaac Herzog on Sunday that he had formed a government." --provider tavily --tavily-topic news --max-pages 4 --min-sites 3`
 
-Parallel small follow-ups: retry-once on a failed quote; PDF extraction; relative-date resolver; fact-plus-forecast check; grow the gold set (30+ cases, second annotator); a Brave adapter if ever wanted; the consensus option of section 2.17 only if the hosted-model comparison still shows false supports.
+and the same with a claim that is NOT true (for example `"Benjamin Netanyahu resigned as prime minister on Sunday."`). Expect 10 to 25 minutes per run on the local model. Ask for the full output of both. Things to look for: pages that fail to fetch (robots.txt, paywalls, scripts), thin pages, how many sites reach a supporting or refuting passage, whether quotes are right, how many Tavily credits were used (one per search, at most `--max-rounds`).
 
-After the loop, the blueprint order continues: A06 provenance, A09, A10 around the existing pure logic, persistence, the editorial plane, then evaluation.
+Then, in small slices each shipped as a full zip with tests and no internet in the default test run (order of value):
+- **Step 5.6 origin analysis (A06 minimal):** group the evidence into origin groups (wire copies, quoted-from chains) with the existing pure `evidence/lineage.py`, so sites are no longer counted as independent when they copy one source; add attribution extraction later.
+- **Step 5.7 verdict path:** feed evidence and origin groups into the existing pure decision table (`verification/`), evidence strength and aggregation, and print a label with the rule id (still no model chooses a label); the justification writer (A10) comes after.
+- Research quality: LLM-written and multilingual queries with a privileged prompt, a refutation-seeking round (A09), retry-once on a failed quote, PDF extraction, relative-date resolver.
+- Production model: when the owner buys OpenAI credit, follow the checklist in section 2.17 and re-run `eval_stance` with the hosted model before trusting any stance prompt.
+- Alternative path (blueprint Phase 2 "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph (evidence, snapshots and runs move from memory and files to tables).
+
+After these, the blueprint order continues: persistence, the editorial plane (A12 writer, A13/A14/A15), the API and frontend, then evaluation.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.4 `pytest` output (expected `1485 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+1. Ask the owner for the Step 5.4 `pytest` output (expected `1549 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
    (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.

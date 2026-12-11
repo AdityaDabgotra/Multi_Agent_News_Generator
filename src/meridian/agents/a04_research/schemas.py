@@ -1,0 +1,93 @@
+"""Input and output models of the research loop."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import Field
+
+from meridian.agents.a04_research.selection import DEFAULT_SKIP_DOMAINS
+from meridian.schemas import Claim, Evidence, MeridianModel
+
+StopReason = Literal[
+    "enough_domains",
+    "max_pages",
+    "queries_exhausted",
+    "search_failed",
+    "model_unavailable",
+    "budget_exhausted",
+    "deadline",
+    "kill_switch",
+]
+DocumentStatus = Literal[
+    "analyzed",
+    "no_passages",
+    "no_evidence",
+    "fetch_failed",
+    "too_little_text",
+    "after_cutoff",
+    "model_failed",
+]
+
+
+class ResearchInput(MeridianModel):
+    claim: Claim
+    max_rounds: int = Field(default=3, ge=1, le=5)  # one search query per round
+    max_pages: int = Field(default=5, ge=1, le=30)  # pages fetched and read in total
+    pages_per_round: int = Field(default=3, ge=1, le=10)
+    results_per_query: int = Field(default=10, ge=1, le=20)
+    max_per_domain: int = Field(default=1, ge=1, le=3)
+    min_decisive_domains: int = Field(
+        default=3, ge=1, le=10
+    )  # stop when this many sites support or refute
+    max_passages_per_page: int = Field(default=2, ge=1, le=5)
+    min_text_chars: int = Field(default=400, ge=50, le=10_000)
+    date_to: date | None = None  # leakage control: nothing published after this day is read
+    skip_domains: list[str] = Field(default_factory=lambda: list(DEFAULT_SKIP_DOMAINS))
+    exclude_fact_check: bool = False
+    check_context: bool = True
+    stance_prompt_version: int | None = Field(default=None, ge=1)
+
+
+class QueryRecord(MeridianModel):
+    round: int
+    query: str
+    results: int = 0
+    selected: int = 0
+    left_out: dict[str, int] = Field(default_factory=dict)
+    error: str | None = None
+
+
+class DocumentRecord(MeridianModel):
+    url: str
+    domain: str
+    status: DocumentStatus
+    snapshot_id: UUID | None = None
+    published_at: datetime | None = None
+    text_chars: int = 0
+    passages: int = 0
+    evidence_ids: list[UUID] = Field(default_factory=list)
+    detail: str | None = None
+
+
+class DomainSummary(MeridianModel):
+    domain: str
+    pages: int = 0
+    supports: int = 0
+    refutes: int = 0
+    context: int = 0
+
+
+class ResearchOutput(MeridianModel):
+    evidence: list[Evidence] = Field(default_factory=list)
+    documents: list[DocumentRecord] = Field(default_factory=list)
+    queries: list[QueryRecord] = Field(default_factory=list)
+    domains: list[DomainSummary] = Field(default_factory=list)
+    stop_reason: StopReason
+    searches: int = 0
+    fetches: int = 0
+    supporting_domains: int = 0
+    refuting_domains: int = 0
+    decisive_domains: int = 0  # sites with at least one supporting or refuting passage

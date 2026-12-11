@@ -1,0 +1,261 @@
+# ruff: noqa: E501
+"""try_research with injected fake search/fetch ports and a simulated Ollama server. SYNTHETIC data."""
+
+import io
+import json
+import re
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from meridian.agents.a04_research import FetchedDocument, FetchFailed, SearchFailed, SearchItem
+from meridian.cli import try_research
+from meridian.cli.try_research import GatewayFetchPort, SearchProviderPort, main
+from meridian.evidence import SnapshotError, build_snapshot
+from meridian.tools.search import SearchError
+
+NOW = datetime(2026, 12, 10, tzinfo=UTC)
+CONFIG = """
+providers:
+  local: {kind: ollama, base_url: "http://localhost:11434"}
+roles:
+  reader_extract:   [{provider: local, model: "test-model", family: fam}]
+  evidence_stance:  [{provider: local, model: "test-model", family: fam}]
+  evidence_context: [{provider: local, model: "test-model", family: fam}]
+router: {retry_base_delay_s: 0, retry_jitter_s: 0, retry_max_attempts: 2, max_repairs: 1}
+"""
+KEY = "The Northern Reserve Bank raised its benchmark rate by 25 basis points on Tuesday, according to a statement from its committee."
+FILLER = "\n\n".join(
+    "The bank holds regular meetings of its monetary committee in the capital city of the country."
+    for _ in range(6)
+)
+CLAIM = "The Northern Reserve Bank raised its benchmark rate by 25 basis points on Tuesday."
+
+
+def ollama(request: httpx.Request) -> httpx.Response:
+    body = json.loads(request.content)
+    system, user = body["messages"][0]["content"], body["messages"][1]["content"]
+    match = re.search(r"<untrusted_document[^>]*>\n(.*?)\n</untrusted_document>", user, re.S)
+    doc = match.group(1) if match else ""
+    if "extract up to" in system:
+        text = json.dumps({"passages": [doc.split("\n\n")[0]]})
+    elif "You assess whether one passage" in system:
+        text = json.dumps(
+            {
+                "stance": "supports",
+                "quote": doc.split("\n\n")[0][:90],
+                "directness": "direct_secondary",
+            }
+        )
+    else:
+        text = json.dumps(
+            {
+                "addresses_claim": True,
+                "changes_meaning": False,
+                "reason": "",
+                "revised_stance": "supports",
+            }
+        )
+    return httpx.Response(
+        200,
+        json={
+            "model": "test-model",
+            "message": {"role": "assistant", "content": text},
+            "prompt_eval_count": 10,
+            "eval_count": 5,
+        },
+    )
+
+
+class Search:
+    def __init__(self, outcome: Any) -> None:
+        self.outcome = outcome
+
+    async def search(
+        self, query: str, *, max_results: int, date_to: date | None
+    ) -> list[SearchItem]:
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome  # type: ignore[no-any-return]
+
+
+class Fetch:
+    async def fetch(self, url: str) -> FetchedDocument:
+        snapshot, text = build_snapshot(
+            url=url,
+            final_url=url,
+            retrieved_at=NOW,
+            text=f"{KEY}\n\n{FILLER}",
+            extraction_method="trafilatura",
+            extraction_quality=1.0,
+            tool="test",
+        )
+        return FetchedDocument(snapshot=snapshot, text=text)
+
+
+def setup(tmp_path: Path) -> str:
+    path = tmp_path / "models.yaml"
+    path.write_text(CONFIG, encoding="utf-8")
+    return str(path)
+
+
+def run(argv: list[str], **kw: Any) -> tuple[int, str]:
+    out = io.StringIO()
+    code = main(argv, transport=httpx.MockTransport(ollama), out=out, **kw)
+    return code, out.getvalue()
+
+
+def items(*hosts: str) -> list[SearchItem]:
+    return [SearchItem(url=f"https://{h}/a", title="t", snippet="s") for h in hosts]
+
+
+def test_a_run_prints_rounds_pages_sites_and_cost(tmp_path: Path) -> None:
+    code, text = run(
+        ["--claim", CLAIM, "--config", setup(tmp_path), "--min-sites", "2"],
+        search=Search(items("alpha.example", "beta.example", "gamma.example")),
+        fetch=Fetch(),
+    )
+    assert code == 0, text
+    assert (
+        "Round 1:" in text
+        and "[analyzed] alpha.example" in text
+        and "alpha.example: supports=1" in text
+    )
+    assert "Stopped: enough_domains" in text and "Sites supporting: 2" in text
+    assert "Searches (= Tavily credits when using Tavily): 1; pages fetched: 2" in text
+    assert "not a verdict" in text and "Model calls:" in text
+
+
+def test_a_search_that_cannot_work_is_reported_not_crashed(tmp_path: Path) -> None:
+    code, text = run(
+        ["--claim", CLAIM, "--config", setup(tmp_path)],
+        search=Search(SearchFailed("search_auth", "key refused")),
+        fetch=Fetch(),
+    )
+    assert (
+        code == 0
+        and "Stopped: search_failed" in text
+        and "search_auth" in text
+        and "(no evidence found)" in text
+    )
+
+
+def test_tavily_needs_its_key_in_the_environment(tmp_path: Path) -> None:
+    code, text = run(
+        [
+            "--claim",
+            CLAIM,
+            "--config",
+            setup(tmp_path),
+            "--provider",
+            "tavily",
+            "--tools-config",
+            str(tmp_path / "none.yaml"),
+        ],
+        fetch=Fetch(),
+        environ={},
+    )
+    assert code == 2 and "search_auth" in text and "TAVILY_API_KEY" in text
+
+
+@pytest.mark.parametrize(
+    ("claim", "extra"),
+    [
+        ("short", []),
+        (CLAIM, ["--max-rounds", "9"]),
+        (CLAIM, ["--max-pages", "0"]),
+        (CLAIM, ["--min-sites", "11"]),
+        (CLAIM, ["--date-to", "tomorrow"]),
+    ],
+)
+def test_bad_inputs_are_input_problems(tmp_path: Path, claim: str, extra: list[str]) -> None:
+    code, _ = run(
+        ["--claim", claim, "--config", setup(tmp_path), *extra], search=Search([]), fetch=Fetch()
+    )
+    assert code == 2
+
+
+def test_missing_model_roles_are_a_configuration_problem(tmp_path: Path) -> None:
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        CONFIG.replace(
+            '  evidence_context: [{provider: local, model: "test-model", family: fam}]\n', ""
+        ),
+        encoding="utf-8",
+    )
+    code, text = run(["--claim", CLAIM, "--config", str(path)], search=Search([]), fetch=Fetch())
+    assert code == 2 and "evidence_context" in text
+
+
+def test_the_date_cutoff_reaches_the_search_port(tmp_path: Path) -> None:
+    seen: list[Any] = []
+
+    class Spy(Search):
+        async def search(
+            self, query: str, *, max_results: int, date_to: date | None
+        ) -> list[SearchItem]:
+            seen.append(date_to)
+            return []
+
+    code, _ = run(
+        [
+            "--claim",
+            CLAIM,
+            "--config",
+            setup(tmp_path),
+            "--date-to",
+            "2026-12-01",
+            "--max-rounds",
+            "1",
+        ],
+        search=Spy([]),
+        fetch=Fetch(),
+    )
+    assert code == 0 and seen == [date(2026, 12, 1)]
+
+
+def test_the_search_adapter_maps_hits_and_errors() -> None:
+    import asyncio
+
+    class Hit:
+        url, title, snippet = "https://a.example/x", "T", "S"
+        published_at = NOW
+
+    class Response:
+        hits = [Hit()]
+
+    class Provider:
+        def __init__(self, fail: bool) -> None:
+            self.fail = fail
+
+        async def search(self, query: Any) -> Any:
+            if self.fail:
+                raise SearchError("search_rate_limited", "slow down", retryable=True)
+            assert query.max_results == 7 and query.date_to == date(2026, 1, 2)
+            return Response()
+
+    ok = asyncio.run(
+        SearchProviderPort(Provider(False)).search("q", max_results=7, date_to=date(2026, 1, 2))
+    )
+    assert ok == [SearchItem(url="https://a.example/x", title="T", snippet="S", published_at=NOW)]
+    with pytest.raises(SearchFailed) as caught:
+        asyncio.run(SearchProviderPort(Provider(True)).search("q", max_results=7, date_to=None))
+    assert caught.value.code == "search_rate_limited" and caught.value.retryable is True
+
+
+def test_the_fetch_adapter_turns_snapshot_problems_into_fetch_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    async def boom(*args: Any, **kwargs: Any) -> Any:
+        raise SnapshotError("disk full")
+
+    monkeypatch.setattr(try_research, "fetch_and_snapshot", boom)
+    port = GatewayFetchPort(object(), object(), None)  # type: ignore[arg-type]
+    with pytest.raises(FetchFailed) as caught:
+        asyncio.run(port.fetch("https://a.example/x"))
+    assert caught.value.code == "snapshot_error" and "disk full" in caught.value.detail

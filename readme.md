@@ -5,7 +5,7 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 5.5e of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search (SearXNG, Tavily, recorded fixtures), page snapshots, and the quarantined evidence reader and analyst. No database yet. Tests never need the internet or a running model.
+Steps 1 to 5.5 (first research loop) of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search (SearXNG, Tavily, recorded fixtures), page snapshots, and the quarantined evidence reader and analyst. No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
@@ -19,7 +19,7 @@ Steps 1 to 5.5e of the build: pure logic, model router, prompt registry, claim e
 | `meridian.models` | Model router (fallback chains, retries, circuit breakers, structured-output repair loop), **Ollama and OpenAI-compatible adapters**, YAML model config, fake and record/replay adapters |
 | `meridian.prompting` | Versioned prompt templates; untrusted-text wrapping (prompt-injection defence in depth) |
 | `meridian.agents` | Agent runtime contract; A03 Claim Extractor; **A04 passage reader** and **A05 Evidence Analyst** (quarantined; quotes verified in code; guards weaken hedged, wrong-number and fake-primary evidence) |
-| `meridian.cli` | `try_extractor ping|extract`: manual live check against your own model; `try_fetch selftest|get`: manual check of the fetch gateway; `try_search`: manual check of web search; `try_snapshot`: manual check of page extraction and snapshots; `try_evidence`: manual check of the evidence reader and analyst on a real page; `eval_stance`: compare stance prompt versions on a labelled set (`evaluation/stance_gold/`) |
+| `meridian.cli` | `try_extractor ping|extract`: manual live check against your own model; `try_fetch selftest|get`: manual check of the fetch gateway; `try_search`: manual check of web search; `try_snapshot`: manual check of page extraction and snapshots; `try_evidence`: manual check of the evidence reader and analyst on a real page; `try_research`: claim to evidence table end to end (search, fetch, read, judge); `eval_stance`: compare stance prompt versions on a labelled set (`evaluation/stance_gold/`) |
 | `meridian.synthesis` | Evidence records in, verdict out (quote filter, lineage, strength, decision table) |
 
 ## Setup
