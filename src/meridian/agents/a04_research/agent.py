@@ -46,6 +46,8 @@ from meridian.schemas import Evidence, FailureCode, Stance, Usage
 
 T = TypeVar("T")
 MAX_DETAIL = 300
+CANDIDATE_POOL_FACTOR = 3  # candidates considered per wanted page (replacements for failures)
+READ_STATUSES = frozenset({"analyzed", "no_passages", "no_evidence", "model_failed"})
 MAX_CONSECUTIVE_MODEL_FAILURES = 2
 
 
@@ -68,8 +70,10 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
         reason: StopReason = "queries_exhausted"
         try:
             for number, query in enumerate(build_queries(inp.claim.text, inp.max_rounds), start=1):
-                if len(state.documents) >= inp.max_pages:
+                if state.reads() >= inp.max_pages:
                     raise _Stop("max_pages")
+                if state.fetches >= inp.fetch_limit():
+                    raise _Stop("max_fetches")
                 await self._round(number, query, inp, ctx, state)
         except _Stop as stop:
             reason = stop.reason
@@ -111,24 +115,35 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
             raise _Stop("search_failed") from exc
         state.searches += 1
         record.results = len(items)
-        room = inp.max_pages - len(state.documents)
+        # Candidates beyond the pages wanted this round are replacements for pages that cannot be
+        # fetched (robots.txt, 403, too large): only pages actually READ count toward the limits.
+        pool = min(inp.pages_per_round * CANDIDATE_POOL_FACTOR, inp.fetch_limit() - state.fetches)
         chosen, left_out = select_urls(
             items,
             seen_urls=state.seen_urls,
             domain_counts=state.domain_pages,
             max_per_domain=inp.max_per_domain,
-            limit=min(inp.pages_per_round, room),
+            limit=max(pool, 0),
             skip_domains=inp.skip_domains,
             exclude_fact_check=inp.exclude_fact_check,
         )
-        record.selected = len(chosen)
         record.left_out = dict(left_out)
+        read_before = state.reads()
         for item in chosen:
+            if state.reads() - read_before >= inp.pages_per_round or state.reads() >= inp.max_pages:
+                break
+            if state.fetches >= inp.fetch_limit():
+                raise _Stop("max_fetches")
+            record.selected += 1
             await self._read(item, inp, ctx, state)
             if state.decisive() >= inp.min_decisive_domains:
                 raise _Stop("enough_domains")
             if state.model_failures >= MAX_CONSECUTIVE_MODEL_FAILURES:
                 raise _Stop("model_unavailable")
+        if state.reads() >= inp.max_pages:
+            raise _Stop("max_pages")
+        if state.fetches >= inp.fetch_limit():
+            raise _Stop("max_fetches")
 
     async def _read(
         self, item: SearchItem, inp: ResearchInput, ctx: AgentContext, state: _State
@@ -225,6 +240,10 @@ class _State:
         self.fetches = 0
         self.model_failures = 0
 
+    def reads(self) -> int:
+        """Pages fetched AND given to the reader (failures and thin pages do not count)."""
+        return sum(1 for d in self.documents if d.status in READ_STATUSES)
+
     def source_id(self, domain: str, ctx: AgentContext) -> UUID:
         if domain not in self.sources:
             self.sources[domain] = ctx.new_id()
@@ -234,6 +253,8 @@ class _State:
         by_id = {e.evidence_id: e for e in self.evidence}
         result: dict[str, Counter[Stance]] = {}
         for doc in self.documents:
+            if doc.status not in READ_STATUSES:
+                continue
             counter = result.setdefault(doc.domain, Counter())
             for evidence_id in doc.evidence_ids:
                 counter[by_id[evidence_id].stance] += 1
@@ -245,7 +266,7 @@ class _State:
 
     def finish(self, reason: StopReason, ctx: AgentContext) -> AgentOutput[ResearchOutput]:
         stances = self._domain_stances()
-        pages = Counter(d.domain for d in self.documents)
+        pages = Counter(d.domain for d in self.documents if d.status in READ_STATUSES)
         domains = [
             DomainSummary(
                 domain=domain,
@@ -279,7 +300,7 @@ class _State:
             output=output,
             usage=usage,
             summary=(
-                f"{len(self.evidence)} evidence item(s) from {len(self.documents)} page(s) on "
+                f"{len(self.evidence)} evidence item(s) from {self.reads()} page(s) read on "
                 f"{len(pages)} site(s); {decisive} site(s) support or refute; stopped: {reason}."
             ),
             warnings=self.warnings,

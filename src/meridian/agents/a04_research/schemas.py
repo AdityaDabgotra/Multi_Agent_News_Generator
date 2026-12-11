@@ -14,6 +14,7 @@ from meridian.schemas import Claim, Evidence, MeridianModel
 StopReason = Literal[
     "enough_domains",
     "max_pages",
+    "max_fetches",
     "queries_exhausted",
     "search_failed",
     "model_unavailable",
@@ -35,7 +36,9 @@ DocumentStatus = Literal[
 class ResearchInput(MeridianModel):
     claim: Claim
     max_rounds: int = Field(default=3, ge=1, le=5)  # one search query per round
-    max_pages: int = Field(default=5, ge=1, le=30)  # pages fetched and read in total
+    max_pages: int = Field(default=5, ge=1, le=30)  # pages fetched AND read in total
+    # Fetch attempts, including pages that fail or are too thin (default: twice max_pages).
+    max_fetch_attempts: int | None = Field(default=None, ge=1, le=60)
     pages_per_round: int = Field(default=3, ge=1, le=10)
     results_per_query: int = Field(default=10, ge=1, le=20)
     max_per_domain: int = Field(default=1, ge=1, le=3)
@@ -49,6 +52,9 @@ class ResearchInput(MeridianModel):
     exclude_fact_check: bool = False
     check_context: bool = True
     stance_prompt_version: int | None = Field(default=None, ge=1)
+
+    def fetch_limit(self) -> int:
+        return self.max_fetch_attempts or min(60, 2 * self.max_pages)
 
 
 class QueryRecord(MeridianModel):

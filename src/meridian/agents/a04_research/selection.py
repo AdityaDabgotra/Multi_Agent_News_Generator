@@ -12,7 +12,7 @@ from meridian.schemas import SourceType
 # Pages that are mostly video, feeds or logins: extraction is poor and the text is not an article.
 DEFAULT_SKIP_DOMAINS = (
     "youtube.com", "youtu.be", "facebook.com", "instagram.com", "tiktok.com", "x.com",
-    "twitter.com", "reddit.com", "t.me",
+    "twitter.com", "reddit.com", "t.me", "linkedin.com",
 )  # fmt: skip
 FACT_CHECK_DOMAINS = (
     "snopes.com", "politifact.com", "factcheck.org", "fullfact.org", "factcheck.afp.com",

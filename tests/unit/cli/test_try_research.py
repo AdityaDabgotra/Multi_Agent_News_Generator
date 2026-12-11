@@ -259,3 +259,19 @@ def test_the_fetch_adapter_turns_snapshot_problems_into_fetch_failures(
     with pytest.raises(FetchFailed) as caught:
         asyncio.run(port.fetch("https://a.example/x"))
     assert caught.value.code == "snapshot_error" and "disk full" in caught.value.detail
+
+
+def test_the_fetch_attempt_limit_can_be_set_on_the_command_line(tmp_path: Path) -> None:
+    class Failing(Fetch):
+        count = 0
+
+        async def fetch(self, url: str) -> FetchedDocument:
+            Failing.count += 1
+            raise FetchFailed("http_error", "HTTP 403")
+
+    code, text = run(
+        ["--claim", CLAIM, "--config", setup(tmp_path), "--max-fetches", "2", "--max-rounds", "1"],
+        search=Search(items("a.example", "b.example", "c.example", "d.example")),
+        fetch=Failing(),
+    )
+    assert code == 0 and Failing.count == 2 and "Stopped: max_fetches" in text

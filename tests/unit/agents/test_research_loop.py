@@ -523,3 +523,137 @@ def test_the_page_limit_is_checked_before_each_search() -> None:
     ).output
     assert out is not None and out.stop_reason == "max_pages" and out.searches == 1
     assert fetch.fetched == ["https://alpha.example/a"]
+
+
+# --- Step 5.5.1: findings from the first live runs (2026-12-11) ------------------------------------
+# Pages that could not be fetched (robots.txt, 403, too large) used up the page budget: one run read
+# a single page out of four slots.
+
+
+def many(*hosts: str) -> list[SearchItem]:
+    return [hit(f"https://{h}.example/p") for h in hosts]
+
+
+def test_pages_that_cannot_be_fetched_do_not_use_up_the_page_budget() -> None:
+    ctx, _ = make_ctx()
+    pages = {
+        "https://down.example/p": FetchFailed("robots_disallowed", "robots.txt disallows"),
+        "https://big.example/p": FetchFailed("response_too_large", "5 MB"),
+        "https://thin.example/p": "Too short.",
+        "https://alpha.example/p": page(),
+        "https://beta.example/p": page(),
+        "https://gamma.example/p": page(),
+    }
+    search = FakeSearch([many("down", "big", "thin", "alpha", "beta", "gamma")])
+    fetch = FakeFetch(pages)
+    out = research(
+        search,
+        fetch,
+        ctx,
+        max_pages=2,
+        pages_per_round=2,
+        min_decisive_domains=10,
+        max_rounds=1,
+        max_fetch_attempts=20,
+    ).output
+    assert out is not None and out.stop_reason == "max_pages"
+    assert [d.status for d in out.documents] == [
+        "fetch_failed",
+        "fetch_failed",
+        "too_little_text",
+        "analyzed",
+        "analyzed",
+    ]
+    assert fetch.fetched == [
+        f"https://{h}.example/p" for h in ("down", "big", "thin", "alpha", "beta")
+    ]
+    assert out.queries[0].selected == 5 and len(out.evidence) == 2
+
+
+def test_a_failing_candidate_is_replaced_by_the_next_one_in_the_same_round() -> None:
+    ctx, _ = make_ctx()
+    pages = {
+        "https://down.example/p": FetchFailed("http_error", "HTTP 403"),
+        "https://alpha.example/p": page(),
+        "https://beta.example/p": page(),
+    }
+    out = research(
+        FakeSearch([many("down", "alpha", "beta")]),
+        FakeFetch(pages),
+        ctx,
+        pages_per_round=1,
+        min_decisive_domains=10,
+        max_rounds=1,
+    ).output
+    assert out is not None
+    assert [d.status for d in out.documents] == [
+        "fetch_failed",
+        "analyzed",
+    ]  # one page read, beta not needed
+
+
+def test_the_number_of_fetch_attempts_is_limited_too() -> None:
+    ctx, _ = make_ctx()
+    pages = {
+        f"https://{h}.example/p": FetchFailed("http_error", "HTTP 403")
+        for h in ("a", "b", "c", "d", "e")
+    }
+    search = FakeSearch([many("a", "b", "c", "d", "e")])
+    fetch = FakeFetch(pages)
+    outcome = research(search, fetch, ctx, max_pages=5, max_fetch_attempts=3, max_rounds=1)
+    out = outcome.output
+    assert (
+        out is not None
+        and out.stop_reason == "max_fetches"
+        and out.fetches == 3
+        and len(fetch.fetched) == 3
+    )
+    assert outcome.result.status == "partial" and any(
+        "max_fetches" in w for w in outcome.result.warnings
+    )
+
+
+def test_the_default_fetch_limit_is_twice_the_page_limit() -> None:
+    assert ResearchInput(claim=make_claim(), max_pages=5).fetch_limit() == 10
+    assert ResearchInput(claim=make_claim(), max_pages=30).fetch_limit() == 60
+    assert ResearchInput(claim=make_claim(), max_pages=5, max_fetch_attempts=7).fetch_limit() == 7
+
+
+def test_sites_that_could_not_be_read_are_not_listed_among_what_sites_say() -> None:
+    ctx, _ = make_ctx()
+    pages = {
+        "https://down.example/p": FetchFailed("robots_disallowed", "x"),
+        "https://alpha.example/p": page(),
+    }
+    out = research(
+        FakeSearch([many("down", "alpha")]),
+        FakeFetch(pages),
+        ctx,
+        max_rounds=1,
+        min_decisive_domains=10,
+    ).output
+    assert out is not None and [d.domain for d in out.domains] == ["alpha.example"]
+    assert [d.status for d in out.documents] == [
+        "fetch_failed",
+        "analyzed",
+    ]  # still visible as pages
+
+
+def test_professional_network_profiles_are_skipped_by_default() -> None:
+    ctx, _ = make_ctx()
+    fetch = FakeFetch(ALL_PAGES)
+    research(
+        FakeSearch(
+            [
+                [
+                    hit("https://linkedin.com/in/someone"),
+                    hit("https://www.linkedin.com/company/x"),
+                    hit("https://alpha.example/a"),
+                ]
+            ]
+        ),
+        fetch,
+        ctx,
+        max_rounds=1,
+    )
+    assert fetch.fetched == ["https://alpha.example/a"]

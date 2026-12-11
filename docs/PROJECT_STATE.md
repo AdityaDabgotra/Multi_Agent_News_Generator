@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.5 (research loop) | Written: 2026-12-10 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.5.1 | Written: 2026-12-11 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -45,6 +45,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 5.5e** hosted-model readiness (OpenAI-compatible provider options `max_tokens_param`, `send_temperature`, https-only rule for keys, commented OpenAI example in `config/models.yaml`); decision on stance prompts after the `@3` run | **Built; verified in the author's sandbox against a fake server only (1485 tests). NEVER called against the real OpenAI API** (section 2.17) |
 | **Step 5.5e confirmed by the owner (2026-12-10):** `pytest` 1485 passed | **Done and confirmed** |
 | **Step 5.5 research loop** `agents/a04_research/` (ports, deterministic queries, URL selection, the loop with code-decided stopping), `cli/try_research.py` wiring Tavily and the Fetch Gateway to it | **Built; verified in the author's sandbox with fake search, fake pages and a scripted model (1549 tests). Owner confirmation pending; NEVER run live end to end** (section 2.18) |
+| **Step 5.5 research loop confirmed by the owner (2026-12-11):** `pytest` 1549 passed; two live `try_research` runs worked end to end (section 2.19) | **Done and confirmed** |
+| **Step 5.5.1** fixes from those live runs: only pages actually READ count toward the page limit; replacement candidates; separate fetch-attempt limit (`--max-fetches`); failed sites no longer listed among "what each site says"; LinkedIn skipped | **Built; verified in the author's sandbox (1556 tests). Owner confirmation pending; not yet re-run live** (section 2.19) |
 | Step 5.6 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
@@ -307,6 +309,27 @@ New: `agents/a04_research/` (the PRIVILEGED half of A04) and `cli/try_research.p
 
 **Known limits (not hidden):** queries are generic and not written by a model, so recall depends on the search engine; no refutation-seeking round beyond the `denied` suffix; the same agency copy on three sites counts as three sites (origin analysis is the next evidence step); PDFs and script-rendered pages give little text; no persistence (snapshots are stored by the existing file store, evidence is only in memory and printed); a local 4B model makes a page cost roughly 1 to 3 minutes.
 
+### 2.19 First live `try_research` runs (2026-12-11) and Step 5.5.1
+
+Owner's runs (Tavily `news` topic, `qwen3:4b`, `--max-pages 4 --min-sites 3`):
+
+| Claim | What happened |
+|---|---|
+| True: "Gadi Eisenkot told President Isaac Herzog on Sunday that he had formed a government." | 2 searches (2 Tavily credits), 4 pages tried, 15 model calls, 455 s. Read: abc7chicago.com (2 x `supports`, correct quotes, dated 2026-12-07), pbs.org (2 x `context`: a headline "says he has formed a new government for parliament approval" and a sentence saying he gave no details; cautious), jpost.com (1 `supports`, 1 `context`). timesofisrael.com failed: HTTP 403. Stopped `max_pages` with only 2 sites supporting (3 wanted). |
+| False: "Benjamin Netanyahu resigned as prime minister on Sunday." | Round 1 returned ONE result: a LinkedIn profile (blocked by robots.txt). Round 2 found CNN (live blog, response over the 5 MiB limit), ms.now and Reuters (robots.txt disallows). Only ms.now was read: `refutes` (an article saying Eisenkot became prime minister on Thursday, ousting Netanyahu; a defensible refutation: he was voted out, not resigned) and `context`. 4 model calls, 109 s. Stopped `max_pages`. |
+
+What worked: the whole chain (Tavily with dates, Fetch Gateway with robots.txt and size limits, snapshots, reader, A05, the pinned stance prompt) ran live; the quotes are verbatim page text; failures were recorded, not crashes; dated sources; costs as expected.
+**Flaw found (mine):** pages that failed to fetch (robots.txt, 403, too large) and thin pages counted against `--max-pages`, so the second run read ONE page out of four slots and the first run was cut short of its goal.
+
+**Step 5.5.1:**
+- `--max-pages` now counts only pages that were fetched AND given to the reader (statuses `analyzed`, `no_passages`, `no_evidence`, `model_failed`). A new `max_fetch_attempts` (CLI `--max-fetches`, default twice `max-pages`, at most 60) limits attempts including failures and thin pages; reaching it ends the research with stop reason `max_fetches` (status partial).
+- Each round considers up to three times `pages_per_round` candidates: a failing candidate is replaced by the next one in the same round, and the round ends when `pages_per_round` pages were read.
+- Limits are also checked at the end of every round, so the stop reason is accurate in the last round.
+- "What each site says" lists only sites with a page that was read (failures stay visible in the page list); `DomainSummary.pages` counts read pages.
+- `linkedin.com` joined the default skipped domains (profile pages, robots.txt blocks them).
+- Not changed on purpose: the 5 MiB response limit in the Fetch Gateway (live blogs can exceed it; it can be raised in `config/tools.yaml` under the fetch settings if needed); no retry on HTTP 403 (some sites block bots; respecting that is the policy).
+- One mutant (ignoring the attempt limit when sizing the candidate pool) is equivalent in behaviour, so it was not closed with a test.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -369,10 +392,10 @@ meridian/
       │                 test_router.py (28), test_http_errors.py (22), test_ollama.py (28),
       │                 test_openai_compat.py (18), test_config.py (18)
       ├─ prompting/     test_untrusted.py (7), test_registry.py (14)
-      ├─ agents/        test_research_loop.py (22), test_research_queries_selection.py (26), test_base.py (9), test_claim_extractor.py (43), test_passage_reader.py (16),
+      ├─ agents/        test_research_loop.py (28), test_research_queries_selection.py (26), test_base.py (9), test_claim_extractor.py (43), test_passage_reader.py (16),
       │                 test_reader_chunking.py (7), test_evidence_analyst.py (25), test_evidence_guards.py (22)
       ├─ tools/         test_search_tavily.py (34), (plus the files below)
-      ├─ cli/           test_try_research.py (12), test_eval_stance.py (13), test_try_evidence.py (5), test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
+      ├─ cli/           test_try_research.py (13), test_eval_stance.py (13), test_try_evidence.py (5), test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
       │                 test_try_snapshot.py (13)
       ├─ schemas/       test_schemas.py (18), test_snapshots.py (14)
       ├─ ingestion/     test_snapshotting.py (20)
@@ -388,7 +411,7 @@ meridian/
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (23)
 ```
-Totals: 1549 tests across 54 test files; 105 Python source files plus nine prompt templates and two config files, one test fixture.
+Totals: 1556 tests across 54 test files; 105 Python source files plus nine prompt templates and two config files, one test fixture.
 
 ### 4.2 Module reference
 
@@ -746,7 +769,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1549 passed
+pytest                         # expect: 1556 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -819,7 +842,7 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to unpack all files and confirm `1549 passed`, then the first live end-to-end run (Ollama running, `TAVILY_API_KEY` set for the session):
+First ask the owner to unpack all files and confirm `1556 passed`, then re-run the two live commands below to see the fixed page budget (Ollama running, `TAVILY_API_KEY` set for the session; the first one took 455 s before):
 
 `python -m meridian.cli.try_research --claim "Gadi Eisenkot told President Isaac Herzog on Sunday that he had formed a government." --provider tavily --tavily-topic news --max-pages 4 --min-sites 3`
 
@@ -836,7 +859,7 @@ After these, the blueprint order continues: persistence, the editorial plane (A1
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.4 `pytest` output (expected `1549 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+1. Ask the owner for the Step 5.4 `pytest` output (expected `1556 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
    (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.

@@ -119,6 +119,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-rounds", type=int, default=3, help="search queries to run (1 to 5)")
     p.add_argument("--max-pages", type=int, default=5, help="pages to read in total (1 to 30)")
     p.add_argument(
+        "--max-fetches", type=int, help="fetch attempts incl. failures (default: 2 x max-pages)"
+    )
+    p.add_argument(
         "--min-sites", type=int, default=3, help="stop when this many sites support or refute"
     )
     p.add_argument("--date-to", help="YYYY-MM-DD: ignore anything published after this day")
@@ -250,7 +253,7 @@ async def _run(
         )  # fmt: skip
         inp = ResearchInput(
             claim=claim, max_rounds=args.max_rounds, max_pages=args.max_pages,
-            min_decisive_domains=args.min_sites, date_to=date_to,
+            max_fetch_attempts=args.max_fetches, min_decisive_domains=args.min_sites, date_to=date_to,
             exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
             stance_prompt_version=args.stance_version,
         )  # fmt: skip
