@@ -53,6 +53,9 @@ class ResearchInput(MeridianModel):
     stance_prompt_version: int | None = Field(default=None, ge=1)
     # Text of the article the claim came from. A page that reuses it is NOT independent evidence.
     input_text: str | None = Field(default=None, min_length=1)
+    # The refutation-seeking round (Step 7): extra budget, on sites not used before.
+    challenge_rounds: int = Field(default=2, ge=1, le=4)
+    challenge_pages: int = Field(default=3, ge=1, le=10)
 
     def fetch_limit(self) -> int:
         return self.max_fetch_attempts or min(60, 2 * self.max_pages)
@@ -65,6 +68,7 @@ class QueryRecord(MeridianModel):
     selected: int = 0
     left_out: dict[str, int] = Field(default_factory=dict)
     error: str | None = None
+    challenge: bool = False  # part of the refutation-seeking round
 
 
 class DocumentRecord(MeridianModel):
@@ -116,3 +120,6 @@ class ResearchOutput(MeridianModel):
     supporting_origins: int = 0
     refuting_origins: int = 0
     decisive_origins: int = 0  # independent origins with a supporting or refuting passage
+    challenge_pages_read: int = 0  # 0: the refutation-seeking round did not happen
+    challenge_evidence_ids: list[UUID] = Field(default_factory=list)
+    challenge_stop: StopReason | None = None

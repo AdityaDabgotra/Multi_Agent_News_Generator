@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TypeVar
 from uuid import UUID
 
@@ -22,7 +23,7 @@ from meridian.agents.a04_research.ports import (
     SearchItem,
     SearchPort,
 )
-from meridian.agents.a04_research.queries import build_queries
+from meridian.agents.a04_research.queries import build_challenge_queries, build_queries
 from meridian.agents.a04_research.schemas import (
     DocumentRecord,
     DocumentStatus,
@@ -51,6 +52,7 @@ MAX_DETAIL = 300
 CANDIDATE_POOL_FACTOR = 3  # candidates considered per wanted page (replacements for failures)
 READ_STATUSES = frozenset({"analyzed", "no_passages", "no_evidence", "model_failed"})
 MAX_CONSECUTIVE_MODEL_FAILURES = 2
+COMPLETE: tuple[StopReason, ...] = ("enough_origins", "max_pages", "queries_exhausted")
 INPUT_DOC_ID = UUID(int=0)  # stands for the input article in the lineage analysis; never a page
 
 
@@ -64,29 +66,76 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
     agent_version = "0.1.0"
     quarantined = False  # it has tools; it never reads page text with a model itself
 
-    def __init__(self, search: SearchPort, fetch: FetchPort) -> None:
+    def __init__(
+        self,
+        search: SearchPort,
+        fetch: FetchPort,
+        challenge: Callable[[ResearchOutput], bool] | None = None,
+    ) -> None:
+        """``challenge`` sees the finished research and says whether to look for counter-evidence.
+
+        It is code (the decision table), never a model. Without it there is no second round."""
         self._search = search
         self._fetch = fetch
+        self._challenge = challenge
 
     async def run(self, inp: ResearchInput, ctx: AgentContext) -> AgentOutput[ResearchOutput]:
         state = _State(inp)
-        reason: StopReason = "queries_exhausted"
-        try:
-            for number, query in enumerate(build_queries(inp.claim.text, inp.max_rounds), start=1):
-                if state.reads() >= inp.max_pages:
-                    raise _Stop("max_pages")
-                if state.fetches >= inp.fetch_limit():
-                    raise _Stop("max_fetches")
-                await self._round(number, query, inp, ctx, state)
-        except _Stop as stop:
-            reason = stop.reason
-        except KillSwitchEngaged:
-            reason = "kill_switch"
-        except DeadlineExceeded:
-            reason = "deadline"
-        except BudgetError:
-            reason = "budget_exhausted"
+        main = _Phase(
+            page_limit=inp.max_pages,
+            fetch_limit=inp.fetch_limit(),
+            enough=inp.min_decisive_origins,
+            skip_domains=inp.skip_domains,
+        )
+        reason = await self._phase(
+            build_queries(inp.claim.text, inp.max_rounds), main, inp, ctx, state
+        )
+        if self._challenge and reason in COMPLETE and self._challenge(state.output(reason)):
+            await self._challenge_round(inp, ctx, state)
         return state.finish(reason, ctx)
+
+    async def _challenge_round(self, inp: ResearchInput, ctx: AgentContext, state: _State) -> None:
+        """Same state, so copies are grouped across both rounds; only unused sites are read."""
+        phase = _Phase(
+            page_limit=state.reads() + inp.challenge_pages,
+            fetch_limit=state.fetches + 2 * inp.challenge_pages,
+            enough=None,  # read the whole allowance: the point is to keep looking
+            skip_domains=[*inp.skip_domains, *state.domain_pages],
+            challenge=True,
+        )
+        reads_before, evidence_before = state.reads(), len(state.evidence)
+        queries = build_challenge_queries(
+            inp.claim.text, inp.challenge_rounds, [q.query for q in state.queries]
+        )
+        state.model_failures = 0
+        state.challenge_stop = await self._phase(queries, phase, inp, ctx, state)
+        state.challenge_pages_read = state.reads() - reads_before
+        state.challenge_evidence_ids = [e.evidence_id for e in state.evidence[evidence_before:]]
+
+    async def _phase(
+        self,
+        queries: list[str],
+        phase: _Phase,
+        inp: ResearchInput,
+        ctx: AgentContext,
+        state: _State,
+    ) -> StopReason:
+        try:
+            for query in queries:
+                if state.reads() >= phase.page_limit:
+                    raise _Stop("max_pages")
+                if state.fetches >= phase.fetch_limit:
+                    raise _Stop("max_fetches")
+                await self._round(len(state.queries) + 1, query, phase, inp, ctx, state)
+        except _Stop as stop:
+            return stop.reason
+        except KillSwitchEngaged:
+            return "kill_switch"
+        except DeadlineExceeded:
+            return "deadline"
+        except BudgetError:
+            return "budget_exhausted"
+        return "queries_exhausted"
 
     async def _tool(self, ctx: AgentContext, make_call: Callable[[], Awaitable[T]]) -> T:
         """Run one tool call under a tool-call reservation; a failed call still counts as spent."""
@@ -98,9 +147,15 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
                 reservation.commit()
 
     async def _round(
-        self, number: int, query: str, inp: ResearchInput, ctx: AgentContext, state: _State
+        self,
+        number: int,
+        query: str,
+        phase: _Phase,
+        inp: ResearchInput,
+        ctx: AgentContext,
+        state: _State,
     ) -> None:
-        record = QueryRecord(round=number, query=query)
+        record = QueryRecord(round=number, query=query, challenge=phase.challenge)
         state.queries.append(record)
         try:
             items = await self._tool(
@@ -120,32 +175,35 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
         record.results = len(items)
         # Candidates beyond the pages wanted this round are replacements for pages that cannot be
         # fetched (robots.txt, 403, too large): only pages actually READ count toward the limits.
-        pool = min(inp.pages_per_round * CANDIDATE_POOL_FACTOR, inp.fetch_limit() - state.fetches)
+        pool = min(inp.pages_per_round * CANDIDATE_POOL_FACTOR, phase.fetch_limit - state.fetches)
         chosen, left_out = select_urls(
             items,
             seen_urls=state.seen_urls,
             domain_counts=state.domain_pages,
             max_per_domain=inp.max_per_domain,
             limit=max(pool, 0),
-            skip_domains=inp.skip_domains,
+            skip_domains=phase.skip_domains,
             exclude_fact_check=inp.exclude_fact_check,
         )
         record.left_out = dict(left_out)
         read_before = state.reads()
         for item in chosen:
-            if state.reads() - read_before >= inp.pages_per_round or state.reads() >= inp.max_pages:
+            if (
+                state.reads() - read_before >= inp.pages_per_round
+                or state.reads() >= phase.page_limit
+            ):
                 break
-            if state.fetches >= inp.fetch_limit():
+            if state.fetches >= phase.fetch_limit:
                 raise _Stop("max_fetches")
             record.selected += 1
             await self._read(item, inp, ctx, state)
-            if state.decisive() >= inp.min_decisive_origins:
+            if phase.enough is not None and state.decisive() >= phase.enough:
                 raise _Stop("enough_origins")
             if state.model_failures >= MAX_CONSECUTIVE_MODEL_FAILURES:
                 raise _Stop("model_unavailable")
-        if state.reads() >= inp.max_pages:
+        if state.reads() >= phase.page_limit:
             raise _Stop("max_pages")
-        if state.fetches >= inp.fetch_limit():
+        if state.fetches >= phase.fetch_limit:
             raise _Stop("max_fetches")
 
     async def _read(
@@ -239,6 +297,15 @@ def _input_group(lineage: LineageResult | None) -> UUID | None:
     return lineage.doc_to_group.get(INPUT_DOC_ID) if lineage else None
 
 
+@dataclass(frozen=True)
+class _Phase:
+    page_limit: int  # total pages read (both rounds) at which this round ends
+    fetch_limit: int
+    enough: int | None  # decisive origins that end the round early
+    skip_domains: list[str]
+    challenge: bool = False
+
+
 class _State:
     def __init__(self, inp: ResearchInput) -> None:
         self.inp = inp
@@ -254,6 +321,9 @@ class _State:
         self.fetches = 0
         self.model_failures = 0
         self.lineage_docs: dict[UUID, SourceDocument] = {}
+        self.challenge_pages_read = 0
+        self.challenge_evidence_ids: list[UUID] = []
+        self.challenge_stop: StopReason | None = None
 
     def reads(self) -> int:
         """Pages fetched AND given to the reader (failures and thin pages do not count)."""
@@ -344,7 +414,8 @@ class _State:
             )
         return origins, evidence
 
-    def finish(self, reason: StopReason, ctx: AgentContext) -> AgentOutput[ResearchOutput]:
+    def output(self, reason: StopReason) -> ResearchOutput:
+        """What has been found so far (no side effects)."""
         stances = self._domain_stances()
         pages = Counter(d.domain for d in self.documents if d.status in READ_STATUSES)
         domains = [
@@ -363,9 +434,7 @@ class _State:
         lineage, counts = self._origins()
         origins, evidence = self._origin_summaries(lineage, counts)
         independent = [o for o in origins if not o.copy_of_input]
-        if len(independent) < len(origins):
-            self.warnings.append("page(s) that reuse the input article were not counted")
-        output = ResearchOutput(
+        return ResearchOutput(
             evidence=evidence,
             documents=self.documents,
             queries=self.queries,
@@ -380,9 +449,19 @@ class _State:
             supporting_origins=sum(1 for o in independent if o.supports),
             refuting_origins=sum(1 for o in independent if o.refutes),
             decisive_origins=sum(1 for o in independent if o.supports or o.refutes),
+            challenge_pages_read=self.challenge_pages_read,
+            challenge_evidence_ids=self.challenge_evidence_ids,
+            challenge_stop=self.challenge_stop,
         )
+
+    def finish(self, reason: StopReason, ctx: AgentContext) -> AgentOutput[ResearchOutput]:
+        output = self.output(reason)
+        if any(o.copy_of_input for o in output.origins):
+            self.warnings.append("page(s) that reuse the input article were not counted")
+        if self.challenge_stop and self.challenge_stop not in COMPLETE:
+            self.warnings.append(f"the refutation search stopped early: {self.challenge_stop}")
         usage = self.usage.plus(Usage(tool_calls=self.searches + self.fetches))
-        complete = reason in ("enough_origins", "max_pages", "queries_exhausted")
+        complete = reason in COMPLETE
         if not complete:
             self.warnings.append(f"the research stopped early: {reason}")
         return AgentOutput(
@@ -390,10 +469,11 @@ class _State:
             usage=usage,
             summary=(
                 f"{len(self.evidence)} evidence item(s) from {self.reads()} page(s) read on "
-                f"{len(pages)} site(s) and {len(origins)} origin(s); "
+                f"{len({d.domain for d in self.documents if d.status in READ_STATUSES})} site(s) "
+                f"and {len(output.origins)} origin(s); "
                 f"{output.decisive_origins} origin(s) support or refute; stopped: {reason}."
             ),
             warnings=self.warnings,
             status="ok" if complete else "partial",
-            output_refs={"evidence_ids": [e.evidence_id for e in evidence]},
+            output_refs={"evidence_ids": [e.evidence_id for e in output.evidence]},
         )

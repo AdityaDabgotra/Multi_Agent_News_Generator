@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 6.1 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 7 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -54,7 +54,10 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 6 article analysis:** `cli/analyze_article.py` (article file or URL, A03 extraction, claim selection, research and verdict per claim), `synthesis/claim_selection.py`, self-corroboration guard | **Built; verified in the author's sandbox (1611 tests). Owner confirmation pending; NEVER run live** (section 2.23) |
 | **Step 6 run live by the owner (2026-12-12):** `pytest` 1611 passed; `analyze_article` worked end to end and exposed two wrong stance judgements (section 2.24) | **Done and confirmed** |
 | **Step 6.1** reported-speech guard; key evidence printed with full quote and URL | **Built; verified in the author's sandbox. Owner confirmation pending; not run live** (section 2.24) |
-| Step 7 onward | Not started |
+| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1632 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
+| **Step 6.2** one summary line per claim: page statuses, results left out, stop reason, refutation search | **Built** |
+| **Step 7** refutation-seeking round (A09, first version) | **Built; verified in the author's sandbox (1632 tests). NEVER run live** (section 2.25) |
+| Step 8 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
@@ -385,6 +388,13 @@ Owner, 2026-12-12, one jpost.com article (`--max-claims 2`, Tavily `news`, `qwen
 Both labels were wrong for the same reason. The claims were that Eisenkot TOLD Herzog something. A swearing-in report was counted as support (claim 1), and a swearing-in report was counted as refutation (claim 2).
 **6.1:** `apply_guards` lowers supports/refutes to context when the claim uses a speech verb and the quote reports no saying (no speech word and no quotation of four or more words). English only; a word list, not understanding. It can be too strict (a passage stating the content of a statement without attributing it is now context) and can be bypassed (an unrelated "said" in the quote). The model's error itself is not fixed. Verdict lines now print the whole quote and the URL.
 Also seen, not fixed: claims 1 and 2 describe the same event (near-duplicate selection); claim 1 was typed `statistic` because of "38th"; only 1 to 2 of the pages gave usable support for a widely reported event, cause unknown (later coverage of the swearing-in may crowd out same-day reports; try `--date-to`).
+
+### 2.25 Step 7: refutation-seeking round
+
+After the normal research, code asks whether to look for counter-evidence (`--challenge auto`: only when the provisional label is supported, partially or strongly supported; `always`; `off`). The round runs inside the same A04 state, so copies are grouped across both rounds; it uses new queries (keywords plus "false", "correction retraction", ...) and reads only sites not used before (`--challenge-rounds` 2, `--challenge-pages` 3). Outcome, decided by code: `found_refutation` if any evidence from this round refutes; `none_found` only if at least 2 pages were read and the round ended normally; otherwise `not_run`. The decision table already used the outcome (R4, R5), unchanged.
+Deviations from the blueprint (A09): query templates instead of `adversarial_queries@2` (saves model time on the owner's laptop); same model family; `found_caveat` is never produced; no cherry-picking or misleading-quote inspection.
+Limits: `none_found` means nothing was found in a few pages, not that no refutation exists; supporting pages found in this round count as support too; a false "refutes" from the small model changes the label, so read the quote; costs up to 2 more searches and 3 more pages per challenged claim.
+Also from the 6.1 live run, open: claim 2 read only one origin (cause not visible then; the 6.2 line will show it next time).
 
 ## 3. Architecture in brief (from the blueprint)
 
@@ -826,7 +836,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1623 passed
+pytest                         # expect: 1632 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -899,19 +909,20 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to confirm `1623 passed`, then re-run Step 6.1 limited to coverage from the article's own day, and send the full output (the verdict lines now show whole quotes and URLs):
+First ask the owner to confirm `1632 passed`, then run Step 7 live on the claim that reached `strongly_supported` in Step 5.7:
 
-`python -m meridian.cli.analyze_article --url https://www.jpost.com/israel-news/politics-and-diplomacy/article-917230 --max-claims 2 --provider tavily --tavily-topic news --date-to 2026-12-07`
+`python -m meridian.cli.try_research --claim "Gadi Eisenkot told President Isaac Herzog on Sunday that he had formed a government." --provider tavily --tavily-topic news --max-pages 4 --min-origins 3 --challenge always`
+
+Check the refutation-search line and read any refuting quote. Problems found are Step 7.1, 7.2, ...
 
 Then, each a new feature with its own number (order of value):
-- **Step 7:** refutation-seeking round (A09), which also unlocks R4 for HIGH impact claims.
 - **Step 8:** attribution extraction ("according to X") so origins that share a primary statement are linked.
 - **Step 9:** temporal resolution (relative dates, temporal flags, rule R2) and scope mismatch (rule R7).
 - Later: a verdict-level gold set and calibration; hosted model (section 2.17); persistence (Postgres, queue, LangGraph); editorial plane; API and frontend.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the `pytest` output (expected `1623 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
+1. Ask the owner for the `pytest` output (expected `1632 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle, tell the owner exactly what to run and what to send back.
 4. Follow the step numbering rule in section 8, and update this file after each step.

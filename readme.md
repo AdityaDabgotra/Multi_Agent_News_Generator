@@ -5,7 +5,7 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 6 (article analysis: claims, research, origin analysis and a verdict per claim) of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search (SearXNG, Tavily, recorded fixtures), page snapshots, and the quarantined evidence reader and analyst. No database yet. Tests never need the internet or a running model.
+Steps 1 to 7 (article analysis: claims, research, refutation search, origin analysis and a verdict per claim) of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search (SearXNG, Tavily, recorded fixtures), page snapshots, and the quarantined evidence reader and analyst. No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
@@ -42,7 +42,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 1623 passed)
+pytest                 # all tests (expected: 1632 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -78,7 +78,7 @@ python -m meridian.cli.analyze_article --url https://example.org/story --list-on
 python -m meridian.cli.analyze_article --article story.txt --max-claims 2 --provider tavily --tavily-topic news
 ```
 
-Needs Ollama, and `TAVILY_API_KEY` unless `--list-only`. One verdict per claim, none for the whole article. Labels are uncalibrated drafts.
+Needs Ollama, and `TAVILY_API_KEY` unless `--list-only`. One verdict per claim, none for the whole article. `--challenge auto|always|off` controls the search for counter-evidence (default: only when a claim would be upheld). Labels are uncalibrated drafts.
 
 ## Try page snapshots (optional, manual)
 

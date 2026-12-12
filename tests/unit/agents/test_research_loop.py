@@ -808,3 +808,63 @@ def test_an_official_page_copied_by_news_is_one_origin_rooted_at_the_official_pa
     ).output
     assert out is not None and len(out.origins) == 1
     assert out.origins[0].root_url == "https://pib.gov.in/a"
+
+
+def challenged(main: list[Any], counter: list[Any], pages: dict[str, Any], when: bool = True):  # type: ignore[no-untyped-def]
+    """Research one claim; ``main`` answers the first search, ``counter`` the refutation ones."""
+    search = FakeSearch([main, *counter])
+    fetch = FakeFetch(pages)
+    ctx, _ = make_ctx()
+    agent = ResearchAgent(search, fetch, lambda output: when)
+    # two pages per site are allowed here, so only the "unused sites" rule can keep a.example out
+    inp = ResearchInput(claim=make_claim(), min_decisive_origins=2, max_per_domain=2)
+    outcome = asyncio.run(agent.execute(make_task(), inp, ctx))
+    assert outcome.output is not None
+    return outcome.output, search, fetch
+
+
+A, B = "https://a.example/1", "https://b.example/1"
+C, D = "https://c.example/1", "https://d.example/1"
+
+
+def test_the_refutation_search_reads_new_sites_only_and_marks_what_it_found() -> None:
+    pages = {A: page(), B: page(), C: page(DENY), D: page()}
+    output, search, fetch = challenged(
+        [hit(A), hit(B)], [[hit("https://a.example/2"), hit(C)], [hit(D)]], pages
+    )
+    assert fetch.fetched == [A, B, C, D]  # a.example was used already, so its other page is not
+    assert search.queries[1].endswith("false") and "correction" in search.queries[2]
+    assert [q.challenge for q in output.queries] == [False, True, True]
+    assert output.stop_reason == "enough_origins" and output.challenge_stop == "queries_exhausted"
+    assert output.challenge_pages_read == 2 and output.refuting_origins == 1
+    found = {e.evidence_id: e.stance for e in output.evidence}
+    assert [found[i] for i in output.challenge_evidence_ids] == [Stance.REFUTES, Stance.SUPPORTS]
+
+
+def test_no_refutation_search_unless_the_rule_asks_for_it() -> None:
+    output, search, _ = challenged([hit(A), hit(B)], [[hit(C)]], {A: page(), B: page()}, False)
+    assert len(search.queries) == 1 and output.challenge_pages_read == 0
+    assert output.challenge_stop is None
+
+
+def test_a_copy_found_by_the_refutation_search_joins_the_first_origin() -> None:
+    original = page()
+    output, _, _ = challenged(
+        [hit(A), hit(B)], [[hit(C)], []], {A: original, B: page(), C: original}
+    )
+    assert output.supporting_origins == 2 and len(output.origins) == 2
+
+
+def test_a_broken_refutation_search_keeps_the_first_result() -> None:
+    output, _, _ = challenged(
+        [hit(A), hit(B)],
+        [SearchFailed("search_auth", "key refused")],
+        {A: page(), B: page()},
+    )
+    assert output.stop_reason == "enough_origins" and output.challenge_stop == "search_failed"
+    assert output.supporting_origins == 2 and output.challenge_pages_read == 0
+
+
+def test_research_that_failed_is_not_challenged() -> None:
+    output, search, _ = challenged(SearchFailed("search_auth", "key refused"), [[hit(C)]], {})  # type: ignore[arg-type]
+    assert output.stop_reason == "search_failed" and len(search.queries) == 1

@@ -139,7 +139,16 @@ def test_each_checkable_claim_gets_its_own_verdict(tmp_path: Path) -> None:
     search = Search(("alpha.example", "beta.example"))
     code, text = run(
         tmp_path,
-        ["--article", article(tmp_path), "--min-origins", "2", "--article-date", "2026-12-09"],
+        [
+            "--article",
+            article(tmp_path),
+            "--min-origins",
+            "2",
+            "--article-date",
+            "2026-12-09",
+            "--challenge",
+            "off",
+        ],
         search=search,
         fetch=Fetch(),
     )

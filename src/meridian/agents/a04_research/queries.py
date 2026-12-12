@@ -106,6 +106,20 @@ def keywords(claim_text: str) -> list[str]:
     return found
 
 
+# Step 7: queries that look for reasons the claim is WRONG (templates; no model).
+CHALLENGE_SUFFIXES = ("false", "correction retraction", "denies disputed", "fact check")
+
+
+def build_challenge_queries(claim_text: str, count: int, used: list[str]) -> list[str]:
+    """Up to ``count`` refutation-seeking queries that have not been searched yet."""
+    if count < 1:
+        raise ValueError("count must be at least 1")
+    base = " ".join(keywords(claim_text)) or _clip(" ".join(claim_text.split()))
+    seen = {u.lower() for u in used}
+    candidates = (f"{base} {suffix}" for suffix in CHALLENGE_SUFFIXES)
+    return [q for q in candidates if q.lower() not in seen][:count]
+
+
 def build_queries(claim_text: str, count: int) -> list[str]:
     """Up to ``count`` distinct queries: the claim itself, its keywords, then the keywords with a
     suffix that steers toward primary statements, denials, confirmations and reports."""

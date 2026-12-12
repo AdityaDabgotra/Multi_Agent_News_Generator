@@ -19,7 +19,8 @@ import argparse
 import asyncio
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, TextIO
@@ -44,11 +45,14 @@ from meridian.ingestion import SnapshotsConfig, fetch_and_snapshot, load_snapsho
 from meridian.models import build_router, load_models_config
 from meridian.prompting import PromptRegistry
 from meridian.schemas import (
+    AdversarialOutcome,
     AgentTask,
     BudgetSlice,
     Claim,
     ClaimType,
     Impact,
+    Label,
+    Stance,
     VerificationResult,
 )
 from meridian.synthesis import ResearchFacts, build_verification
@@ -152,6 +156,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-verdict", action="store_true", help="print the evidence only")
     p.add_argument("--verbose", action="store_true")
+    add_challenge_arguments(p)
     return p
 
 
@@ -167,6 +172,7 @@ def _search_config(args: argparse.Namespace) -> SearchConfig:
 
 
 COMPLETE_STOPS = ("enough_origins", "max_pages", "queries_exhausted")
+MIN_CHALLENGE_PAGES = 2  # fewer pages than this cannot show there is no counter-evidence
 
 
 def _load_policy(path: str) -> VerificationPolicy:
@@ -177,6 +183,66 @@ def _print_key(out: TextIO, kind: str, item: Any) -> None:
     """The whole quote and its page, so a person can check the judgement."""
     _print(out, f"  key {kind}: {item.publisher}: {item.excerpt!r}")
     _print(out, f"    {item.url}")
+
+
+CHALLENGED_LABELS = (Label.SUPPORTED, Label.STRONGLY_SUPPORTED, Label.PARTIALLY_SUPPORTED)
+
+
+def adversarial_outcome(output: Any) -> AdversarialOutcome:
+    """What the refutation-seeking round found, decided by code from its evidence."""
+    copies = {o.group_id for o in output.origins if o.copy_of_input}
+    new = set(output.challenge_evidence_ids)
+    if any(
+        e.evidence_id in new and e.stance is Stance.REFUTES and e.origin_group_id not in copies
+        for e in output.evidence
+    ):
+        return AdversarialOutcome.FOUND_REFUTATION
+    # A round that read nothing, or was cut off, has not shown that there is nothing to find.
+    enough = output.challenge_pages_read >= MIN_CHALLENGE_PAGES
+    if enough and output.challenge_stop in COMPLETE_STOPS:
+        return AdversarialOutcome.NONE_FOUND
+    return AdversarialOutcome.NOT_RUN
+
+
+def challenge_rule(
+    mode: str, claim: Claim, policy: VerificationPolicy
+) -> Callable[[Any], bool] | None:
+    """When to look for counter-evidence: never, always, or if the claim is about to be upheld."""
+    if mode == "off":
+        return None
+    if mode == "always":
+        return lambda output: True
+    return lambda output: verdict_for(claim, output, policy).label in CHALLENGED_LABELS
+
+
+def add_challenge_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--challenge",
+        choices=["auto", "always", "off"],
+        default="auto",
+        help="refutation search; auto = only when the claim would be upheld",
+    )
+    p.add_argument("--challenge-rounds", type=int, default=2, choices=range(1, 5))
+    p.add_argument("--challenge-pages", type=int, default=3, choices=range(1, 11))
+
+
+def research_line(output: Any) -> str:
+    """One line on what the research did, so a weak verdict can be explained."""
+    pages = Counter(d.status for d in output.documents)
+    left_out: Counter[str] = Counter()
+    for q in output.queries:
+        left_out.update(q.left_out)
+    parts = [", ".join(f"{n} {s}" for s, n in pages.most_common()) or "none"]
+    if left_out:
+        parts.append(
+            "results left out: " + ", ".join(f"{n} {s}" for s, n in left_out.most_common())
+        )
+    parts.append(f"stopped: {output.stop_reason}")
+    parts.append(
+        f"refutation search: {adversarial_outcome(output).value}, "
+        f"{output.challenge_pages_read} page(s)"
+    )
+    return f"  Pages: {'; '.join(parts)}."
 
 
 def verdict_for(claim: Claim, output: Any, policy: VerificationPolicy) -> VerificationResult:
@@ -194,6 +260,7 @@ def verdict_for(claim: Claim, output: Any, policy: VerificationPolicy) -> Verifi
         facts,
         now=SystemClock().now(),
         policy=policy,
+        adversarial=adversarial_outcome(output),
         excluded_evidence_ids={
             e.evidence_id for e in output.evidence if e.origin_group_id in copies
         },
@@ -228,7 +295,7 @@ def _report(out: TextIO, result: Any, output: Any, verbose: bool, wall: float) -
         err = f"  ERROR {q.error}" if q.error else ""
         _print(
             out,
-            f"Round {q.round}: {q.query!r} -> {q.results} results, {q.selected} selected{extra}{err}",
+            f"Round {q.round}{' (refutation)' if q.challenge else ''}: {q.query!r} -> {q.results} results, {q.selected} selected{extra}{err}",
         )
     _print(out)
     for d in output.documents:
@@ -357,7 +424,10 @@ async def _run(
             claim_id=uuid7(), article_id=uuid7(), text=claim_text, original_span=(0, len(claim_text)),
             claim_type=ClaimType.EVENT, check_worthiness=0.5, verifiable=True, impact=Impact.LOW,
         )  # fmt: skip
+        policy = None if args.no_verdict else _load_policy(args.policy)
+        rule = challenge_rule(args.challenge, claim, policy) if policy else None
         inp = ResearchInput(
+            challenge_rounds=args.challenge_rounds, challenge_pages=args.challenge_pages,
             claim=claim, max_rounds=args.max_rounds, max_pages=args.max_pages,
             max_fetch_attempts=args.max_fetches, min_decisive_origins=args.min_origins, date_to=date_to,
             exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
@@ -372,7 +442,7 @@ async def _run(
         )  # fmt: skip
         _print(out, f"Claim: {claim_text}")
         started = time.perf_counter()
-        outcome = await ResearchAgent(search, fetch).execute(task, inp, ctx)
+        outcome = await ResearchAgent(search, fetch, rule).execute(task, inp, ctx)
         if outcome.output is None:
             err = outcome.result.error
             _print(
@@ -381,8 +451,9 @@ async def _run(
             )
             return 1
         _report(out, outcome.result, outcome.output, args.verbose, time.perf_counter() - started)
-        if not args.no_verdict:
-            _print_verdict(out, claim, outcome.output, _load_policy(args.policy))
+        _print(out, research_line(outcome.output))
+        if policy:
+            _print_verdict(out, claim, outcome.output, policy)
         return 0
     except SearchError as exc:
         _print(out, f"Search problem: {exc.code}: {exc.detail}")

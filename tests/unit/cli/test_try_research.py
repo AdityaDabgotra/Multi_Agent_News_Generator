@@ -6,6 +6,7 @@ import json
 import re
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -13,8 +14,14 @@ import pytest
 
 from meridian.agents.a04_research import FetchedDocument, FetchFailed, SearchFailed, SearchItem
 from meridian.cli import try_research
-from meridian.cli.try_research import GatewayFetchPort, SearchProviderPort, main
+from meridian.cli.try_research import (
+    GatewayFetchPort,
+    SearchProviderPort,
+    adversarial_outcome,
+    main,
+)
 from meridian.evidence import SnapshotError, build_snapshot
+from meridian.schemas import AdversarialOutcome, Stance
 from meridian.tools.search import SearchError
 
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
@@ -114,7 +121,7 @@ def items(*hosts: str) -> list[SearchItem]:
 
 def test_a_run_prints_rounds_pages_sites_and_cost(tmp_path: Path) -> None:
     code, text = run(
-        ["--claim", CLAIM, "--config", setup(tmp_path), "--min-sites", "2"],
+        ["--claim", CLAIM, "--config", setup(tmp_path), "--min-sites", "2", "--challenge", "off"],
         search=Search(items("alpha.example", "beta.example", "gamma.example")),
         fetch=Fetch(),
     )
@@ -343,3 +350,102 @@ def test_a_run_that_was_cut_short_cannot_produce_a_confident_verdict(tmp_path: P
         and "coverage 0.50" in text
         and "missing: the research stopped early" in text
     )
+
+
+class Challenge(Search):
+    """The refutation queries find ``counter``; every other query finds ``main``."""
+
+    def __init__(self, main: list[SearchItem], counter: list[SearchItem]) -> None:
+        super().__init__(main)
+        self.counter = counter
+
+    async def search(
+        self, query: str, *, max_results: int, date_to: date | None
+    ) -> list[SearchItem]:
+        return (
+            self.counter
+            if query.endswith("false")
+            else await super().search(query, max_results=max_results, date_to=date_to)
+            if "correction" not in query
+            else []
+        )
+
+
+@pytest.mark.parametrize(
+    ("counter", "expected"),
+    [(("gamma", "delta"), "none_found, 2 page(s)"), (("gamma",), "not_run, 1 page(s)")],
+)
+def test_one_page_is_not_enough_to_say_nothing_was_found(
+    tmp_path: Path, counter: tuple[str, ...], expected: str
+) -> None:
+    code, text = run(
+        ["--claim", CLAIM, "--config", setup(tmp_path), "--min-sites", "2"],
+        search=Challenge(
+            items("alpha.example", "beta.example"), items(*(f"{h}.example" for h in counter))
+        ),
+        fetch=Fetch(),
+    )
+    assert code == 0, text
+    assert f"refutation search: {expected}" in text
+    assert ("no adversarial (refutation-seeking) check" in text) == expected.startswith("not_run")
+
+
+class Denying(Fetch):
+    async def fetch(self, url: str) -> FetchedDocument:
+        document = await super().fetch(url)
+        if "denial" not in url:
+            return document
+        snapshot, text = build_snapshot(
+            url=url,
+            final_url=url,
+            retrieved_at=NOW,
+            text=document.text.replace(
+                KEY,
+                "The Northern Reserve Bank denied that it raised its benchmark rate by 25 basis points on Tuesday, a spokesperson said.",
+            ),
+            extraction_method="trafilatura",
+            extraction_quality=1.0,
+            tool="test",
+        )
+        return FetchedDocument(snapshot=snapshot, text=text)
+
+
+def denying_ollama(request: httpx.Request) -> httpx.Response:
+    body = json.loads(request.content)
+    system, user = body["messages"][0]["content"], body["messages"][1]["content"]
+    response = ollama(request)
+    if "You assess whether one passage" in system and "denied" in user:
+        reply = response.json()
+        content = json.loads(reply["message"]["content"])
+        content["stance"] = "refutes"
+        content["quote"] = "The Northern Reserve Bank denied that it raised its benchmark rate"
+        reply["message"]["content"] = json.dumps(content)
+        return httpx.Response(200, json=reply)
+    return response
+
+
+def test_counter_evidence_found_by_the_refutation_search_changes_the_label(tmp_path: Path) -> None:
+    out = io.StringIO()
+    code = main(
+        ["--claim", CLAIM, "--config", setup(tmp_path), "--min-sites", "2"],
+        transport=httpx.MockTransport(denying_ollama),
+        out=out,
+        search=Challenge(items("alpha.example", "beta.example"), items("denial.example")),
+        fetch=Denying(),
+    )
+    text = out.getvalue()
+    assert code == 0, text
+    assert "(refutation)" in text and "refutation search: found_refutation" in text
+    assert "mixed_evidence  (rule R6" in text
+
+
+def test_only_what_the_refutation_search_found_counts_as_its_finding() -> None:
+    first_round = SimpleNamespace(evidence_id=1, stance=Stance.REFUTES, origin_group_id=1)
+    output = SimpleNamespace(
+        origins=[],
+        evidence=[first_round],
+        challenge_evidence_ids=[],
+        challenge_pages_read=2,
+        challenge_stop="queries_exhausted",
+    )
+    assert adversarial_outcome(output) is AdversarialOutcome.NONE_FOUND

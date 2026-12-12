@@ -48,9 +48,12 @@ from meridian.cli.try_research import (
     _print,
     _print_verdict,
     _report,
+    add_challenge_arguments,
+    challenge_rule,
     close_all,
     open_fetch,
     open_search,
+    research_line,
     verdict_for,
 )
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, uuid7
@@ -101,6 +104,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-robots", action="store_true")
     p.add_argument("--config", default="config/models.yaml")
     p.add_argument("--tools-config", default="config/tools.yaml")
+    add_challenge_arguments(p)
     p.add_argument("--policy", default="config/verification_policy.yaml")
     p.add_argument("--verbose", action="store_true", help="print every page and passage per claim")
     return p
@@ -299,9 +303,10 @@ async def _research_all(
             min_decisive_origins=args.min_origins, date_to=date_to, skip_domains=skip,
             exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
             stance_prompt_version=args.stance_version, input_text=article.text,
+            challenge_rounds=args.challenge_rounds, challenge_pages=args.challenge_pages,
         )  # fmt: skip
         claim_started = time.perf_counter()
-        outcome = await ResearchAgent(search, fetch).execute(
+        outcome = await ResearchAgent(search, fetch, challenge_rule(args.challenge, claim, policy)).execute(
             _task("A04", ResearchAgent.agent_version, "research claim", args.max_llm_calls, clock.now()),
             inp,
             _context(bundle, args.max_llm_calls, clock),
@@ -322,15 +327,19 @@ async def _research_all(
         else:
             for w in outcome.result.warnings:
                 _print(out, f"  warning: {w}")
+        _print(out, research_line(output))
         _print_verdict(out, claim, output, policy)
         result = verdict_for(claim, output, policy)
         rows.append(
             f"  {number}. {result.label.value} (rule {result.rule_id}; origins for/against "
             f"{output.supporting_origins}/{output.refuting_origins}): {claim.text}"
         )
-        stopped = output.stop_reason in FATAL_STOPS
+        fatal = next(
+            (r for r in (output.stop_reason, output.challenge_stop) if r in FATAL_STOPS), None
+        )
+        stopped = fatal is not None
         if stopped:
-            _print(out, f"Stopping here: {output.stop_reason} would repeat for the next claim.")
+            _print(out, f"Stopping here: {fatal} would repeat for the next claim.")
     _print(out, "\n=== Summary (one verdict per claim, none for the article as a whole)")
     for row in rows:
         _print(out, row)
