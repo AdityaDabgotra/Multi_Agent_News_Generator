@@ -51,6 +51,7 @@ MAX_DETAIL = 300
 CANDIDATE_POOL_FACTOR = 3  # candidates considered per wanted page (replacements for failures)
 READ_STATUSES = frozenset({"analyzed", "no_passages", "no_evidence", "model_failed"})
 MAX_CONSECUTIVE_MODEL_FAILURES = 2
+INPUT_DOC_ID = UUID(int=0)  # stands for the input article in the lineage analysis; never a page
 
 
 class _Stop(Exception):  # noqa: N818 - control flow inside run()
@@ -233,6 +234,11 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
         )
 
 
+def _input_group(lineage: LineageResult | None) -> UUID | None:
+    """The origin group that holds the input article, if one was given."""
+    return lineage.doc_to_group.get(INPUT_DOC_ID) if lineage else None
+
+
 class _State:
     def __init__(self, inp: ResearchInput) -> None:
         self.inp = inp
@@ -273,7 +279,10 @@ class _State:
         """Origin groups of the pages read, and the stances found in each group."""
         if not self.lineage_docs:
             return None, {}
-        lineage = analyze_lineage(list(self.lineage_docs.values()))
+        documents = list(self.lineage_docs.values())
+        if self.inp.input_text:
+            documents.append(SourceDocument(doc_id=INPUT_DOC_ID, text=self.inp.input_text))
+        lineage = analyze_lineage(documents)
         by_id = {e.evidence_id: e for e in self.evidence}
         counts: dict[UUID, Counter[Stance]] = {}
         for doc in self.documents:
@@ -285,9 +294,16 @@ class _State:
         return lineage, counts
 
     def decisive(self) -> int:
-        """Independent origins (not sites) with at least one supporting or refuting passage."""
-        _, counts = self._origins()
-        return sum(1 for c in counts.values() if c[Stance.SUPPORTS] or c[Stance.REFUTES])
+        """Independent origins (not sites) with at least one supporting or refuting passage.
+
+        Origins that reuse the input article are left out: an article cannot confirm itself."""
+        lineage, counts = self._origins()
+        own = _input_group(lineage)
+        return sum(
+            1
+            for group_id, c in counts.items()
+            if group_id != own and (c[Stance.SUPPORTS] or c[Stance.REFUTES])
+        )
 
     def _origin_summaries(
         self, lineage: LineageResult | None, counts: dict[UUID, Counter[Stance]]
@@ -306,8 +322,11 @@ class _State:
         ]
         url_of = {d.snapshot_id: d for d in self.documents if d.snapshot_id}
         origins: list[OriginSummary] = []
+        own = _input_group(lineage)
         for group in lineage.groups:
             docs = [url_of[i] for i in group.doc_ids if i in url_of]
+            if not docs:  # the input article alone: it is not something that was read
+                continue
             tally = counts.get(group.group_id, Counter())
             root = url_of.get(group.root_doc_id)
             origins.append(
@@ -320,6 +339,7 @@ class _State:
                     refutes=tally[Stance.REFUTES],
                     context=tally[Stance.CONTEXT],
                     circular=group.circular_sourcing,
+                    copy_of_input=group.group_id == own,
                 )
             )
         return origins, evidence
@@ -342,6 +362,9 @@ class _State:
         decisive = sum(1 for d in domains if d.supports or d.refutes)
         lineage, counts = self._origins()
         origins, evidence = self._origin_summaries(lineage, counts)
+        independent = [o for o in origins if not o.copy_of_input]
+        if len(independent) < len(origins):
+            self.warnings.append("page(s) that reuse the input article were not counted")
         output = ResearchOutput(
             evidence=evidence,
             documents=self.documents,
@@ -354,9 +377,9 @@ class _State:
             supporting_domains=supporting,
             refuting_domains=refuting,
             decisive_domains=decisive,
-            supporting_origins=sum(1 for o in origins if o.supports),
-            refuting_origins=sum(1 for o in origins if o.refutes),
-            decisive_origins=sum(1 for o in origins if o.supports or o.refutes),
+            supporting_origins=sum(1 for o in independent if o.supports),
+            refuting_origins=sum(1 for o in independent if o.refutes),
+            decisive_origins=sum(1 for o in independent if o.supports or o.refutes),
         )
         usage = self.usage.plus(Usage(tool_calls=self.searches + self.fetches))
         complete = reason in ("enough_origins", "max_pages", "queries_exhausted")

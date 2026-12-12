@@ -51,6 +51,8 @@ class ResearchInput(MeridianModel):
     exclude_fact_check: bool = False
     check_context: bool = True
     stance_prompt_version: int | None = Field(default=None, ge=1)
+    # Text of the article the claim came from. A page that reuses it is NOT independent evidence.
+    input_text: str | None = Field(default=None, min_length=1)
 
     def fetch_limit(self) -> int:
         return self.max_fetch_attempts or min(60, 2 * self.max_pages)
@@ -96,6 +98,7 @@ class OriginSummary(MeridianModel):
     refutes: int = 0
     context: int = 0
     circular: bool = False
+    copy_of_input: bool = False  # reuses the input article's text: never counted
 
 
 class ResearchOutput(MeridianModel):

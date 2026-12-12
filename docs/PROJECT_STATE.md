@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.7 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 6 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -50,7 +50,9 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 5.6 origin analysis in the research loop:** pages that copy one source are ONE origin; the stop rule, the evidence and the printed report count origins, not sites | **Built; verified in the author's sandbox (1563 tests). Owner confirmation pending; Step 5.5.1 also still pending a live re-run** (section 2.20) |
 | **Steps 5.5.1 and 5.6 confirmed by the owner (2026-12-12):** `pytest` 1563 passed; two live `try_research` runs with the fixes (section 2.21) | **Done and confirmed** |
 | **Step 5.7 verdict path:** `synthesis/verdict.py` (`build_verification`, `ResearchFacts`, `coverage_proxy`, default source reliability) and an automatic verdict printed by `try_research` | **Built; verified in the author's sandbox (1594 tests). Owner confirmation pending; not yet run live** (section 2.21) |
-| Step 5.8 onward | Not started |
+| **Step 5.7 confirmed by the owner (2026-12-12):** `pytest` 1594 passed; two live runs gave `strongly_supported` and `contradicted` (section 2.22) | **Done and confirmed** |
+| **Step 6 article analysis:** `cli/analyze_article.py` (article file or URL, A03 extraction, claim selection, research and verdict per claim), `synthesis/claim_selection.py`, self-corroboration guard | **Built; verified in the author's sandbox (1611 tests). Owner confirmation pending; NEVER run live** (section 2.23) |
+| Step 7 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
@@ -359,6 +361,21 @@ Proxies (all documented in the module, all UNCALIBRATED hypotheses to tune on a 
 - temporal flags, scope mismatch and the adversarial outcome are not computed yet (empty, false, `not_run`); a HIGH impact claim therefore cannot reach `strongly_supported` (rule R4 needs the adversarial check), only `supported`; stance quality and temporal relevance are 1.0.
 Consequences of the default policy worth knowing: three credible secondary origins (each weight 0.7 x 0.7 = 0.49) already give `strongly_supported` for LOW/MEDIUM impact claims; two give `supported`; three refuting origins give `contradicted` (the live false claim); one supporting and one refuting origin give `mixed_evidence`; five copies of one source stay `insufficient_evidence`. Whether those defaults are right is NOT known.
 31 new tests (the table above, coverage proxy, exclusion, circular sourcing, missing-information rules, CLI printing, policy file, early stop); 17 mutations tried, 15 caught; the two survivors are equivalent (circular flag in the CLI cannot be true yet) or a refactoring of a pattern that no longer exists.
+
+### 2.22 Live runs of Step 5.7 (owner, 2026-12-12)
+
+`pytest` 1594 passed. Tavily `news`, `qwen3:4b`, `--max-pages 4 --min-origins 3`.
+- "Eisenkot told President Herzog on Sunday that he had formed a government": `strongly_supported` (R4). Supporting origins time.com, jpost.com, nbcnews.com; cbn.com context only; aa.com.tr too little text. 2 credits, 19 model calls, 561 s.
+- "Netanyahu resigned as prime minister on Sunday": `contradicted` (R3). ms.now, nbcnews.com, abcnews.com all report that he was replaced by a Knesset vote on Thursday. 1 credit, 13 calls, 399 s.
+- Caveats seen in these runs: the supporting pages may all rest on the same primary statement (nbcnews quotes Eisenkot's post on X); attribution is not detected, so "independent origins" means only "not reused text". No primary source and no adversarial check. `try_research` fixes the claim's impact at LOW, which is why R4 was reachable; a government-formation claim would arguably be high impact.
+
+### 2.23 Step 6: article analysis (`analyze_article`)
+
+Flow: `--article FILE` or `--url URL` (through the Fetch Gateway) -> A03 (`--extract-max`, default 6) -> `select_claims` (pure: verifiable only, by check-worthiness, then impact, then position; `--max-claims`, default 3) -> the research loop and decision table for each claim, each with its own model-call budget -> one summary line per claim. No article-level verdict. `--list-only` stops after extraction (no search, no credits). Impact comes from A03's placeholder heuristic, not fixed at LOW.
+Self-corroboration guard: the article's own site is added to the skipped domains (`--url` or `--source-url`), and `ResearchInput.input_text` puts the article into the lineage analysis: an origin group that reuses its text is flagged `copy_of_input` and is left out of the origin counts, the stop rule, coverage and the verdict.
+A `search_failed`, `model_unavailable` or `kill_switch` stop ends the whole run so no more credits are spent.
+Limits: the guard finds reused text only (a rewrite or translation of the article looks independent) and can be too strict (a page quoting a long passage that the article also quotes is excluded); relative dates ("on Sunday") stay as written in claims; an article over about 16,000 characters may not fit `num_ctx` 8192 (a note is printed); claim quality depends on `qwen3:4b` and is unmeasured; each claim costs up to `--max-rounds` Tavily credits and several minutes.
+Tests: 1611 in total; 9 deliberate bugs injected, 8 caught at first; the survivor (a copy satisfying the stop rule) got its own test.
 
 ## 3. Architecture in brief (from the blueprint)
 
@@ -778,6 +795,7 @@ Described in section 2.11 (flow, checks, limits). Entry points: `PassageReaderAg
 
 ## 8. Conventions to keep following
 
+- **Step numbering (owner's rule, 2026-12-12):** every NEW feature gets the next whole number (Step 6, 7, 8, ...). Use a decimal (6.1, 6.2) only when changing or fixing that same feature. Earlier step numbers stay as they are.
 - Python 3.11+, src layout, `from meridian...` imports, `mypy --strict`, `ruff` with line length 100.
 - Pydantic models at every boundary; `extra="forbid"`; timezone-aware datetimes.
 - The decision table, strength maths and quote verifier stay pure (no I/O, no randomness, no LLM). `verification` must never import `models`, `db`, `tools`, `agents`, `api` or `workers`.
@@ -799,7 +817,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1594 passed
+pytest                         # expect: 1611 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -872,27 +890,23 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to unpack all files and confirm `1594 passed`, then run the two live commands again (they now end with the automatic verdict) and send the full output (Ollama running, `TAVILY_API_KEY` set):
+First ask the owner to confirm `1611 passed`, then run Step 6 live (Ollama running, `TAVILY_API_KEY` set), list first and then check two claims:
 
-`python -m meridian.cli.try_research --claim "Gadi Eisenkot told President Isaac Herzog on Sunday that he had formed a government." --provider tavily --tavily-topic news --max-pages 4 --min-origins 3`
+`python -m meridian.cli.analyze_article --url https://www.jpost.com/israel-news/politics-and-diplomacy/article-917230 --list-only`
 
-`python -m meridian.cli.try_research --claim "Benjamin Netanyahu resigned as prime minister on Sunday." --provider tavily --tavily-topic news --max-pages 4 --min-origins 3`
+`python -m meridian.cli.analyze_article --url https://www.jpost.com/israel-news/politics-and-diplomacy/article-917230 --max-claims 2 --provider tavily --tavily-topic news`
 
-Expected from the earlier runs: the first claim `supported` (two supporting origins) or `strongly_supported` if a third supports; the second `contradicted`. Ask the owner whether the label and the "key support/refutation" lines are what a human would say.
+Ask whether the extracted claims are the ones a human would check and whether each label is right. Problems found here are Step 6.1, 6.2, ...
 
-Then, in small slices each shipped as a full zip with tests and no internet in the default test run (order of value):
-- **Step 5.8 claim extraction in front of the loop:** run A03 on a pasted article, pick the check-worthy claims, and run the research loop plus verdict for each, printing a per-claim table (an `analyze_article` command). Needs a way to pass article text (file or URL through the Fetch Gateway), budget per claim, and a claims-per-run cap; reuse `claim_extract` and `try_extractor` code.
-- Research quality: LLM-written and multilingual queries (privileged prompt), a refutation-seeking round (A09, which also unlocks R4 for HIGH impact claims), attribution extraction ("according to X") for origin links, retry-once on a failed quote, PDF extraction, relative-date resolver (temporal flags, rule R2), scope mismatch from A05's `scope_differences` (rule R7).
-- Evaluation: a verdict-level gold set (claim -> expected label) built from real runs with the owner's judgement; calibrate the reliability and coverage proxies on a dev split; never on the test split.
-- Production model: when the owner buys OpenAI credit, follow the checklist in section 2.17 and re-run `eval_stance` with the hosted model.
-- Alternative path (blueprint Phase 2 "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph (evidence, snapshots, verdicts and runs move from memory and files to tables).
-
-After these, the blueprint order continues: persistence, the editorial plane (A12 writer, A13/A14/A15), the API and frontend, then evaluation.
+Then, each a new feature with its own number (order of value):
+- **Step 7:** refutation-seeking round (A09), which also unlocks R4 for HIGH impact claims.
+- **Step 8:** attribution extraction ("according to X") so origins that share a primary statement are linked.
+- **Step 9:** temporal resolution (relative dates, temporal flags, rule R2) and scope mismatch (rule R7).
+- Later: a verdict-level gold set and calibration; hosted model (section 2.17); persistence (Postgres, queue, LangGraph); editorial plane; API and frontend.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.4 `pytest` output (expected `1594 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
-   (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
+1. Ask the owner for the `pytest` output (expected `1611 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
-3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.
-4. After the owner confirms green tests, update this file: status table, module reference, invariants, deviations, limitations and next step.
+3. Deliver each step as a complete, tested bundle, tell the owner exactly what to run and what to send back.
+4. Follow the step numbering rule in section 8, and update this file after each step.

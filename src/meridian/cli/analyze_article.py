@@ -1,0 +1,384 @@
+# ruff: noqa: E501
+"""Check the claims of one article: article -> claims -> research -> one verdict per claim.
+
+    python -m meridian.cli.analyze_article --article story.txt --list-only
+    python -m meridian.cli.analyze_article --url https://example.org/story --max-claims 3
+        --provider tavily --tavily-topic news
+
+The article comes from a UTF-8 text file (``--article``) or a web page read through the Fetch
+Gateway (``--url``). A03 extracts the claims, code picks the most check-worthy verifiable ones, and
+each runs through the research loop and the decision table. The article cannot confirm itself: its
+own site is not searched (with ``--url`` or ``--source-url``), and pages that reuse its text are
+not counted. There is deliberately no verdict for the article as a whole.
+
+``--list-only`` stops after extraction: no search, no credits.
+
+Exit codes: 0 finished, 1 the article could not be read, extracted or researched at all, 2 input or
+config.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any, TextIO
+
+from meridian.agents import AgentContext
+from meridian.agents.a03_claim_extractor import PROMPTS_DIR as EXTRACT_PROMPTS
+from meridian.agents.a03_claim_extractor import ClaimExtractionInput, ClaimExtractorAgent
+from meridian.agents.a04_reader import PROMPTS_DIR as READER_PROMPTS
+from meridian.agents.a04_research import (
+    FetchFailed,
+    FetchPort,
+    ResearchAgent,
+    ResearchInput,
+    SearchPort,
+)
+from meridian.agents.a04_research.selection import DEFAULT_SKIP_DOMAINS, domain_of
+from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
+from meridian.cli.try_research import (
+    ROLES,
+    _load_policy,
+    _print,
+    _print_verdict,
+    _report,
+    close_all,
+    open_fetch,
+    open_search,
+    verdict_for,
+)
+from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, uuid7
+from meridian.core.errors import ConfigError, PolicyError
+from meridian.models import build_router, load_models_config
+from meridian.prompting import PromptError, PromptRegistry
+from meridian.schemas import AgentTask, BudgetSlice, Claim
+from meridian.synthesis import select_claims
+from meridian.tools.search import SearchError
+
+EXTRACT_ROLE = "claim_extract"
+# After one of these the next claim would fail the same way, so no more credits are spent.
+FATAL_STOPS = ("search_failed", "model_unavailable", "kill_switch")
+# With num_ctx 8192 and 3000 answer tokens, about this much article text fits a local model.
+LONG_ARTICLE_CHARS = 16_000
+
+
+@dataclass(frozen=True)
+class Article:
+    text: str
+    url: str | None
+    date: datetime
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="analyze_article", description=__doc__.split("\n")[0])
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--article", help="UTF-8 text file with the article")
+    source.add_argument("--url", help="web page with the article (read through the Fetch Gateway)")
+    p.add_argument("--source-url", help="with --article: where it came from (its site is skipped)")
+    p.add_argument("--article-date", help="YYYY-MM-DD the article was published")
+    p.add_argument("--max-claims", type=int, default=3, help="claims to research (1 to 10)")
+    p.add_argument("--extract-max", type=int, default=6, help="claims to extract (1 to 30)")
+    p.add_argument("--min-worthiness", type=float, default=0.0, help="0 to 1")
+    p.add_argument("--extract-prompt-version", type=int)
+    p.add_argument("--list-only", action="store_true", help="extract and list; no research")
+    p.add_argument("--provider", choices=["searxng", "tavily", "fixture"])
+    p.add_argument("--tavily-topic", choices=["general", "news"])
+    p.add_argument("--max-rounds", type=int, default=3, help="searches per claim (1 to 5)")
+    p.add_argument("--max-pages", type=int, default=4, help="pages read per claim (1 to 30)")
+    p.add_argument("--min-origins", type=int, default=3)
+    p.add_argument("--date-to", help="YYYY-MM-DD: ignore anything published after this day")
+    p.add_argument("--exclude-fact-check", action="store_true")
+    p.add_argument("--no-context-check", action="store_true")
+    p.add_argument("--stance-version", type=int)
+    p.add_argument("--max-llm-calls", type=int, default=100, help="model calls per claim")
+    p.add_argument("--store-dir")
+    p.add_argument("--no-robots", action="store_true")
+    p.add_argument("--config", default="config/models.yaml")
+    p.add_argument("--tools-config", default="config/tools.yaml")
+    p.add_argument("--policy", default="config/verification_policy.yaml")
+    p.add_argument("--verbose", action="store_true", help="print every page and passage per claim")
+    return p
+
+
+def _bad_arguments(args: argparse.Namespace) -> str | None:
+    checks = (
+        (1 <= args.max_claims <= 10, "--max-claims must be 1 to 10."),
+        (1 <= args.extract_max <= 30, "--extract-max must be 1 to 30."),
+        (0.0 <= args.min_worthiness <= 1.0, "--min-worthiness must be 0 to 1."),
+        (1 <= args.max_rounds <= 5, "--max-rounds must be 1 to 5."),
+        (1 <= args.max_pages <= 30, "--max-pages must be 1 to 30."),
+        (1 <= args.min_origins <= 10, "--min-origins must be 1 to 10."),
+        (args.max_llm_calls >= 1, "--max-llm-calls must be at least 1."),
+        (not (args.url and args.source_url), "--source-url is only for --article."),
+    )
+    return next((message for ok, message in checks if not ok), None)
+
+
+def _day(value: str | None, flag: str) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{flag} must look like 2026-12-01.") from None
+
+
+def _task(agent_id: str, version: str, objective: str, calls: int, now: datetime) -> AgentTask:
+    return AgentTask(
+        task_id=uuid7(), investigation_id=uuid7(), agent_id=agent_id, agent_version=version,
+        prompt_version="manual", objective=objective,
+        budget=BudgetSlice(max_llm_calls=calls, max_tokens=5_000_000, max_tool_calls=60, deadline=now, max_depth=2),
+        idempotency_key=f"manual-{uuid7()}", created_at=now,
+    )  # fmt: skip
+
+
+def _context(bundle: Any, calls: int, clock: Any) -> AgentContext:
+    return AgentContext(
+        router=bundle.router,
+        prompts=PromptRegistry(EXTRACT_PROMPTS, READER_PROMPTS, ANALYST_PROMPTS),
+        governor=BudgetGovernor(
+            BudgetLimits(calls, 5_000_000, 60, 4, 3600), name="article", clock=clock
+        ),
+        clock=clock,
+    )
+
+
+async def _load_article(
+    args: argparse.Namespace, fetch: FetchPort | None, out: TextIO, clock: Any
+) -> Article | int:
+    """The article, or the exit code when it cannot be had."""
+    given = _day(args.article_date, "--article-date")
+    published: datetime | None = None
+    if args.article:
+        try:
+            text = Path(args.article).read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as exc:
+            _print(out, f"Cannot read the article file: {type(exc).__name__}: {exc}")
+            return 2
+        url = args.source_url
+    else:
+        assert fetch is not None
+        try:
+            document = await fetch.fetch(args.url)
+        except FetchFailed as exc:
+            _print(out, f"Cannot read the article page: {exc.code}: {exc.detail}")
+            return 1
+        text, url = document.text, document.snapshot.final_url
+        published = document.snapshot.published_at
+    if not text.strip():
+        _print(out, "The article is empty.")
+        return 2
+    if given:
+        published = datetime(given.year, given.month, given.day, tzinfo=UTC)
+    if published is None:
+        published = clock.now()
+        _print(
+            out,
+            "Note: the article date is unknown, so today is assumed (set it with --article-date).",
+        )
+    return Article(text=text, url=url, date=published)
+
+
+def _list_claims(out: TextIO, title: str, claims: Sequence[Claim]) -> None:
+    _print(out, title)
+    for n, c in enumerate(claims, start=1):
+        _print(
+            out,
+            f"  {n}. [{c.claim_type.value}, worthiness {c.check_worthiness:.2f}, impact {c.impact.value}] {c.text}",
+        )
+
+
+async def _run(
+    args: argparse.Namespace,
+    bundle: Any,
+    out: TextIO,
+    search: SearchPort | None,
+    fetch: FetchPort | None,
+    environ: Mapping[str, str] | None,
+    search_transport: Any,
+) -> int:
+    clock = SystemClock()
+    started = time.perf_counter()
+    closers: list[Any] = []
+    try:
+        date_to = _day(args.date_to, "--date-to")
+        # Build the search provider first: a missing key should fail before minutes of model work.
+        if search is None and not args.list_only:
+            search = open_search(args, environ, search_transport, closers)
+        if fetch is None and (args.url or not args.list_only):
+            fetch = await open_fetch(args, clock, closers)
+        article = await _load_article(args, fetch, out, clock)
+        if isinstance(article, int):
+            return article
+
+        if len(article.text) > LONG_ARTICLE_CHARS:
+            _print(
+                out,
+                f"Note: the article has {len(article.text)} characters; a local model with num_ctx 8192 may not see all of it.",
+            )
+        ctx = _context(bundle, args.max_llm_calls, clock)
+        extraction = await ClaimExtractorAgent().execute(
+            _task("A03", ClaimExtractorAgent.agent_version, "extract claims", args.max_llm_calls, clock.now()),
+            ClaimExtractionInput(
+                article_id=uuid7(), article_text=article.text, article_date=article.date,
+                source_url=article.url, max_claims=args.extract_max,
+                prompt_version=args.extract_prompt_version,
+            ),
+            ctx,
+        )  # fmt: skip
+        if extraction.output is None:
+            err = extraction.result.error
+            _print(
+                out,
+                f"Claim extraction failed: {err.code.value if err else '?'}: {err.message if err else ''}",
+            )
+            return 1
+        for warning in extraction.result.warnings:
+            _print(out, f"  warning: {warning}")
+        picked = select_claims(
+            extraction.output.claims, args.max_claims, min_check_worthiness=args.min_worthiness
+        )
+        _list_claims(out, f"\nClaims to check ({len(picked.selected)}):", picked.selected)
+        if picked.skipped:
+            _print(out, f"Not checked ({len(picked.skipped)}):")
+            for s in picked.skipped:
+                _print(out, f"  [{s.reason}] {s.claim.text}")
+        if args.list_only:
+            return 0
+        if not picked.selected:
+            _print(out, "No claim in this article can be checked.")
+            return 0
+        assert search is not None and fetch is not None
+        return await _research_all(
+            args, bundle, out, article, picked.selected, search, fetch, date_to, started
+        )
+    except SearchError as exc:
+        _print(out, f"Search problem: {exc.code}: {exc.detail}")
+        return 2
+    except (ValueError, ConfigError, PolicyError, PromptError) as exc:
+        _print(out, f"Problem: {exc}")
+        return 2
+    finally:
+        await close_all(closers)
+
+
+async def _research_all(
+    args: argparse.Namespace,
+    bundle: Any,
+    out: TextIO,
+    article: Article,
+    claims: Sequence[Claim],
+    search: SearchPort,
+    fetch: FetchPort,
+    date_to: date | None,
+    started: float,
+) -> int:
+    clock = SystemClock()
+    policy = _load_policy(args.policy)
+    skip = list(DEFAULT_SKIP_DOMAINS)
+    own_site = domain_of(article.url) if article.url else ""
+    if own_site:
+        skip.append(own_site)
+        _print(out, f"\nThe article's own site ({own_site}) is not used as evidence.")
+    rows: list[str] = []
+    searches = fetches = calls = finished = 0
+    stopped = False
+    for number, claim in enumerate(claims, start=1):
+        if stopped:
+            rows.append(f"  {number}. not researched: {claim.text}")
+            continue
+        _print(out, f"\n=== Claim {number} of {len(claims)}: {claim.text}")
+        inp = ResearchInput(
+            claim=claim, max_rounds=args.max_rounds, max_pages=args.max_pages,
+            min_decisive_origins=args.min_origins, date_to=date_to, skip_domains=skip,
+            exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
+            stance_prompt_version=args.stance_version, input_text=article.text,
+        )  # fmt: skip
+        claim_started = time.perf_counter()
+        outcome = await ResearchAgent(search, fetch).execute(
+            _task("A04", ResearchAgent.agent_version, "research claim", args.max_llm_calls, clock.now()),
+            inp,
+            _context(bundle, args.max_llm_calls, clock),
+        )  # fmt: skip
+        output = outcome.output
+        if output is None:
+            err = outcome.result.error
+            reason = f"{err.code.value}: {err.message}" if err else "unknown error"
+            _print(out, f"Research failed: {reason}")
+            rows.append(f"  {number}. research failed ({reason}): {claim.text}")
+            continue
+        finished += 1
+        searches += output.searches
+        fetches += output.fetches
+        calls += outcome.result.usage.llm_calls
+        if args.verbose:
+            _report(out, outcome.result, output, True, time.perf_counter() - claim_started)
+        else:
+            for w in outcome.result.warnings:
+                _print(out, f"  warning: {w}")
+        _print_verdict(out, claim, output, policy)
+        result = verdict_for(claim, output, policy)
+        rows.append(
+            f"  {number}. {result.label.value} (rule {result.rule_id}; origins for/against "
+            f"{output.supporting_origins}/{output.refuting_origins}): {claim.text}"
+        )
+        stopped = output.stop_reason in FATAL_STOPS
+        if stopped:
+            _print(out, f"Stopping here: {output.stop_reason} would repeat for the next claim.")
+    _print(out, "\n=== Summary (one verdict per claim, none for the article as a whole)")
+    for row in rows:
+        _print(out, row)
+    _print(
+        out,
+        f"Searches: {searches}; pages fetched: {fetches}; research model calls: {calls}; total time: {time.perf_counter() - started:.0f}s.",
+    )
+    _print(out, "Labels are UNCALIBRATED drafts from untested defaults.")
+    return 0 if finished else 1
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    transport: Any | None = None,
+    search_transport: Any | None = None,
+    environ: Mapping[str, str] | None = None,
+    out: TextIO | None = None,
+    search: SearchPort | None = None,
+    fetch: FetchPort | None = None,
+) -> int:
+    stream = out if out is not None else sys.stdout
+    if out is None and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    args = _build_parser().parse_args(argv)
+    problem = _bad_arguments(args)
+    if problem:
+        _print(stream, problem)
+        return 2
+    try:
+        config = load_models_config(args.config)
+        needed = (EXTRACT_ROLE,) if args.list_only else (EXTRACT_ROLE, *ROLES)
+        missing = [r for r in needed if r not in config.roles]
+        if missing:
+            raise ConfigError(f"roles missing in {args.config}: {', '.join(missing)}")
+        bundle = build_router(config, environ=environ, transport=transport)
+    except ConfigError as exc:
+        _print(stream, f"Configuration problem: {exc}")
+        return 2
+
+    async def go() -> int:
+        try:
+            return await _run(args, bundle, stream, search, fetch, environ, search_transport)
+        finally:
+            await bundle.aclose()
+
+    return asyncio.run(go())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

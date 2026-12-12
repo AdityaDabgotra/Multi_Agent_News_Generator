@@ -5,7 +5,7 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 5.7 (research loop, origin analysis and an automatic verdict) of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search (SearXNG, Tavily, recorded fixtures), page snapshots, and the quarantined evidence reader and analyst. No database yet. Tests never need the internet or a running model.
+Steps 1 to 6 (article analysis: claims, research, origin analysis and a verdict per claim) of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search (SearXNG, Tavily, recorded fixtures), page snapshots, and the quarantined evidence reader and analyst. No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
@@ -42,7 +42,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 1258 passed)
+pytest                 # all tests (expected: 1611 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -70,6 +70,15 @@ mypy                   # strict type check of src/
    Then `python -m meridian.cli.try_extractor ping` (first call loads the model and is slow).
 4. `python -m meridian.cli.try_extractor extract --verbose` (runs the Claim Extractor on a synthetic sample and also lists any claims it dropped or re-anchored, and why). Compare prompt versions with `--prompt-version 1`.
 5. Record what you measure in `docs/research/model_bench.md`.
+
+## Check the claims of an article (manual)
+
+```bash
+python -m meridian.cli.analyze_article --url https://example.org/story --list-only
+python -m meridian.cli.analyze_article --article story.txt --max-claims 2 --provider tavily --tavily-topic news
+```
+
+Needs Ollama, and `TAVILY_API_KEY` unless `--list-only`. One verdict per claim, none for the whole article. Labels are uncalibrated drafts.
 
 ## Try page snapshots (optional, manual)
 

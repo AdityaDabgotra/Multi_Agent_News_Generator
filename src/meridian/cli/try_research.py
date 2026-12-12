@@ -43,7 +43,14 @@ from meridian.evidence import FileSnapshotStore, SnapshotError
 from meridian.ingestion import SnapshotsConfig, fetch_and_snapshot, load_snapshots_config
 from meridian.models import build_router, load_models_config
 from meridian.prompting import PromptRegistry
-from meridian.schemas import AgentTask, BudgetSlice, Claim, ClaimType, Impact
+from meridian.schemas import (
+    AgentTask,
+    BudgetSlice,
+    Claim,
+    ClaimType,
+    Impact,
+    VerificationResult,
+)
 from meridian.synthesis import ResearchFacts, build_verification
 from meridian.tools.extract import ExtractionError, load_extract_config
 from meridian.tools.fetch_gateway import FetchConfig, FetchError, FetchGateway, load_fetch_config
@@ -166,15 +173,29 @@ def _load_policy(path: str) -> VerificationPolicy:
     return load_policy(path) if Path(path).exists() else default_policy()
 
 
-def _print_verdict(out: TextIO, claim: Claim, output: Any, policy: VerificationPolicy) -> None:
+def verdict_for(claim: Claim, output: Any, policy: VerificationPolicy) -> VerificationResult:
+    """The decision table applied to one research run; copies of the input are left out."""
+    copies = {o.group_id for o in output.origins if o.copy_of_input}
+    independent = [o for o in output.origins if not o.copy_of_input]
     facts = ResearchFacts(
-        origins_read=len(output.origins),
+        origins_read=len(independent),
         complete=output.stop_reason in COMPLETE_STOPS,
-        circular_origin_ids=frozenset(o.group_id for o in output.origins if o.circular),
+        circular_origin_ids=frozenset(o.group_id for o in independent if o.circular),
     )
-    result = build_verification(
-        claim, output.evidence, facts, now=SystemClock().now(), policy=policy
+    return build_verification(
+        claim,
+        output.evidence,
+        facts,
+        now=SystemClock().now(),
+        policy=policy,
+        excluded_evidence_ids={
+            e.evidence_id for e in output.evidence if e.origin_group_id in copies
+        },
     )
+
+
+def _print_verdict(out: TextIO, claim: Claim, output: Any, policy: VerificationPolicy) -> None:
+    result = verdict_for(claim, output, policy)
     s = result.strength
     _print(out, "\nAutomatic verdict (decision table, no model chooses it):")
     _print(out, f"  {result.label.value}  (rule {result.rule_id}, policy {policy.version})")
@@ -231,6 +252,8 @@ def _report(out: TextIO, result: Any, output: Any, verbose: bool, wall: float) -
     _print(out, "\nIndependent origins (pages that copy one source count as ONE):")
     for n, o in enumerate(output.origins, start=1):
         flag = "  CIRCULAR SOURCING" if o.circular else ""
+        if o.copy_of_input:
+            flag += "  COPY OF YOUR ARTICLE (not counted)"
         _print(
             out,
             f"  origin {n}: {', '.join(o.domains)}  [supports={o.supports} refutes={o.refutes} context={o.context}]{flag}",
@@ -260,6 +283,39 @@ def _report(out: TextIO, result: Any, output: Any, verbose: bool, wall: float) -
     )
 
 
+def open_search(
+    args: argparse.Namespace,
+    environ: Mapping[str, str] | None,
+    transport: Any,
+    closers: list[Any],
+) -> SearchPort:
+    provider = build_provider(_search_config(args), environ=environ, transport=transport)
+    closers.append(provider)
+    return SearchProviderPort(provider)
+
+
+async def open_fetch(args: argparse.Namespace, clock: Any, closers: list[Any]) -> FetchPort:
+    tools = Path(args.tools_config)
+    snapshots = load_snapshots_config(tools) if tools.exists() else SnapshotsConfig()
+    store = FileSnapshotStore(args.store_dir or snapshots.directory)
+    fetch_config = load_fetch_config(tools) if tools.exists() else FetchConfig()
+    if args.no_robots:
+        fetch_config = fetch_config.model_copy(update={"respect_robots": False})
+    gateway = FetchGateway(fetch_config, clock=clock)
+    await gateway.__aenter__()
+    closers.append(gateway)
+    extract_config = load_extract_config(tools) if tools.exists() else None
+    return GatewayFetchPort(gateway, store, extract_config)
+
+
+async def close_all(closers: list[Any]) -> None:
+    for closer in closers:
+        if hasattr(closer, "aclose"):
+            await closer.aclose()
+        elif hasattr(closer, "__aexit__"):
+            await closer.__aexit__(None, None, None)
+
+
 async def _run(
     args: argparse.Namespace,
     bundle: Any,
@@ -284,23 +340,9 @@ async def _run(
     closers: list[Any] = []
     try:
         if search is None:
-            provider = build_provider(
-                _search_config(args), environ=environ, transport=search_transport
-            )
-            closers.append(provider)
-            search = SearchProviderPort(provider)
+            search = open_search(args, environ, search_transport, closers)
         if fetch is None:
-            tools = Path(args.tools_config)
-            snapshots = load_snapshots_config(tools) if tools.exists() else SnapshotsConfig()
-            store = FileSnapshotStore(args.store_dir or snapshots.directory)
-            fetch_config = load_fetch_config(tools) if tools.exists() else FetchConfig()
-            if args.no_robots:
-                fetch_config = fetch_config.model_copy(update={"respect_robots": False})
-            gateway = FetchGateway(fetch_config, clock=clock)
-            await gateway.__aenter__()
-            closers.append(gateway)
-            extract_config = load_extract_config(tools) if tools.exists() else None
-            fetch = GatewayFetchPort(gateway, store, extract_config)
+            fetch = await open_fetch(args, clock, closers)
         ctx = AgentContext(
             router=bundle.router,
             prompts=PromptRegistry(READER_PROMPTS, ANALYST_PROMPTS),
@@ -349,11 +391,7 @@ async def _run(
         _print(out, f"Problem: {exc}")
         return 2
     finally:
-        for closer in closers:
-            if hasattr(closer, "aclose"):
-                await closer.aclose()
-            elif hasattr(closer, "__aexit__"):
-                await closer.__aexit__(None, None, None)
+        await close_all(closers)
 
 
 def main(
