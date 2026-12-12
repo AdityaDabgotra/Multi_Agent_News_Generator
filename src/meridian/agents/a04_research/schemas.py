@@ -53,6 +53,8 @@ class ResearchInput(MeridianModel):
     stance_prompt_version: int | None = Field(default=None, ge=1)
     # Text of the article the claim came from. A page that reuses it is NOT independent evidence.
     input_text: str | None = Field(default=None, min_length=1)
+    # Count pages that rest on one named outlet or one person's statement as ONE origin (Step 8).
+    link_attribution: bool = True
     # The refutation-seeking round (Step 7): extra budget, on sites not used before.
     challenge_rounds: int = Field(default=2, ge=1, le=4)
     challenge_pages: int = Field(default=3, ge=1, le=10)
@@ -102,6 +104,7 @@ class OriginSummary(MeridianModel):
     refutes: int = 0
     context: int = 0
     circular: bool = False
+    linked_by: list[str] = Field(default_factory=list)  # named sources its pages rest on
     copy_of_input: bool = False  # reuses the input article's text: never counted
 
 

@@ -868,3 +868,46 @@ def test_a_broken_refutation_search_keeps_the_first_result() -> None:
 def test_research_that_failed_is_not_challenged() -> None:
     output, search, _ = challenged(SearchFailed("search_auth", "key refused"), [[hit(C)]], {})  # type: ignore[arg-type]
     assert output.stop_reason == "search_failed" and len(search.queries) == 1
+
+
+SHORT = "The Reserve Bank raised rates on Tuesday."
+
+
+def linked(first: str, second: str, claim_text: str = SHORT, **kw: Any):  # type: ignore[no-untyped-def]
+    """Two differently filled pages whose first sentences are ``first`` and ``second``."""
+    ctx, _ = make_ctx()
+    claim = make_claim().model_copy(update={"text": claim_text})
+    inp = ResearchInput(claim=claim, **kw)
+    agent = ResearchAgent(
+        FakeSearch([[hit(A), hit(B)]]), FakeFetch({A: page(first), B: page(second)})
+    )
+    outcome = asyncio.run(agent.execute(make_task(), inp, ctx))
+    assert outcome.output is not None
+    return outcome.output
+
+
+BY_VALE = "Vale said the Reserve Bank raised rates on Tuesday."
+CITING = "The Reserve Bank raised rates on Tuesday, according to Reuters."
+
+
+@pytest.mark.parametrize(
+    ("sentence", "label"), [(BY_VALE, "statement by Vale"), (CITING, "cites Reuters")]
+)
+def test_pages_resting_on_one_named_source_are_one_origin(sentence: str, label: str) -> None:
+    output = linked(sentence, sentence)
+    assert output.supporting_origins == 1 and len(output.origins) == 1
+    assert any(label in text for text in output.origins[0].linked_by)
+
+
+def test_linking_can_be_switched_off() -> None:
+    output = linked(BY_VALE, BY_VALE, link_attribution=False)
+    assert output.supporting_origins == 2 and not output.origins[0].linked_by
+
+
+def test_a_claim_about_saying_something_is_not_linked_by_speaker() -> None:
+    claim = "Vale said the Reserve Bank raised rates on Tuesday."
+    assert linked(BY_VALE, BY_VALE, claim).supporting_origins == 2
+
+
+def test_different_speakers_stay_independent() -> None:
+    assert linked(BY_VALE, BY_VALE.replace("Vale", "Oru")).supporting_origins == 2

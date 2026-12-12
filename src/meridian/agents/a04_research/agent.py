@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TypeVar
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from meridian.agents.a04_reader import PassageReaderAgent, ReaderInput
 from meridian.agents.a04_research.ports import (
@@ -40,10 +40,17 @@ from meridian.agents.a05_evidence_analyst import (
     EvidenceAnalystAgent,
     PassageRef,
 )
+from meridian.agents.a05_evidence_analyst.guards import is_speech_claim
 from meridian.agents.base import AgentContext, AgentOutput, BaseAgent
 from meridian.core import BudgetError, DeadlineExceeded, KillSwitchEngaged
 from meridian.core.budget import Resource
 from meridian.evidence import LineageResult, SourceDocument, analyze_lineage
+from meridian.evidence.attribution import (
+    cited_outlets,
+    outlet_of_domain,
+    paragraph_of,
+    speaker_of,
+)
 from meridian.models import RouterError
 from meridian.schemas import Evidence, FailureCode, SourceType, Stance, Usage
 
@@ -297,6 +304,12 @@ def _input_group(lineage: LineageResult | None) -> UUID | None:
     return lineage.doc_to_group.get(INPUT_DOC_ID) if lineage else None
 
 
+def _shared(labels: list[set[str]]) -> list[str]:
+    """The named sources that two or more pages of one origin rest on."""
+    counts = Counter(label for page in labels for label in page)
+    return sorted(label for label, n in counts.items() if n > 1)
+
+
 @dataclass(frozen=True)
 class _Phase:
     page_limit: int  # total pages read (both rounds) at which this round ends
@@ -350,6 +363,8 @@ class _State:
         if not self.lineage_docs:
             return None, {}
         documents = list(self.lineage_docs.values())
+        if self.inp.link_attribution:
+            documents = self._with_attribution(documents)
         if self.inp.input_text:
             documents.append(SourceDocument(doc_id=INPUT_DOC_ID, text=self.inp.input_text))
         lineage = analyze_lineage(documents)
@@ -362,6 +377,44 @@ class _State:
             for evidence_id in doc.evidence_ids:
                 counter[by_id[evidence_id].stance] += 1
         return lineage, counts
+
+    def _rests_on(self) -> dict[UUID, set[str]]:
+        """For each page: the outlets it cites and, if all its decisive quotes are one person's
+        statement, that person. A claim that somebody SAID something is not linked by speaker:
+        there the pages are witnesses of the saying, not repeaters of its content."""
+        by_id = {e.evidence_id: e for e in self.evidence}
+        by_speaker = not is_speech_claim(self.inp.claim.text)
+        result: dict[UUID, set[str]] = {}
+        for doc in self.documents:
+            if doc.snapshot_id not in self.lineage_docs:
+                continue
+            text = self.lineage_docs[doc.snapshot_id].text
+            quotes = [
+                by_id[i].excerpt
+                for i in doc.evidence_ids
+                if by_id[i].stance in (Stance.SUPPORTS, Stance.REFUTES)
+            ]
+            own = outlet_of_domain(doc.domain)
+            found = cited_outlets(text, [paragraph_of(text, q) for q in quotes])
+            labels = {f"cites {o}" for o in found if o != own}
+            if own:
+                labels.add(f"cites {own}")  # the outlet's own page belongs with those citing it
+            speakers = {speaker_of(q) for q in quotes}
+            if by_speaker and len(speakers) == 1 and None not in speakers:
+                labels.add(f"rests on a statement by {speakers.pop()}")
+            result[doc.snapshot_id] = labels
+        return result
+
+    def _with_attribution(self, documents: list[SourceDocument]) -> list[SourceDocument]:
+        """Pages resting on the same source all cite one stand-in node, which joins them."""
+        rests_on = self._rests_on()
+        nodes: dict[str, UUID] = {}
+        linked = []
+        for document in documents:
+            labels = rests_on.get(document.doc_id, set())
+            ids = {nodes.setdefault(label, uuid5(NAMESPACE_URL, label)) for label in labels}
+            linked.append(replace(document, cites=frozenset(ids)))
+        return linked + [SourceDocument(doc_id=i, text="") for i in nodes.values()]
 
     def decisive(self) -> int:
         """Independent origins (not sites) with at least one supporting or refuting passage.
@@ -393,6 +446,7 @@ class _State:
         url_of = {d.snapshot_id: d for d in self.documents if d.snapshot_id}
         origins: list[OriginSummary] = []
         own = _input_group(lineage)
+        rests_on = self._rests_on() if self.inp.link_attribution else {}
         for group in lineage.groups:
             docs = [url_of[i] for i in group.doc_ids if i in url_of]
             if not docs:  # the input article alone: it is not something that was read
@@ -409,6 +463,9 @@ class _State:
                     refutes=tally[Stance.REFUTES],
                     context=tally[Stance.CONTEXT],
                     circular=group.circular_sourcing,
+                    linked_by=_shared(
+                        [rests_on.get(i, set()) for i in group.doc_ids if i in url_of]
+                    ),
                     copy_of_input=group.group_id == own,
                 )
             )

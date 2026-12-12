@@ -224,6 +224,11 @@ def add_challenge_arguments(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--challenge-rounds", type=int, default=2, choices=range(1, 5))
     p.add_argument("--challenge-pages", type=int, default=3, choices=range(1, 11))
+    p.add_argument(
+        "--no-attribution",
+        action="store_true",
+        help="do not merge pages that cite one outlet or rest on one person's statement",
+    )
 
 
 def research_line(output: Any) -> str:
@@ -319,6 +324,8 @@ def _report(out: TextIO, result: Any, output: Any, verbose: bool, wall: float) -
     _print(out, "\nIndependent origins (pages that copy one source count as ONE):")
     for n, o in enumerate(output.origins, start=1):
         flag = "  CIRCULAR SOURCING" if o.circular else ""
+        if o.linked_by:
+            flag += f"  joined because its pages {'; '.join(o.linked_by)}"
         if o.copy_of_input:
             flag += "  COPY OF YOUR ARTICLE (not counted)"
         _print(
@@ -428,6 +435,7 @@ async def _run(
         rule = challenge_rule(args.challenge, claim, policy) if policy else None
         inp = ResearchInput(
             challenge_rounds=args.challenge_rounds, challenge_pages=args.challenge_pages,
+            link_attribution=not args.no_attribution,
             claim=claim, max_rounds=args.max_rounds, max_pages=args.max_pages,
             max_fetch_attempts=args.max_fetches, min_decisive_origins=args.min_origins, date_to=date_to,
             exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,

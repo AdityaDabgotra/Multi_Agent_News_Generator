@@ -80,9 +80,14 @@ _QUOTE_SPEECH = re.compile(
 )
 
 
+def is_speech_claim(claim_text: str) -> bool:
+    """True if the claim is that somebody said something."""
+    return bool(_CLAIM_SPEECH.search(claim_text))
+
+
 def lacks_reported_speech(claim_text: str, quote: str) -> bool:
     """True if the claim is that something was said and the quote reports no saying (English)."""
-    return bool(_CLAIM_SPEECH.search(claim_text)) and not _QUOTE_SPEECH.search(quote)
+    return is_speech_claim(claim_text) and not _QUOTE_SPEECH.search(quote)
 
 
 def stance_from_facts(facts: Sequence[FactCheck]) -> Stance | None:

@@ -5,7 +5,7 @@ separately in `docs/blueprint/`) for the full design.
 
 ## Status
 
-Steps 1 to 7 (article analysis: claims, research, refutation search, origin analysis and a verdict per claim) of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search (SearXNG, Tavily, recorded fixtures), page snapshots, and the quarantined evidence reader and analyst. No database yet. Tests never need the internet or a running model.
+Steps 1 to 8 (article analysis: claims, research, refutation search, origin and attribution analysis and a verdict per claim) of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search (SearXNG, Tavily, recorded fixtures), page snapshots, and the quarantined evidence reader and analyst. No database yet. Tests never need the internet or a running model.
 
 | Package | Purpose |
 |---|---|
@@ -42,7 +42,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 1632 passed)
+pytest                 # all tests (expected: 1649 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting

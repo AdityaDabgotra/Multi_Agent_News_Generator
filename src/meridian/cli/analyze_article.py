@@ -304,6 +304,7 @@ async def _research_all(
             exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
             stance_prompt_version=args.stance_version, input_text=article.text,
             challenge_rounds=args.challenge_rounds, challenge_pages=args.challenge_pages,
+            link_attribution=not args.no_attribution,
         )  # fmt: skip
         claim_started = time.perf_counter()
         outcome = await ResearchAgent(search, fetch, challenge_rule(args.challenge, claim, policy)).execute(
