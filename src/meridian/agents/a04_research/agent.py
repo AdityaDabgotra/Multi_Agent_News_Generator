@@ -27,6 +27,7 @@ from meridian.agents.a04_research.schemas import (
     DocumentRecord,
     DocumentStatus,
     DomainSummary,
+    OriginSummary,
     QueryRecord,
     ResearchInput,
     ResearchOutput,
@@ -41,8 +42,9 @@ from meridian.agents.a05_evidence_analyst import (
 from meridian.agents.base import AgentContext, AgentOutput, BaseAgent
 from meridian.core import BudgetError, DeadlineExceeded, KillSwitchEngaged
 from meridian.core.budget import Resource
+from meridian.evidence import LineageResult, SourceDocument, analyze_lineage
 from meridian.models import RouterError
-from meridian.schemas import Evidence, FailureCode, Stance, Usage
+from meridian.schemas import Evidence, FailureCode, SourceType, Stance, Usage
 
 T = TypeVar("T")
 MAX_DETAIL = 300
@@ -136,8 +138,8 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
                 raise _Stop("max_fetches")
             record.selected += 1
             await self._read(item, inp, ctx, state)
-            if state.decisive() >= inp.min_decisive_domains:
-                raise _Stop("enough_domains")
+            if state.decisive() >= inp.min_decisive_origins:
+                raise _Stop("enough_origins")
             if state.model_failures >= MAX_CONSECUTIVE_MODEL_FAILURES:
                 raise _Stop("model_unavailable")
         if state.reads() >= inp.max_pages:
@@ -175,6 +177,12 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
         if len(text) < inp.min_text_chars:
             record("too_little_text", text_chars=len(text), **common)
             return
+        state.lineage_docs[snapshot.snapshot_id] = SourceDocument(
+            doc_id=snapshot.snapshot_id,
+            text=text,
+            published_at=snapshot.published_at,
+            is_primary_record=classify_source(domain) is SourceType.PRIMARY_OFFICIAL,
+        )
         try:
             read = await PassageReaderAgent().run(
                 ReaderInput(
@@ -239,6 +247,7 @@ class _State:
         self.searches = 0
         self.fetches = 0
         self.model_failures = 0
+        self.lineage_docs: dict[UUID, SourceDocument] = {}
 
     def reads(self) -> int:
         """Pages fetched AND given to the reader (failures and thin pages do not count)."""
@@ -260,9 +269,60 @@ class _State:
                 counter[by_id[evidence_id].stance] += 1
         return result
 
+    def _origins(self) -> tuple[LineageResult | None, dict[UUID, Counter[Stance]]]:
+        """Origin groups of the pages read, and the stances found in each group."""
+        if not self.lineage_docs:
+            return None, {}
+        lineage = analyze_lineage(list(self.lineage_docs.values()))
+        by_id = {e.evidence_id: e for e in self.evidence}
+        counts: dict[UUID, Counter[Stance]] = {}
+        for doc in self.documents:
+            if doc.snapshot_id is None or doc.snapshot_id not in lineage.doc_to_group:
+                continue
+            counter = counts.setdefault(lineage.group_of(doc.snapshot_id), Counter())
+            for evidence_id in doc.evidence_ids:
+                counter[by_id[evidence_id].stance] += 1
+        return lineage, counts
+
     def decisive(self) -> int:
-        stances = self._domain_stances()
-        return sum(1 for c in stances.values() if c[Stance.SUPPORTS] or c[Stance.REFUTES])
+        """Independent origins (not sites) with at least one supporting or refuting passage."""
+        _, counts = self._origins()
+        return sum(1 for c in counts.values() if c[Stance.SUPPORTS] or c[Stance.REFUTES])
+
+    def _origin_summaries(
+        self, lineage: LineageResult | None, counts: dict[UUID, Counter[Stance]]
+    ) -> tuple[list[OriginSummary], list[Evidence]]:
+        """One summary per origin group, and the evidence with its ``origin_group_id`` filled in."""
+        if lineage is None:
+            return [], list(self.evidence)
+        doc_of = {
+            ev_id: doc for doc in self.documents for ev_id in doc.evidence_ids if doc.snapshot_id
+        }
+        evidence = [
+            e.model_copy(
+                update={"origin_group_id": lineage.group_of(doc_of[e.evidence_id].snapshot_id)}  # type: ignore[arg-type]
+            )
+            for e in self.evidence
+        ]
+        url_of = {d.snapshot_id: d for d in self.documents if d.snapshot_id}
+        origins: list[OriginSummary] = []
+        for group in lineage.groups:
+            docs = [url_of[i] for i in group.doc_ids if i in url_of]
+            tally = counts.get(group.group_id, Counter())
+            root = url_of.get(group.root_doc_id)
+            origins.append(
+                OriginSummary(
+                    group_id=group.group_id,
+                    domains=sorted({d.domain for d in docs}),
+                    urls=[d.url for d in docs],
+                    root_url=root.url if root else None,
+                    supports=tally[Stance.SUPPORTS],
+                    refutes=tally[Stance.REFUTES],
+                    context=tally[Stance.CONTEXT],
+                    circular=group.circular_sourcing,
+                )
+            )
+        return origins, evidence
 
     def finish(self, reason: StopReason, ctx: AgentContext) -> AgentOutput[ResearchOutput]:
         stances = self._domain_stances()
@@ -280,20 +340,26 @@ class _State:
         supporting = sum(1 for d in domains if d.supports)
         refuting = sum(1 for d in domains if d.refutes)
         decisive = sum(1 for d in domains if d.supports or d.refutes)
+        lineage, counts = self._origins()
+        origins, evidence = self._origin_summaries(lineage, counts)
         output = ResearchOutput(
-            evidence=self.evidence,
+            evidence=evidence,
             documents=self.documents,
             queries=self.queries,
             domains=domains,
+            origins=origins,
             stop_reason=reason,
             searches=self.searches,
             fetches=self.fetches,
             supporting_domains=supporting,
             refuting_domains=refuting,
             decisive_domains=decisive,
+            supporting_origins=sum(1 for o in origins if o.supports),
+            refuting_origins=sum(1 for o in origins if o.refutes),
+            decisive_origins=sum(1 for o in origins if o.supports or o.refutes),
         )
         usage = self.usage.plus(Usage(tool_calls=self.searches + self.fetches))
-        complete = reason in ("enough_domains", "max_pages", "queries_exhausted")
+        complete = reason in ("enough_origins", "max_pages", "queries_exhausted")
         if not complete:
             self.warnings.append(f"the research stopped early: {reason}")
         return AgentOutput(
@@ -301,9 +367,10 @@ class _State:
             usage=usage,
             summary=(
                 f"{len(self.evidence)} evidence item(s) from {self.reads()} page(s) read on "
-                f"{len(pages)} site(s); {decisive} site(s) support or refute; stopped: {reason}."
+                f"{len(pages)} site(s) and {len(origins)} origin(s); "
+                f"{output.decisive_origins} origin(s) support or refute; stopped: {reason}."
             ),
             warnings=self.warnings,
             status="ok" if complete else "partial",
-            output_refs={"evidence_ids": [e.evidence_id for e in self.evidence]},
+            output_refs={"evidence_ids": [e.evidence_id for e in evidence]},
         )

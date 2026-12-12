@@ -2,6 +2,7 @@
 """The research loop with fake search, fake page fetching and a scripted model. SYNTHETIC data."""
 
 import asyncio
+import itertools
 import json
 import random
 import re
@@ -53,8 +54,18 @@ BACKGROUND = "The bank was founded decades ago and holds regular meetings of its
 FILLER = "\n\n".join(f"Paragraph {i}: {BACKGROUND}" for i in range(4))
 
 
-def page(sentence: str = KEY) -> str:
-    return f"{sentence}\n\n{FILLER}"
+_pages = itertools.count()
+
+
+def page(sentence: str = KEY, tag: str | None = None) -> str:
+    """A page whose first paragraph is ``sentence`` and whose other text is unique to the page, so
+    that two pages are different origins unless a test copies one on purpose."""
+    tag = tag or f"t{next(_pages)}"
+    filler = "\n\n".join(
+        f"Section {tag} part {n}: " + " ".join(f"{tag}x{n}y{k}" for k in range(25))
+        for n in range(4)
+    )
+    return f"{sentence}\n\n{filler}"
 
 
 def make_claim() -> Claim:
@@ -210,7 +221,7 @@ def test_it_stops_as_soon_as_enough_sites_support_or_refute() -> None:
     outcome = research(search, fetch, ctx)
     out = outcome.output
     assert outcome.result.status == "ok" and out is not None
-    assert out.stop_reason == "enough_domains" and out.searches == 1 and out.fetches == 3
+    assert out.stop_reason == "enough_origins" and out.searches == 1 and out.fetches == 3
     assert fetch.fetched == [
         "https://alpha.example/a",
         "https://beta.example/b",
@@ -247,7 +258,7 @@ def test_the_queries_run_in_order_one_per_round_and_pages_are_never_read_twice()
     second = [hit("https://alpha.example/a"), hit("https://beta.example/b")]
     search = FakeSearch([first, second, []])
     fetch = FakeFetch(ALL_PAGES | {"https://alpha.example/a2": page()})
-    out = research(search, fetch, ctx, min_decisive_domains=10).output
+    out = research(search, fetch, ctx, min_decisive_origins=10).output
     assert out is not None and out.stop_reason == "queries_exhausted" and out.searches == 3
     assert search.queries[0] == CLAIM_TEXT.rstrip() and len(set(search.queries)) == 3
     assert fetch.fetched == [
@@ -326,7 +337,7 @@ def test_nothing_published_after_the_cutoff_is_read() -> None:
     ctx, _ = make_ctx()
     search, fetch = FakeSearch([results]), FakeFetch(pages)
     out = research(
-        search, fetch, ctx, max_rounds=1, date_to=date(2026, 12, 1), min_decisive_domains=5
+        search, fetch, ctx, max_rounds=1, date_to=date(2026, 12, 1), min_decisive_origins=5
     ).output
     assert out is not None and fetch.fetched == [
         "https://beta.example/b",
@@ -344,7 +355,7 @@ def test_a_failing_search_that_may_work_later_does_not_end_the_research() -> Non
             [hit("https://alpha.example/a")],
         ]
     )
-    out = research(search, FakeFetch(ALL_PAGES), ctx, min_decisive_domains=10).output
+    out = research(search, FakeFetch(ALL_PAGES), ctx, min_decisive_origins=10).output
     assert out is not None and out.queries[0].error is not None and out.searches == 3
     assert len(out.evidence) == 1
 
@@ -366,14 +377,14 @@ def test_the_page_limit_ends_the_research() -> None:
         ctx,
         max_pages=2,
         pages_per_round=4,
-        min_decisive_domains=10,
+        min_decisive_origins=10,
     ).output
     assert out is not None and out.stop_reason == "max_pages" and len(out.documents) == 2
 
 
 def test_running_out_of_tool_calls_keeps_what_was_found_and_says_why() -> None:
     ctx, _ = make_ctx(limits=BudgetLimits(400, 5_000_000, 2, 4, 3600))  # one search and one fetch
-    outcome = research(FakeSearch([THREE]), FakeFetch(ALL_PAGES), ctx, min_decisive_domains=10)
+    outcome = research(FakeSearch([THREE]), FakeFetch(ALL_PAGES), ctx, min_decisive_origins=10)
     out = outcome.output
     assert (
         out is not None
@@ -397,7 +408,7 @@ def test_a_stopped_kill_switch_ends_the_research_cleanly() -> None:
 def test_two_model_failures_in_a_row_end_the_research() -> None:
     adapter = FakeAdapter([ProviderUnavailable("down")] * 20)
     ctx, _ = make_ctx(adapter)
-    outcome = research(FakeSearch([THREE]), FakeFetch(ALL_PAGES), ctx, min_decisive_domains=10)
+    outcome = research(FakeSearch([THREE]), FakeFetch(ALL_PAGES), ctx, min_decisive_origins=10)
     out = outcome.output
     assert out is not None and out.stop_reason == "model_unavailable"
     assert [d.status for d in out.documents] == [
@@ -452,7 +463,7 @@ def test_the_same_inputs_give_the_same_decisions() -> None:
     def summary() -> tuple[Any, ...]:
         ctx, _ = make_ctx()
         out = research(
-            FakeSearch([THREE, []]), FakeFetch(ALL_PAGES), ctx, min_decisive_domains=10
+            FakeSearch([THREE, []]), FakeFetch(ALL_PAGES), ctx, min_decisive_origins=10
         ).output
         assert out is not None
         return (
@@ -472,7 +483,7 @@ def test_input_limits_are_enforced() -> None:
     for bad in (
         {"max_rounds": 0},
         {"max_pages": 99},
-        {"min_decisive_domains": 0},
+        {"min_decisive_origins": 0},
         {"max_per_domain": 9},
     ):
         with pytest.raises(ValidationError):
@@ -519,7 +530,7 @@ def test_the_page_limit_is_checked_before_each_search() -> None:
     search = FakeSearch([[hit("https://alpha.example/a")], [hit("https://beta.example/b")], []])
     fetch = FakeFetch(ALL_PAGES)
     out = research(
-        search, fetch, ctx, max_pages=1, pages_per_round=1, min_decisive_domains=10, max_rounds=3
+        search, fetch, ctx, max_pages=1, pages_per_round=1, min_decisive_origins=10, max_rounds=3
     ).output
     assert out is not None and out.stop_reason == "max_pages" and out.searches == 1
     assert fetch.fetched == ["https://alpha.example/a"]
@@ -552,7 +563,7 @@ def test_pages_that_cannot_be_fetched_do_not_use_up_the_page_budget() -> None:
         ctx,
         max_pages=2,
         pages_per_round=2,
-        min_decisive_domains=10,
+        min_decisive_origins=10,
         max_rounds=1,
         max_fetch_attempts=20,
     ).output
@@ -582,7 +593,7 @@ def test_a_failing_candidate_is_replaced_by_the_next_one_in_the_same_round() -> 
         FakeFetch(pages),
         ctx,
         pages_per_round=1,
-        min_decisive_domains=10,
+        min_decisive_origins=10,
         max_rounds=1,
     ).output
     assert out is not None
@@ -630,7 +641,7 @@ def test_sites_that_could_not_be_read_are_not_listed_among_what_sites_say() -> N
         FakeFetch(pages),
         ctx,
         max_rounds=1,
-        min_decisive_domains=10,
+        min_decisive_origins=10,
     ).output
     assert out is not None and [d.domain for d in out.domains] == ["alpha.example"]
     assert [d.status for d in out.documents] == [
@@ -657,3 +668,143 @@ def test_professional_network_profiles_are_skipped_by_default() -> None:
         max_rounds=1,
     )
     assert fetch.fetched == ["https://alpha.example/a"]
+
+
+# --- Step 5.6: origins (copies of one source are one origin, not several sites) -------------------
+
+
+def many_a(*hosts: str) -> list[SearchItem]:
+    return [hit(f"https://{h}.example/a") for h in hosts]
+
+
+def test_three_sites_copying_one_wire_story_are_one_origin() -> None:
+    wire = page(tag="wire")
+    pages = {f"https://{h}.example/a": wire for h in ("alpha", "beta", "gamma")}
+    ctx, _ = make_ctx()
+    out = research(
+        FakeSearch([many_a("alpha", "beta", "gamma")]),
+        FakeFetch(pages),
+        ctx,
+        max_rounds=1,
+        min_decisive_origins=3,
+    ).output
+    assert out is not None
+    assert out.supporting_domains == 3 and out.supporting_origins == 1 and out.decisive_origins == 1
+    assert out.stop_reason == "queries_exhausted"  # three sites did NOT reach three origins
+    assert len(out.origins) == 1 and out.origins[0].domains == [
+        "alpha.example",
+        "beta.example",
+        "gamma.example",
+    ]
+    assert (
+        len({e.origin_group_id for e in out.evidence}) == 1
+        and out.evidence[0].origin_group_id == out.origins[0].group_id
+    )
+
+
+def test_the_stop_rule_counts_origins_not_sites() -> None:
+    wire = page(tag="wire")
+    pages = {
+        "https://alpha.example/a": wire,
+        "https://beta.example/a": wire,
+        "https://gamma.example/a": page(),
+        "https://delta.example/a": page(),
+        "https://eps.example/a": page(),
+    }
+    ctx, _ = make_ctx()
+    fetch = FakeFetch(pages)
+    out = research(
+        FakeSearch([many_a("alpha", "beta", "gamma", "delta", "eps")]),
+        fetch,
+        ctx,
+        max_rounds=1,
+        pages_per_round=5,
+        min_decisive_origins=3,
+    ).output
+    assert out is not None and out.stop_reason == "enough_origins"
+    assert fetch.fetched == [
+        "https://alpha.example/a",
+        "https://beta.example/a",
+        "https://gamma.example/a",
+        "https://delta.example/a",
+    ]
+    assert out.decisive_origins == 3 and out.supporting_domains == 4 and len(out.origins) == 3
+
+
+def test_independent_pages_that_share_one_sentence_are_separate_origins() -> None:
+    ctx, _ = make_ctx()
+    out = research(
+        FakeSearch([many_a("alpha", "beta")]),
+        FakeFetch({"https://alpha.example/a": page(), "https://beta.example/a": page()}),
+        ctx,
+        max_rounds=1,
+        min_decisive_origins=5,
+    ).output
+    assert out is not None and out.supporting_origins == 2 and len(out.origins) == 2
+    assert out.evidence[0].origin_group_id != out.evidence[1].origin_group_id
+
+
+def test_a_denial_and_a_confirmation_are_counted_per_origin() -> None:
+    ctx, _ = make_ctx()
+    pages = {"https://alpha.example/a": page(), "https://beta.example/a": page(DENY)}
+    out = research(
+        FakeSearch([many_a("alpha", "beta")]),
+        FakeFetch(pages),
+        ctx,
+        max_rounds=1,
+        min_decisive_origins=5,
+    ).output
+    assert out is not None and (
+        out.supporting_origins,
+        out.refuting_origins,
+        out.decisive_origins,
+    ) == (1, 1, 2)
+
+
+def test_origins_cover_only_pages_that_were_read_and_name_a_root() -> None:
+    wire = page(tag="wire")
+    pages = {
+        "https://alpha.example/a": wire,
+        "https://beta.example/a": wire,
+        "https://thin.example/a": "Too short.",
+        "https://down.example/a": FetchFailed("http_error", "403"),
+    }
+    ctx, _ = make_ctx()
+    out = research(
+        FakeSearch([many_a("alpha", "beta", "thin", "down")]),
+        FakeFetch(pages),
+        ctx,
+        max_rounds=1,
+        min_decisive_origins=5,
+    ).output
+    assert out is not None and len(out.origins) == 1
+    group = out.origins[0]
+    assert (
+        sorted(group.urls) == ["https://alpha.example/a", "https://beta.example/a"]
+        and group.root_url in group.urls
+    )
+    assert group.circular is False
+
+
+def test_no_pages_read_means_no_origins() -> None:
+    ctx, _ = make_ctx()
+    out = research(FakeSearch([[]]), FakeFetch({}), ctx, max_rounds=1).output
+    assert out is not None and out.origins == [] and out.decisive_origins == 0
+
+
+def test_an_official_page_copied_by_news_is_one_origin_rooted_at_the_official_page() -> None:
+    wire = page(tag="statement")
+    pages = {
+        "https://news.example/a": (wire, datetime(2026, 12, 1, tzinfo=UTC)),
+        "https://pib.gov.in/a": wire,
+    }  # the news copy is DATED earlier
+    ctx, _ = make_ctx()
+    out = research(
+        FakeSearch([[hit("https://news.example/a"), hit("https://pib.gov.in/a")]]),
+        FakeFetch(pages),
+        ctx,
+        max_rounds=1,
+        min_decisive_origins=5,
+    ).output
+    assert out is not None and len(out.origins) == 1
+    assert out.origins[0].root_url == "https://pib.gov.in/a"

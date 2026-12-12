@@ -14,6 +14,7 @@ from meridian.agents.a04_research.queries import build_queries, keywords
 from meridian.agents.a04_research.schemas import (
     DocumentRecord,
     DomainSummary,
+    OriginSummary,
     QueryRecord,
     ResearchInput,
     ResearchOutput,
@@ -35,6 +36,7 @@ __all__ = [
     "FetchPort",
     "FetchedDocument",
     "PortFailure",
+    "OriginSummary",
     "QueryRecord",
     "ResearchAgent",
     "ResearchInput",

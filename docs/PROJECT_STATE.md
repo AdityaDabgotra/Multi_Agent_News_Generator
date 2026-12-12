@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 5.5.1 | Written: 2026-12-11 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 5.6 | Written: 2026-12-11 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -47,7 +47,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 5.5 research loop** `agents/a04_research/` (ports, deterministic queries, URL selection, the loop with code-decided stopping), `cli/try_research.py` wiring Tavily and the Fetch Gateway to it | **Built; verified in the author's sandbox with fake search, fake pages and a scripted model (1549 tests). Owner confirmation pending; NEVER run live end to end** (section 2.18) |
 | **Step 5.5 research loop confirmed by the owner (2026-12-11):** `pytest` 1549 passed; two live `try_research` runs worked end to end (section 2.19) | **Done and confirmed** |
 | **Step 5.5.1** fixes from those live runs: only pages actually READ count toward the page limit; replacement candidates; separate fetch-attempt limit (`--max-fetches`); failed sites no longer listed among "what each site says"; LinkedIn skipped | **Built; verified in the author's sandbox (1556 tests). Owner confirmation pending; not yet re-run live** (section 2.19) |
-| Step 5.6 onward | Not started |
+| **Step 5.6 origin analysis in the research loop:** pages that copy one source are ONE origin; the stop rule, the evidence and the printed report count origins, not sites | **Built; verified in the author's sandbox (1563 tests). Owner confirmation pending; Step 5.5.1 also still pending a live re-run** (section 2.20) |
+| Step 5.7 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
@@ -330,6 +331,18 @@ What worked: the whole chain (Tavily with dates, Fetch Gateway with robots.txt a
 - Not changed on purpose: the 5 MiB response limit in the Fetch Gateway (live blogs can exceed it; it can be raised in `config/tools.yaml` under the fetch settings if needed); no retry on HTTP 403 (some sites block bots; respecting that is the policy).
 - One mutant (ignoring the attempt limit when sizing the candidate pool) is equivalent in behaviour, so it was not closed with a test.
 
+### 2.20 Step 5.6: origin analysis in the research loop
+
+The owner's first live runs (section 2.19) counted sites by host name. A wire story copied by three sites is one origin, not three independent confirmations. The loop now uses the project's existing PURE lineage logic (`evidence/lineage.py`, text reuse by shingled containment with the thresholds in `config/verification_policy.yaml` defaults) on the pages it reads:
+- every page that is fetched and long enough is added as a `SourceDocument` (text, publication date from the snapshot, and `is_primary_record` for hosts classified `primary_official`);
+- `ResearchOutput.origins` lists each group (`OriginSummary`: sites, URLs, `root_url` = the primary page if any, else the earliest dated page, `supports`, `refutes`, `context`, `circular`); `supporting_origins`, `refuting_origins`, `decisive_origins` count groups; the old per-site counts stay;
+- every `Evidence` gets its `origin_group_id`;
+- the stop rule now counts ORIGINS: `ResearchInput.min_decisive_origins` (CLI `--min-origins`, the old `--min-sites` still works as an alias) and the stop reason is `enough_origins` (was `enough_domains`);
+- the CLI prints an "Independent origins" block and "Origins supporting/refuting (sites: a / b)".
+
+Tests: 1563 in total; 8 deliberate bugs injected into the origin code, 6 caught outright; the two survivors are known: `circular` is always false in this slice (the extractor does not give outbound links, so no citation edges exist) and the CLI circular flag, so both are untestable until links are available.
+**Limits (not hidden):** origins are found by reused text only: a rewritten (paraphrased or translated) copy of a wire story looks independent; no citation links; no attribution analysis ("according to Reuters" is not yet detected); boilerplate text shared across sites could create false groups (rare, since only one page per site is read by default).
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -392,7 +405,7 @@ meridian/
       │                 test_router.py (28), test_http_errors.py (22), test_ollama.py (28),
       │                 test_openai_compat.py (18), test_config.py (18)
       ├─ prompting/     test_untrusted.py (7), test_registry.py (14)
-      ├─ agents/        test_research_loop.py (28), test_research_queries_selection.py (26), test_base.py (9), test_claim_extractor.py (43), test_passage_reader.py (16),
+      ├─ agents/        test_research_loop.py (35), test_research_queries_selection.py (26), test_base.py (9), test_claim_extractor.py (43), test_passage_reader.py (16),
       │                 test_reader_chunking.py (7), test_evidence_analyst.py (25), test_evidence_guards.py (22)
       ├─ tools/         test_search_tavily.py (34), (plus the files below)
       ├─ cli/           test_try_research.py (13), test_eval_stance.py (13), test_try_evidence.py (5), test_try_extractor.py (22), test_try_fetch.py (9), test_try_search.py (6),
@@ -411,7 +424,7 @@ meridian/
       ├─ synthesis/     test_assembly.py (13)
       └─ test_architecture.py (23)
 ```
-Totals: 1556 tests across 54 test files; 105 Python source files plus nine prompt templates and two config files, one test fixture.
+Totals: 1563 tests across 54 test files; 105 Python source files plus nine prompt templates and two config files, one test fixture.
 
 ### 4.2 Module reference
 
@@ -769,7 +782,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1556 passed
+pytest                         # expect: 1563 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -842,24 +855,25 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to unpack all files and confirm `1556 passed`, then re-run the two live commands below to see the fixed page budget (Ollama running, `TAVILY_API_KEY` set for the session; the first one took 455 s before):
+First ask the owner to unpack all files and confirm `1563 passed`, then re-run the two live commands (Ollama running, `TAVILY_API_KEY` set for the session) to see both the fixed page budget (5.5.1) and the new origin block (5.6):
 
-`python -m meridian.cli.try_research --claim "Gadi Eisenkot told President Isaac Herzog on Sunday that he had formed a government." --provider tavily --tavily-topic news --max-pages 4 --min-sites 3`
+`python -m meridian.cli.try_research --claim "Gadi Eisenkot told President Isaac Herzog on Sunday that he had formed a government." --provider tavily --tavily-topic news --max-pages 4 --min-origins 3`
 
-and the same with a claim that is NOT true (for example `"Benjamin Netanyahu resigned as prime minister on Sunday."`). Expect 10 to 25 minutes per run on the local model. Ask for the full output of both. Things to look for: pages that fail to fetch (robots.txt, paywalls, scripts), thin pages, how many sites reach a supporting or refuting passage, whether quotes are right, how many Tavily credits were used (one per search, at most `--max-rounds`).
+`python -m meridian.cli.try_research --claim "Benjamin Netanyahu resigned as prime minister on Sunday." --provider tavily --tavily-topic news --max-pages 4 --min-origins 3`
 
-Then, in small slices each shipped as a full zip with tests and no internet in the default test run (order of value):
-- **Step 5.6 origin analysis (A06 minimal):** group the evidence into origin groups (wire copies, quoted-from chains) with the existing pure `evidence/lineage.py`, so sites are no longer counted as independent when they copy one source; add attribution extraction later.
-- **Step 5.7 verdict path:** feed evidence and origin groups into the existing pure decision table (`verification/`), evidence strength and aggregation, and print a label with the rule id (still no model chooses a label); the justification writer (A10) comes after.
-- Research quality: LLM-written and multilingual queries with a privileged prompt, a refutation-seeking round (A09), retry-once on a failed quote, PDF extraction, relative-date resolver.
+Ask for the full output of both. Look at: pages read vs failed, whether wire copies (AFP, Reuters, AP, ToI) are now grouped into one origin, any false groups, Tavily credits.
+
+Then, in small slices each shipped as a full zip with tests and no internet in the default test run:
+- **Step 5.7 verdict path:** turn the research output into the inputs of the existing pure code: per-claim evidence strength (`verification/strength.py`) from origin groups, directness and source types, then the decision table (`verification/decision.py`) and the policy file, and print a label with its rule id and the "missing information" list. NO model chooses a label. Needs a mapping from the stance of each evidence item and its origin group to the features the table expects (read `schemas/verification.py` and `verification/` first). A10 (the justification writer) comes after.
+- Research quality: LLM-written and multilingual queries with a privileged prompt, a refutation-seeking round (A09), attribution extraction ("according to X") for origin links, retry-once on a failed quote, PDF extraction, relative-date resolver.
 - Production model: when the owner buys OpenAI credit, follow the checklist in section 2.17 and re-run `eval_stance` with the hosted model before trusting any stance prompt.
-- Alternative path (blueprint Phase 2 "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph (evidence, snapshots and runs move from memory and files to tables).
+- Alternative path (blueprint Phase 2 "5b"): Docker Compose with Postgres and pgvector, Alembic baseline, repositories, SKIP LOCKED queue and outbox, LangGraph hello-graph.
 
 After these, the blueprint order continues: persistence, the editorial plane (A12 writer, A13/A14/A15), the API and frontend, then evaluation.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the Step 5.4 `pytest` output (expected `1556 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
+1. Ask the owner for the Step 5.4 `pytest` output (expected `1563 passed`; no new dependencies) and make sure they replaced ALL files when unpacking, including `config/models.yaml` if they edited it (it needs the three new roles in section 2.11); resolve any failures first. Steps 1 to 5.3.2 are confirmed green on their machine (sections 2.2 to 2.9; 1258 passed on 2026-12-08). The project is also on GitHub (AdityaDabgotra/Multi_Agent_News_Generator); a session can clone it if the zip is missing. Ask for `extract --verbose` outputs with the default prompt `@3` when convenient, but do not block on them.
    (Live results so far: sections 2.1 to 2.3 and `docs/research/model_bench.md`.)
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle (verify in the sandbox first), tell the owner exactly what to run and what to send back if something fails.

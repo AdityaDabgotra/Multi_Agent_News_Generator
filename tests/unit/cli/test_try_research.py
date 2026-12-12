@@ -88,7 +88,7 @@ class Fetch:
             url=url,
             final_url=url,
             retrieved_at=NOW,
-            text=f"{KEY}\n\n{FILLER}",
+            text=f"{KEY}\n\n" + " ".join(f"{url[8:12]}w{k}" for k in range(120)),
             extraction_method="trafilatura",
             extraction_quality=1.0,
             tool="test",
@@ -124,7 +124,12 @@ def test_a_run_prints_rounds_pages_sites_and_cost(tmp_path: Path) -> None:
         and "[analyzed] alpha.example" in text
         and "alpha.example: supports=1" in text
     )
-    assert "Stopped: enough_domains" in text and "Sites supporting: 2" in text
+    assert "Stopped: enough_origins" in text and "Origins supporting: 2" in text
+    assert (
+        "Independent origins" in text
+        and "origin 1: alpha.example" in text
+        and "origin 2: beta.example" in text
+    )
     assert "Searches (= Tavily credits when using Tavily): 1; pages fetched: 2" in text
     assert "not a verdict" in text and "Model calls:" in text
 

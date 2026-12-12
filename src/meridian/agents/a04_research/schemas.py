@@ -12,7 +12,7 @@ from meridian.agents.a04_research.selection import DEFAULT_SKIP_DOMAINS
 from meridian.schemas import Claim, Evidence, MeridianModel
 
 StopReason = Literal[
-    "enough_domains",
+    "enough_origins",
     "max_pages",
     "max_fetches",
     "queries_exhausted",
@@ -42,9 +42,8 @@ class ResearchInput(MeridianModel):
     pages_per_round: int = Field(default=3, ge=1, le=10)
     results_per_query: int = Field(default=10, ge=1, le=20)
     max_per_domain: int = Field(default=1, ge=1, le=3)
-    min_decisive_domains: int = Field(
-        default=3, ge=1, le=10
-    )  # stop when this many sites support or refute
+    # Stop when this many independent ORIGINS (not sites) support or refute the claim.
+    min_decisive_origins: int = Field(default=3, ge=1, le=10)
     max_passages_per_page: int = Field(default=2, ge=1, le=5)
     min_text_chars: int = Field(default=400, ge=50, le=10_000)
     date_to: date | None = None  # leakage control: nothing published after this day is read
@@ -86,14 +85,31 @@ class DomainSummary(MeridianModel):
     context: int = 0
 
 
+class OriginSummary(MeridianModel):
+    """One origin group: pages that share a source (copies, reuse) count as ONE here."""
+
+    group_id: UUID
+    domains: list[str]
+    urls: list[str]
+    root_url: str | None = None  # the earliest or primary page of the group
+    supports: int = 0
+    refutes: int = 0
+    context: int = 0
+    circular: bool = False
+
+
 class ResearchOutput(MeridianModel):
     evidence: list[Evidence] = Field(default_factory=list)
     documents: list[DocumentRecord] = Field(default_factory=list)
     queries: list[QueryRecord] = Field(default_factory=list)
     domains: list[DomainSummary] = Field(default_factory=list)
+    origins: list[OriginSummary] = Field(default_factory=list)
     stop_reason: StopReason
     searches: int = 0
     fetches: int = 0
     supporting_domains: int = 0
     refuting_domains: int = 0
     decisive_domains: int = 0  # sites with at least one supporting or refuting passage
+    supporting_origins: int = 0
+    refuting_origins: int = 0
+    decisive_origins: int = 0  # independent origins with a supporting or refuting passage

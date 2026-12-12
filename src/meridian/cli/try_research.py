@@ -122,7 +122,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--max-fetches", type=int, help="fetch attempts incl. failures (default: 2 x max-pages)"
     )
     p.add_argument(
-        "--min-sites", type=int, default=3, help="stop when this many sites support or refute"
+        "--min-origins",
+        "--min-sites",
+        dest="min_origins",
+        type=int,
+        default=3,
+        help="stop when this many independent origins support or refute",
     )
     p.add_argument("--date-to", help="YYYY-MM-DD: ignore anything published after this day")
     p.add_argument("--exclude-fact-check", action="store_true")
@@ -175,10 +180,21 @@ def _report(out: TextIO, result: Any, output: Any, verbose: bool, wall: float) -
             )
     if not output.domains:
         _print(out, "  (no evidence found)")
+    _print(out, "\nIndependent origins (pages that copy one source count as ONE):")
+    for n, o in enumerate(output.origins, start=1):
+        flag = "  CIRCULAR SOURCING" if o.circular else ""
+        _print(
+            out,
+            f"  origin {n}: {', '.join(o.domains)}  [supports={o.supports} refutes={o.refutes} context={o.context}]{flag}",
+        )
+        if len(o.urls) > 1 and o.root_url:
+            _print(out, f"    earliest or primary page: {o.root_url}")
+    if not output.origins:
+        _print(out, "  (no page was read)")
     usage = result.usage
     _print(
         out,
-        f"\nStopped: {output.stop_reason}. Sites supporting: {output.supporting_domains}, refuting: {output.refuting_domains}.",
+        f"\nStopped: {output.stop_reason}. Origins supporting: {output.supporting_origins}, refuting: {output.refuting_origins} (sites: {output.supporting_domains} / {output.refuting_domains}).",
     )
     _print(
         out,
@@ -192,7 +208,7 @@ def _report(out: TextIO, result: Any, output: Any, verbose: bool, wall: float) -
         _print(out, f"  warning: {w}")
     _print(
         out,
-        "Note: this is evidence per site, not a verdict. Sites may copy one source; origin analysis comes later.",
+        "Note: this is evidence, not a verdict. Origins are found by text reuse only (no citation links, translations or heavy paraphrase).",
     )
 
 
@@ -253,7 +269,7 @@ async def _run(
         )  # fmt: skip
         inp = ResearchInput(
             claim=claim, max_rounds=args.max_rounds, max_pages=args.max_pages,
-            max_fetch_attempts=args.max_fetches, min_decisive_domains=args.min_sites, date_to=date_to,
+            max_fetch_attempts=args.max_fetches, min_decisive_origins=args.min_origins, date_to=date_to,
             exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
             stance_prompt_version=args.stance_version,
         )  # fmt: skip
@@ -307,7 +323,7 @@ def main(
     if (
         not 1 <= args.max_rounds <= 5
         or not 1 <= args.max_pages <= 30
-        or not 1 <= args.min_sites <= 10
+        or not 1 <= args.min_origins <= 10
     ):
         _print(stream, "--max-rounds must be 1 to 5, --max-pages 1 to 30, --min-sites 1 to 10.")
         return 2
