@@ -132,6 +132,11 @@ def test_a_run_prints_rounds_pages_sites_and_cost(tmp_path: Path) -> None:
     )
     assert "Searches (= Tavily credits when using Tavily): 1; pages fetched: 2" in text
     assert "not a verdict" in text and "Model calls:" in text
+    assert "Automatic verdict" in text and "supported  (rule R5" in text and "UNCALIBRATED" in text
+    assert (
+        "key support: alpha.example" in text
+        and "missing: no primary or official source was found" in text
+    )
 
 
 def test_a_search_that_cannot_work_is_reported_not_crashed(tmp_path: Path) -> None:
@@ -280,3 +285,61 @@ def test_the_fetch_attempt_limit_can_be_set_on_the_command_line(tmp_path: Path) 
         fetch=Failing(),
     )
     assert code == 0 and Failing.count == 2 and "Stopped: max_fetches" in text
+
+
+def test_the_verdict_can_be_switched_off_and_the_policy_file_is_read(tmp_path: Path) -> None:
+    argv = ["--claim", CLAIM, "--config", setup(tmp_path), "--min-sites", "2"]
+    code, text = run(
+        [*argv, "--no-verdict"],
+        search=Search(items("alpha.example", "beta.example")),
+        fetch=Fetch(),
+    )
+    assert code == 0 and "Automatic verdict" not in text
+    strict = tmp_path / "policy.yaml"
+    strict.write_text("version: strict-test\nmin_coverage: 0.95\n", encoding="utf-8")
+    code, text = run(
+        [*argv, "--policy", str(strict)],
+        search=Search(items("alpha.example", "beta.example")),
+        fetch=Fetch(),
+    )
+    assert code == 0 and "policy strict-test" in text and "unverified  (rule R1" in text
+
+
+def test_a_broken_policy_file_is_an_input_problem(tmp_path: Path) -> None:
+    bad = tmp_path / "policy.yaml"
+    bad.write_text("min_coverage: 7\n", encoding="utf-8")
+    code, text = run(
+        ["--claim", CLAIM, "--config", setup(tmp_path), "--policy", str(bad)],
+        search=Search(items("alpha.example")),
+        fetch=Fetch(),
+    )
+    assert code == 2 and "Problem" in text
+
+
+def test_a_run_that_was_cut_short_cannot_produce_a_confident_verdict(tmp_path: Path) -> None:
+    """Three origins were read, then the second search failed for good: the label must say so."""
+    outcomes: list[Any] = [
+        items("alpha.example", "beta.example", "gamma.example"),
+        SearchFailed("search_quota_exhausted", "no credits"),
+    ]
+
+    class Sequence(Search):
+        async def search(
+            self, query: str, *, max_results: int, date_to: date | None
+        ) -> list[SearchItem]:
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome  # type: ignore[no-any-return]
+
+    code, text = run(
+        ["--claim", CLAIM, "--config", setup(tmp_path), "--min-origins", "5", "--max-rounds", "2"],
+        search=Sequence([]),
+        fetch=Fetch(),
+    )
+    assert code == 0 and "Stopped: search_failed" in text
+    assert (
+        "unverified  (rule R1" in text
+        and "coverage 0.50" in text
+        and "missing: the research stopped early" in text
+    )

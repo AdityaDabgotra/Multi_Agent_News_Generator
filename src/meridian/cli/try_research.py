@@ -38,12 +38,13 @@ from meridian.agents.a04_research import (
 )
 from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, uuid7
-from meridian.core.errors import ConfigError
+from meridian.core.errors import ConfigError, PolicyError
 from meridian.evidence import FileSnapshotStore, SnapshotError
 from meridian.ingestion import SnapshotsConfig, fetch_and_snapshot, load_snapshots_config
 from meridian.models import build_router, load_models_config
 from meridian.prompting import PromptRegistry
 from meridian.schemas import AgentTask, BudgetSlice, Claim, ClaimType, Impact
+from meridian.synthesis import ResearchFacts, build_verification
 from meridian.tools.extract import ExtractionError, load_extract_config
 from meridian.tools.fetch_gateway import FetchConfig, FetchError, FetchGateway, load_fetch_config
 from meridian.tools.search import (
@@ -53,6 +54,7 @@ from meridian.tools.search import (
     build_provider,
     load_search_config,
 )
+from meridian.verification import VerificationPolicy, default_policy, load_policy
 
 ROLES = ("reader_extract", "evidence_stance", "evidence_context")
 
@@ -138,6 +140,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-robots", action="store_true")
     p.add_argument("--config", default="config/models.yaml", help="models config")
     p.add_argument("--tools-config", default="config/tools.yaml")
+    p.add_argument(
+        "--policy", default="config/verification_policy.yaml", help="decision-table thresholds"
+    )
+    p.add_argument("--no-verdict", action="store_true", help="print the evidence only")
     p.add_argument("--verbose", action="store_true")
     return p
 
@@ -151,6 +157,48 @@ def _search_config(args: argparse.Namespace) -> SearchConfig:
     if args.tavily_topic:
         updates["tavily_topic"] = args.tavily_topic
     return SearchConfig.model_validate({**base.model_dump(), **updates}) if updates else base
+
+
+COMPLETE_STOPS = ("enough_origins", "max_pages", "queries_exhausted")
+
+
+def _load_policy(path: str) -> VerificationPolicy:
+    return load_policy(path) if Path(path).exists() else default_policy()
+
+
+def _print_verdict(out: TextIO, claim: Claim, output: Any, policy: VerificationPolicy) -> None:
+    facts = ResearchFacts(
+        origins_read=len(output.origins),
+        complete=output.stop_reason in COMPLETE_STOPS,
+        circular_origin_ids=frozenset(o.group_id for o in output.origins if o.circular),
+    )
+    result = build_verification(
+        claim, output.evidence, facts, now=SystemClock().now(), policy=policy
+    )
+    s = result.strength
+    _print(out, "\nAutomatic verdict (decision table, no model chooses it):")
+    _print(out, f"  {result.label.value}  (rule {result.rule_id}, policy {policy.version})")
+    _print(
+        out,
+        f"  support: {s.n_support_groups} credible origin(s), mass {s.support_mass:.2f}; refute: {s.n_refute_groups} credible origin(s), mass {s.refute_mass:.2f}; coverage {s.coverage:.2f}",
+    )
+    by_id = {e.evidence_id: e for e in output.evidence}
+    for evidence_id in result.key_evidence_ids:
+        _print(
+            out,
+            f"  key support: {by_id[evidence_id].publisher}: {by_id[evidence_id].excerpt[:120]!r}",
+        )
+    for evidence_id in result.refuting_evidence_ids:
+        _print(
+            out,
+            f"  key refutation: {by_id[evidence_id].publisher}: {by_id[evidence_id].excerpt[:120]!r}",
+        )
+    for item in result.missing_information:
+        _print(out, f"  missing: {item}")
+    _print(
+        out,
+        "  UNCALIBRATED: source reliability, coverage and the thresholds are untested defaults; treat the label as a draft.",
+    )
 
 
 def _report(out: TextIO, result: Any, output: Any, verbose: bool, wall: float) -> None:
@@ -291,11 +339,13 @@ async def _run(
             )
             return 1
         _report(out, outcome.result, outcome.output, args.verbose, time.perf_counter() - started)
+        if not args.no_verdict:
+            _print_verdict(out, claim, outcome.output, _load_policy(args.policy))
         return 0
     except SearchError as exc:
         _print(out, f"Search problem: {exc.code}: {exc.detail}")
         return 2
-    except (ValueError, ConfigError) as exc:
+    except (ValueError, ConfigError, PolicyError) as exc:
         _print(out, f"Problem: {exc}")
         return 2
     finally:
