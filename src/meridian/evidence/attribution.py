@@ -32,7 +32,11 @@ OUTLETS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "ANI": (("ANI",), ("aninews.in",)),
 }
 _DATELINE_CHARS = 400
-_SPEECH = r"(?:said|says|announced|announces|wrote|stated|declared|confirmed|told)"
+_SPEECH = (
+    r"(?:said|says|announced|announces|wrote|stated|declared|confirmed|told|informed|informs|vowed)"
+)
+# a quote about the announcing itself, without "X said" ("Vale made the announcement ...")
+_ANNOUNCING = re.compile(r"\b(?:announc\w+|saying|statement)\b", re.IGNORECASE)
 # "Gadi Vale said", "Vale, the party leader, announced", "according to Gadi Vale"
 _NAME = r"[A-Z][a-z][\w\u2019'-]*"
 _SPEAKER = re.compile(rf"\b({_NAME})(?:,[^,.;]{{1,80}},)?\s+(?:has\s+|had\s+|also\s+)?{_SPEECH}\b")
@@ -83,6 +87,21 @@ def speaker_of(quote: str) -> str | None:
     names -= _NOT_NAMES
     names = {n.removesuffix("\u2019s").removesuffix("'s") for n in names}
     return names.pop() if len(names) == 1 else None
+
+
+def shared_speaker(quotes: list[str]) -> str | None:
+    """The one person whose statement ALL the quotes of a page report, or None.
+
+    A quote with no "X said" still belongs to X if it names X and is about the announcement."""
+    speakers = [speaker_of(q) for q in quotes]
+    named = {s for s in speakers if s}
+    if len(named) != 1:
+        return None
+    one = named.pop()
+    for quote, speaker in zip(quotes, speakers, strict=True):
+        if speaker is None and not (one in quote and _ANNOUNCING.search(quote)):
+            return None
+    return one
 
 
 def paragraph_of(page_text: str, quote: str) -> str:

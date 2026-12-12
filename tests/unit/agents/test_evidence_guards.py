@@ -246,3 +246,37 @@ def test_claims_that_are_not_about_speech_are_untouched() -> None:
         source_type=SourceType.SECONDARY,
     )
     assert result.stance is Stance.REFUTES
+
+
+@pytest.mark.parametrize(
+    ("quote", "expected"),
+    [
+        ("Vale is preparing to reveal that he has formed a cabinet.", Stance.CONTEXT),
+        ("Vale told the president he was ready to form a cabinet.", Stance.CONTEXT),
+        ("Within hours Vale will announce that he has formed a cabinet.", Stance.CONTEXT),
+        ("Vale has formed a cabinet and is expected to be sworn in.", Stance.SUPPORTS),
+        ("Vale said he had formed a cabinet and would seek approval.", Stance.SUPPORTS),
+        ("Vale, who plans to retire soon, spoke to reporters.", Stance.SUPPORTS),
+    ],
+)
+def test_a_forecast_does_not_support_that_it_happened(quote: str, expected: Stance) -> None:
+    # SYNTHETIC, modelled on a preview counted as support in a real run (2026-12-12)
+    result = apply_guards(
+        Stance.SUPPORTS,
+        claim_text="Vale has formed a new cabinet.",
+        quote=quote,
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+    )
+    assert result.stance is expected
+
+
+def test_a_claim_about_a_plan_may_be_supported_by_a_plan() -> None:
+    result = apply_guards(
+        Stance.SUPPORTS,
+        claim_text="Vale plans to form a new cabinet.",
+        quote="Vale is preparing to form a cabinet.",
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+    )
+    assert result.stance is Stance.SUPPORTS

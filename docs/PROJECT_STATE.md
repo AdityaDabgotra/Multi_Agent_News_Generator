@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 8 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 8.1 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -54,11 +54,13 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 6 article analysis:** `cli/analyze_article.py` (article file or URL, A03 extraction, claim selection, research and verdict per claim), `synthesis/claim_selection.py`, self-corroboration guard | **Built; verified in the author's sandbox (1611 tests). Owner confirmation pending; NEVER run live** (section 2.23) |
 | **Step 6 run live by the owner (2026-12-12):** `pytest` 1611 passed; `analyze_article` worked end to end and exposed two wrong stance judgements (section 2.24) | **Done and confirmed** |
 | **Step 6.1** reported-speech guard; key evidence printed with full quote and URL | **Built; verified in the author's sandbox. Owner confirmation pending; not run live** (section 2.24) |
-| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1649 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
+| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1668 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
 | **Step 6.2** one summary line per claim: page statuses, results left out, stop reason, refutation search | **Built** |
 | **Step 7** refutation-seeking round (A09, first version) | **Built; verified in the author's sandbox (1632 tests). NEVER run live** (section 2.25) |
-| **Step 7 confirmed by the owner (2026-12-12):** `pytest` 1649 passed; live run kept `strongly_supported`, refutation search `none_found` on 3 pages (section 2.26) | **Done and confirmed** |
+| **Step 7 confirmed by the owner (2026-12-12):** `pytest` 1668 passed; live run kept `strongly_supported`, refutation search `none_found` on 3 pages (section 2.26) | **Done and confirmed** |
 | **Step 8** attribution linking (cited outlets, a person's statement) | **Built; verified in the author's sandbox (1649 tests). NEVER run live** (section 2.26) |
+| **Step 8 run live by the owner (2026-12-12):** `pytest` 1668 passed; linking worked only partly (section 2.27) | **Done and confirmed** |
+| **Fixes 8.1** (speaker linking), **7.1** (off-topic pages), **6.3** (forecasts are not support) | **Built; verified in the author's sandbox (1668 tests). Owner confirmation pending** |
 | Step 9 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
@@ -404,6 +406,15 @@ Step 7 live (owner, 2026-12-12, "Eisenkot told Herzog ... formed a government", 
 **Step 8:** `evidence/attribution.py` (pure, English patterns). Pages are joined into one origin when they cite the same listed outlet (in the paragraph of a supporting or refuting quote, or a wire dateline), or when all decisive quotes of each are one named person's statement. Speaker linking is skipped when the claim itself is that somebody said something (the pages then witness the saying). Uses the existing citation edges of `analyze_lineage` through stand-in nodes. `--no-attribution` switches it off; the report says why an origin was joined.
 Deviations from the blueprint (A06): word patterns instead of `attribution_extract@2`; a short outlet table; no ownership table or embeddings.
 Limits: misses pronouns, unlisted outlets and many phrasings; speakers are matched by one capitalised word (two people with one surname would be joined); it is strict, so claims resting on one announcement will now be weaker (intended: they have one source).
+
+### 2.27 First live run of Step 8, and fixes 8.1, 7.1, 6.3
+
+"Gadi Eisenkot has formed a new government", `--date-to 2026-12-07`. With linking: `strongly_supported`, 4 origins (abcnews, bbc, cnbc joined); without: 5 origins. The linked run should have been one origin for every page reporting his announcement.
+- **8.1:** aljazeera was missed because one quote said "made the announcement" instead of "X said"; jpost because "informed" was not a listed verb. A quote that names X and is about the announcement now counts as X's.
+- **6.3:** a ynetnews preview ("preparing to ... will announce") and bbc's "ready to form" counted as support that he HAS formed it. Such quotes are now context when the claim states a completed event.
+- **7.1:** an unrelated nationalreview.com article was read, counted toward coverage and toward the 2 pages needed for `none_found`. A page mentioning no name from the claim is now `off_topic`: no model calls, not counted.
+Expected effect on that claim: the pages rest on one statement, so likely `insufficient_evidence`. That follows the independence rule (one announcement is one source, and no primary record was read); it does not mean the claim is false. NOT yet re-run live.
+Limits: all three are word patterns. A page with one "he said" quote is still not linked. The name filter does nothing for claims whose only name is the first word.
 
 ## 3. Architecture in brief (from the blueprint)
 
@@ -845,7 +856,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1649 passed
+pytest                         # expect: 1668 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -918,11 +929,11 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to confirm `1649 passed`, then run Step 8 live on a claim about the content of the announcement, so speaker linking applies, with and without it:
+First ask the owner to confirm `1668 passed`, then re-run the same claim:
 
 `python -m meridian.cli.try_research --claim "Gadi Eisenkot has formed a new government." --provider tavily --tavily-topic news --max-pages 4 --date-to 2026-12-07`
 
-and the same with `--no-attribution`. Check that joined origins really rest on one statement. Problems found are Step 8.1, 8.2, ...
+Check which origins are JOINED and whether any counted page is independent reporting.
 
 Then, each a new feature with its own number (order of value):
 - **Step 9:** temporal resolution (relative dates, temporal flags, rule R2) and scope mismatch (rule R7).
@@ -930,7 +941,7 @@ Then, each a new feature with its own number (order of value):
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the `pytest` output (expected `1649 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
+1. Ask the owner for the `pytest` output (expected `1668 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle, tell the owner exactly what to run and what to send back.
 4. Follow the step numbering rule in section 8, and update this file after each step.

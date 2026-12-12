@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Collection, Iterable
 from urllib.parse import urlsplit
@@ -94,3 +95,35 @@ def select_urls(
             planned[domain] += 1
             seen.add(key)
     return chosen, left_out
+
+
+_CAPITALISED = re.compile(r"\b[A-Z][\w\u2019'-]{2,}")
+_NOT_A_NAME = frozenset(
+    (
+        "the this that these those after before many some all its his her their monday tuesday "
+        + "wednesday thursday friday saturday sunday january february march april may june july "
+        + "august september october november december"
+    ).split()
+)
+
+
+def _names(claim_text: str) -> set[str]:
+    """Capitalised words that are probably names.
+
+    The first word of a sentence is capitalised anyway, so it counts only if the next word is
+    capitalised too ("Gadi Vale ..."). This errs towards filtering nothing."""
+    words = claim_text.split()
+    if len(words) > 1 and not words[1][:1].isupper():
+        words = words[1:]
+    found = _CAPITALISED.findall(" ".join(words))
+    return {w.removesuffix("\u2019s").removesuffix("'s").lower() for w in found} - _NOT_A_NAME
+
+
+def off_topic(claim_text: str, page_text: str) -> bool:
+    """True if the page mentions NONE of the names in the claim.
+
+    A cheap filter for search results about something else. A claim without names filters nothing,
+    and one mention of any of them keeps the page."""
+    names = _names(claim_text)
+    page = page_text.lower()
+    return bool(names) and not any(re.search(rf"\b{re.escape(n)}", page) for n in names)

@@ -325,7 +325,7 @@ def _report(out: TextIO, result: Any, output: Any, verbose: bool, wall: float) -
     for n, o in enumerate(output.origins, start=1):
         flag = "  CIRCULAR SOURCING" if o.circular else ""
         if o.linked_by:
-            flag += f"  joined because its pages {'; '.join(o.linked_by)}"
+            flag += f"  JOINED, shared source: {'; '.join(o.linked_by)}"
         if o.copy_of_input:
             flag += "  COPY OF YOUR ARTICLE (not counted)"
         _print(

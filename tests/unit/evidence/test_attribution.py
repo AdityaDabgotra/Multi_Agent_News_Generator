@@ -3,7 +3,13 @@
 
 import pytest
 
-from meridian.evidence.attribution import cited_outlets, outlet_of_domain, paragraph_of, speaker_of
+from meridian.evidence.attribution import (
+    cited_outlets,
+    outlet_of_domain,
+    paragraph_of,
+    shared_speaker,
+    speaker_of,
+)
 
 
 @pytest.mark.parametrize(
@@ -44,3 +50,23 @@ def test_outlet_domains_and_paragraphs() -> None:
     assert outlet_of_domain("notreuters.com") is None
     assert paragraph_of("One.\nTwo said this.\nThree.", "said this") == "Two said this."
     assert paragraph_of("One.", "absent") == "absent"
+
+
+@pytest.mark.parametrize(
+    ("quotes", "speaker"),
+    [
+        (["Gadi Vale informed President Oru that he had formed a cabinet."], "Vale"),
+        (
+            ["Leader Vale says he has one.", "Vale made the announcement late, saying little."],
+            "Vale",
+        ),
+        (["Vale says he has one.", "Vale was sworn in by the assembly."], None),
+        (["Vale says he has one.", "The announcement came late."], None),
+        (["Vale says he has one.", "Oru said it is true."], None),
+        ([], None),
+    ],
+)
+def test_all_quotes_of_a_page_must_rest_on_the_same_statement(
+    quotes: list[str], speaker: str | None
+) -> None:
+    assert shared_speaker(quotes) == speaker

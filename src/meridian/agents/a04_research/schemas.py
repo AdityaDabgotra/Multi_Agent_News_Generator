@@ -28,6 +28,7 @@ DocumentStatus = Literal[
     "no_evidence",
     "fetch_failed",
     "too_little_text",
+    "off_topic",
     "after_cutoff",
     "model_failed",
 ]

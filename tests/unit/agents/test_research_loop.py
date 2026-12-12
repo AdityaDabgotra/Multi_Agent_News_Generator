@@ -21,6 +21,7 @@ from meridian.agents.a04_research import (
     SearchFailed,
     SearchItem,
 )
+from meridian.agents.a04_research.selection import off_topic
 from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
 from meridian.core import BudgetGovernor, BudgetLimits, FixedClock, uuid7
 from meridian.core.budget import Resource
@@ -911,3 +912,33 @@ def test_a_claim_about_saying_something_is_not_linked_by_speaker() -> None:
 
 def test_different_speakers_stay_independent() -> None:
     assert linked(BY_VALE, BY_VALE.replace("Vale", "Oru")).supporting_origins == 2
+
+
+def test_a_page_about_something_else_is_not_read_or_counted() -> None:
+    other = " ".join(f"plagiarism{k}" for k in range(200))
+    ctx, adapter = make_ctx()
+    agent = ResearchAgent(FakeSearch([[hit(A)]]), FakeFetch({A: other}))
+    outcome = asyncio.run(agent.execute(make_task(), ResearchInput(claim=make_claim()), ctx))
+    assert outcome.output is not None
+    assert [d.status for d in outcome.output.documents] == ["off_topic"]
+    assert not outcome.output.origins and outcome.result.usage.llm_calls == 0
+
+
+@pytest.mark.parametrize(
+    ("claim", "page_text", "expected"),
+    [
+        ("Gadi Vale has formed a cabinet.", "Mr Vale's cabinet met.", False),
+        ("Gadi Vale has formed a cabinet.", "A study of plagiarism.", True),
+        ("prices rose sharply last year.", "A study of plagiarism.", False),
+        ("The decision came on Sunday.", "A study of plagiarism.", False),
+    ],
+)
+def test_off_topic_means_no_name_of_the_claim_appears(
+    claim: str, page_text: str, expected: bool
+) -> None:
+    assert off_topic(claim, page_text) is expected
+
+
+def test_a_sentence_starting_word_alone_is_not_taken_for_a_name() -> None:
+    assert not off_topic("Inflation reached a new high.", "A study of plagiarism.")
+    assert off_topic("Gadi Vale resigned.", "A study of plagiarism.")

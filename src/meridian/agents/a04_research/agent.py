@@ -34,7 +34,12 @@ from meridian.agents.a04_research.schemas import (
     ResearchOutput,
     StopReason,
 )
-from meridian.agents.a04_research.selection import classify_source, domain_of, select_urls
+from meridian.agents.a04_research.selection import (
+    classify_source,
+    domain_of,
+    off_topic,
+    select_urls,
+)
 from meridian.agents.a05_evidence_analyst import (
     EvidenceAnalysisInput,
     EvidenceAnalystAgent,
@@ -49,7 +54,7 @@ from meridian.evidence.attribution import (
     cited_outlets,
     outlet_of_domain,
     paragraph_of,
-    speaker_of,
+    shared_speaker,
 )
 from meridian.models import RouterError
 from meridian.schemas import Evidence, FailureCode, SourceType, Stance, Usage
@@ -243,6 +248,9 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
         if len(text) < inp.min_text_chars:
             record("too_little_text", text_chars=len(text), **common)
             return
+        if off_topic(inp.claim.text, text):
+            record("off_topic", text_chars=len(text), **common)
+            return
         state.lineage_docs[snapshot.snapshot_id] = SourceDocument(
             doc_id=snapshot.snapshot_id,
             text=text,
@@ -399,9 +407,9 @@ class _State:
             labels = {f"cites {o}" for o in found if o != own}
             if own:
                 labels.add(f"cites {own}")  # the outlet's own page belongs with those citing it
-            speakers = {speaker_of(q) for q in quotes}
-            if by_speaker and len(speakers) == 1 and None not in speakers:
-                labels.add(f"rests on a statement by {speakers.pop()}")
+            speaker = shared_speaker(quotes) if by_speaker else None
+            if speaker:
+                labels.add(f"statement by {speaker}")
             result[doc.snapshot_id] = labels
         return result
 

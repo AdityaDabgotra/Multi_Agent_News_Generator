@@ -90,6 +90,30 @@ def lacks_reported_speech(claim_text: str, quote: str) -> bool:
     return is_speech_claim(claim_text) and not _QUOTE_SPEECH.search(quote)
 
 
+# Wording that puts what follows in the future or in somebody's intention.
+_NOT_YET = re.compile(
+    r"\b(?:will announce|preparing to|prepares to"
+    r"|(?:is|are|was) (?:set|due|expected|about|ready) to"
+    r"|plans? to|intends? to|expected to)\b",
+    re.IGNORECASE,
+)
+
+
+def only_foreseen(claim_text: str, quote: str) -> bool:
+    """True if the claim states that something happened and the quote only foresees or intends it.
+
+    Words of the claim (lower case, four letters or more, first four letters compared) must appear
+    after the forecast wording and not before it, so "X has formed a cabinet and is expected to be
+    sworn in" keeps its stance."""
+    marker = _NOT_YET.search(quote)
+    if not marker or _NOT_YET.search(claim_text) or re.search(r"\bwill\b", claim_text):
+        return False
+    stems = {w[:4] for w in re.findall(r"\b[a-z]{4,}\b", claim_text)} - {"that", "have", "with"}
+    before, after = quote[: marker.start()].lower(), quote[marker.end() :].lower()
+    in_after = any(re.search(rf"\b{s}", after) for s in stems)
+    return in_after and not any(re.search(rf"\b{s}", before) for s in stems)
+
+
 def stance_from_facts(facts: Sequence[FactCheck]) -> Stance | None:
     """The stance a fact checklist implies, or None when the model gave no checklist.
 
@@ -155,6 +179,9 @@ def apply_guards(
     if hedges:
         final = Stance.CONTEXT
         notes.append(f"stance {stance.value} lowered to context: hedged wording {hedges}")
+    elif stance is Stance.SUPPORTS and only_foreseen(claim_text, quote):
+        final = Stance.CONTEXT
+        notes.append("stance supports lowered to context: the quote only foresees or intends it")
     elif stance in (Stance.SUPPORTS, Stance.REFUTES) and lacks_reported_speech(claim_text, quote):
         final = Stance.CONTEXT
         notes.append(
