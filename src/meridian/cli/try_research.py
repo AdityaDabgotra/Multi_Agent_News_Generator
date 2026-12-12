@@ -173,6 +173,12 @@ def _load_policy(path: str) -> VerificationPolicy:
     return load_policy(path) if Path(path).exists() else default_policy()
 
 
+def _print_key(out: TextIO, kind: str, item: Any) -> None:
+    """The whole quote and its page, so a person can check the judgement."""
+    _print(out, f"  key {kind}: {item.publisher}: {item.excerpt!r}")
+    _print(out, f"    {item.url}")
+
+
 def verdict_for(claim: Claim, output: Any, policy: VerificationPolicy) -> VerificationResult:
     """The decision table applied to one research run; copies of the input are left out."""
     copies = {o.group_id for o in output.origins if o.copy_of_input}
@@ -205,15 +211,9 @@ def _print_verdict(out: TextIO, claim: Claim, output: Any, policy: VerificationP
     )
     by_id = {e.evidence_id: e for e in output.evidence}
     for evidence_id in result.key_evidence_ids:
-        _print(
-            out,
-            f"  key support: {by_id[evidence_id].publisher}: {by_id[evidence_id].excerpt[:120]!r}",
-        )
+        _print_key(out, "support", by_id[evidence_id])
     for evidence_id in result.refuting_evidence_ids:
-        _print(
-            out,
-            f"  key refutation: {by_id[evidence_id].publisher}: {by_id[evidence_id].excerpt[:120]!r}",
-        )
+        _print_key(out, "refutation", by_id[evidence_id])
     for item in result.missing_information:
         _print(out, f"  missing: {item}")
     _print(

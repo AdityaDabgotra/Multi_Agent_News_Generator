@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 6 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 6.1 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -52,6 +52,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 5.7 verdict path:** `synthesis/verdict.py` (`build_verification`, `ResearchFacts`, `coverage_proxy`, default source reliability) and an automatic verdict printed by `try_research` | **Built; verified in the author's sandbox (1594 tests). Owner confirmation pending; not yet run live** (section 2.21) |
 | **Step 5.7 confirmed by the owner (2026-12-12):** `pytest` 1594 passed; two live runs gave `strongly_supported` and `contradicted` (section 2.22) | **Done and confirmed** |
 | **Step 6 article analysis:** `cli/analyze_article.py` (article file or URL, A03 extraction, claim selection, research and verdict per claim), `synthesis/claim_selection.py`, self-corroboration guard | **Built; verified in the author's sandbox (1611 tests). Owner confirmation pending; NEVER run live** (section 2.23) |
+| **Step 6 run live by the owner (2026-12-12):** `pytest` 1611 passed; `analyze_article` worked end to end and exposed two wrong stance judgements (section 2.24) | **Done and confirmed** |
+| **Step 6.1** reported-speech guard; key evidence printed with full quote and URL | **Built; verified in the author's sandbox. Owner confirmation pending; not run live** (section 2.24) |
 | Step 7 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
@@ -376,6 +378,13 @@ Self-corroboration guard: the article's own site is added to the skipped domains
 A `search_failed`, `model_unavailable` or `kill_switch` stop ends the whole run so no more credits are spent.
 Limits: the guard finds reused text only (a rewrite or translation of the article looks independent) and can be too strict (a page quoting a long passage that the article also quotes is excluded); relative dates ("on Sunday") stay as written in claims; an article over about 16,000 characters may not fit `num_ctx` 8192 (a note is printed); claim quality depends on `qwen3:4b` and is unmeasured; each claim costs up to `--max-rounds` Tavily credits and several minutes.
 Tests: 1611 in total; 9 deliberate bugs injected, 8 caught at first; the survivor (a copy satisfying the stop rule) got its own test.
+
+### 2.24 First live `analyze_article` run and Step 6.1
+
+Owner, 2026-12-12, one jpost.com article (`--max-claims 2`, Tavily `news`, `qwen3:4b`): 3 claims listed with the default limit, 2 researched, 4 searches, 12 pages, 26 model calls, 1426 s. Results: `supported` (R5) and `mixed_evidence` (R6).
+Both labels were wrong for the same reason. The claims were that Eisenkot TOLD Herzog something. A swearing-in report was counted as support (claim 1), and a swearing-in report was counted as refutation (claim 2).
+**6.1:** `apply_guards` lowers supports/refutes to context when the claim uses a speech verb and the quote reports no saying (no speech word and no quotation of four or more words). English only; a word list, not understanding. It can be too strict (a passage stating the content of a statement without attributing it is now context) and can be bypassed (an unrelated "said" in the quote). The model's error itself is not fixed. Verdict lines now print the whole quote and the URL.
+Also seen, not fixed: claims 1 and 2 describe the same event (near-duplicate selection); claim 1 was typed `statistic` because of "38th"; only 1 to 2 of the pages gave usable support for a widely reported event, cause unknown (later coverage of the swearing-in may crowd out same-day reports; try `--date-to`).
 
 ## 3. Architecture in brief (from the blueprint)
 
@@ -817,7 +826,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1611 passed
+pytest                         # expect: 1623 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -890,13 +899,9 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to confirm `1611 passed`, then run Step 6 live (Ollama running, `TAVILY_API_KEY` set), list first and then check two claims:
+First ask the owner to confirm `1623 passed`, then re-run Step 6.1 limited to coverage from the article's own day, and send the full output (the verdict lines now show whole quotes and URLs):
 
-`python -m meridian.cli.analyze_article --url https://www.jpost.com/israel-news/politics-and-diplomacy/article-917230 --list-only`
-
-`python -m meridian.cli.analyze_article --url https://www.jpost.com/israel-news/politics-and-diplomacy/article-917230 --max-claims 2 --provider tavily --tavily-topic news`
-
-Ask whether the extracted claims are the ones a human would check and whether each label is right. Problems found here are Step 6.1, 6.2, ...
+`python -m meridian.cli.analyze_article --url https://www.jpost.com/israel-news/politics-and-diplomacy/article-917230 --max-claims 2 --provider tavily --tavily-topic news --date-to 2026-12-07`
 
 Then, each a new feature with its own number (order of value):
 - **Step 7:** refutation-seeking round (A09), which also unlocks R4 for HIGH impact claims.
@@ -906,7 +911,7 @@ Then, each a new feature with its own number (order of value):
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the `pytest` output (expected `1611 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
+1. Ask the owner for the `pytest` output (expected `1623 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle, tell the owner exactly what to run and what to send back.
 4. Follow the step numbering rule in section 8, and update this file after each step.

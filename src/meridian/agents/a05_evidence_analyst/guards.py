@@ -63,6 +63,28 @@ def ungrounded_day_names(claim_text: str, quote: str) -> list[str]:
     return [name for name in wanted if name not in present]
 
 
+# A claim that someone SAID something is about the act of saying it. A quote that only reports a
+# related event (a later vote, a swearing-in) neither confirms nor denies that it was said.
+_CLAIM_SPEECH = re.compile(
+    r"\b(?:told|informed|said|says|stated|announced|declared|notified|wrote|vowed|warned|claimed|"
+    r"denied|testified)\b",
+    re.IGNORECASE,
+)
+_QUOTE_SPEECH = re.compile(
+    r"\b(?:t[eo]ld|tells?|telling|inform(?:s|ed|ing)?|say(?:s|ing)?|said|stat(?:es|ed|ing)|statement|"
+    r"announc\w+|declar\w+|notif\w+|wr[io]te\w*|vow\w*|warn\w*|claim(?:s|ed|ing)?|den(?:y|ies|ied|ying)|"
+    r"testif\w+|confirm\w*|according to|call(?:s|ed) .{0,40}to)\b"
+    # or the words themselves: at least four of them inside double quotation marks
+    r'|["\u201c](?:[^"\u201c\u201d\s]+\s+){3,}[^"\u201c\u201d\s]+["\u201d]',
+    re.IGNORECASE,
+)
+
+
+def lacks_reported_speech(claim_text: str, quote: str) -> bool:
+    """True if the claim is that something was said and the quote reports no saying (English)."""
+    return bool(_CLAIM_SPEECH.search(claim_text)) and not _QUOTE_SPEECH.search(quote)
+
+
 def stance_from_facts(facts: Sequence[FactCheck]) -> Stance | None:
     """The stance a fact checklist implies, or None when the model gave no checklist.
 
@@ -128,6 +150,12 @@ def apply_guards(
     if hedges:
         final = Stance.CONTEXT
         notes.append(f"stance {stance.value} lowered to context: hedged wording {hedges}")
+    elif stance in (Stance.SUPPORTS, Stance.REFUTES) and lacks_reported_speech(claim_text, quote):
+        final = Stance.CONTEXT
+        notes.append(
+            f"stance {stance.value} lowered to context: the claim is that something was said, "
+            "and the quote reports nobody saying anything"
+        )
     elif stance is Stance.SUPPORTS:
         days = ungrounded_day_names(claim_text, quote)
         if days:

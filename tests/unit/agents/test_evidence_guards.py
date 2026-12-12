@@ -191,3 +191,58 @@ def test_a_wrong_day_and_a_missing_number_give_one_lowering_note_not_two() -> No
         source_type=SourceType.SECONDARY,
     )
     assert result.stance is Stance.CONTEXT and len(result.notes) == 1
+
+
+@pytest.mark.parametrize("stance", [Stance.SUPPORTS, Stance.REFUTES])
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Vale and his ministers were sworn in after the vote, bringing the 38th cabinet into office.",
+        "Vale was sworn in on Thursday, shortly after winning a confidence vote of 58 to 50.",
+        "The \u201cchange\u201d bloc won the confidence vote on Thursday.",
+    ],
+)
+def test_a_later_event_neither_confirms_nor_denies_what_was_said(
+    stance: Stance, quote: str
+) -> None:
+    # SYNTHETIC, modelled on two wrong judgements in a real run (2026-12-12)
+    result = apply_guards(
+        stance,
+        claim_text="Vale told President Oru that he had formed a cabinet.",
+        quote=quote,
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+    )
+    assert result.stance is Stance.CONTEXT
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Vale informed President Oru that he had formed a cabinet.",
+        "Mr. President, I have the honor of informing you that I will present the cabinet.",
+        "\u201cI have managed to form a cabinet,\u201d the party leader posted.",
+        "Vale called Oru to say the cabinet was ready.",
+        "Vale never told the president anything of the kind.",
+    ],
+)
+def test_a_quote_that_reports_the_saying_keeps_its_stance(quote: str) -> None:
+    result = apply_guards(
+        Stance.REFUTES,
+        claim_text="Vale told President Oru that he had formed a cabinet.",
+        quote=quote,
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+    )
+    assert result.stance is Stance.REFUTES
+
+
+def test_claims_that_are_not_about_speech_are_untouched() -> None:
+    result = apply_guards(
+        Stance.REFUTES,
+        claim_text="Vale resigned as premier on Sunday.",
+        quote="Vale was removed by a vote on Thursday.",
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+    )
+    assert result.stance is Stance.REFUTES
