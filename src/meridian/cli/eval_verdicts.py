@@ -222,6 +222,9 @@ async def _run(
                 "support": output.supporting_origins, "refute": output.refuting_origins,
                 "searches": output.searches, "seconds": round(time.perf_counter() - started),
                 "stop": output.stop_reason,
+                "pages": [
+                    {"url": d.url, "status": d.status, "detail": d.detail} for d in output.documents
+                ],
                 "evidence": [
                     {"stance": e.stance.value, "url": e.url, "quote": e.excerpt,
                      "why": output.judgements.get(str(e.evidence_id), [])}

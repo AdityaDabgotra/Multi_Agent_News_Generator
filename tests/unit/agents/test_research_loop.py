@@ -962,3 +962,14 @@ def test_the_reason_for_each_stance_is_kept() -> None:
     output = linked(BY_VALE, BY_VALE)
     assert {str(e.evidence_id) for e in output.evidence} == set(output.judgements)
     assert all(why[0] == "model: supports" for why in output.judgements.values())
+
+
+def test_the_publication_day_of_a_page_reaches_the_weekday_check() -> None:
+    sunday = datetime(2026, 12, 6, tzinfo=UTC)
+    ctx, _ = make_ctx()
+    claim = make_claim().model_copy(update={"text": "The Reserve Bank raised rates on Sunday."})
+    said = "The Reserve Bank raised rates."
+    agent = ResearchAgent(FakeSearch([[hit(A)]]), FakeFetch({A: (page(said), sunday)}))
+    outcome = asyncio.run(agent.execute(make_task(), ResearchInput(claim=claim), ctx))
+    assert outcome.output is not None
+    assert [e.stance for e in outcome.output.evidence] == [Stance.SUPPORTS]

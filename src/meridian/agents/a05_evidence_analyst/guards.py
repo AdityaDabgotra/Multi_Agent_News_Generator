@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 
 from meridian.agents.a05_evidence_analyst.schemas import FactCheck
 from meridian.evidence import ungrounded_numbers
@@ -190,6 +191,33 @@ class GuardResult:
     notes: tuple[str, ...]
 
 
+_WEEKDAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_NAME_NUMBER = re.compile(r"\b([A-Za-z]{2,})-(\d+)\b")  # Chandrayaan-3, COVID-19
+
+
+def _days_not_dated_by_page(days: list[str], quote: str, published_on: date | None) -> list[str]:
+    """A page published on Sunday that names no weekday in the quote is reporting that Sunday.
+
+    Only the publication day itself counts, and not if the quote names any other weekday."""
+    if published_on is None or any(
+        re.search(rf"\b{d}\b", quote, re.IGNORECASE) for d in _WEEKDAY_NAMES
+    ):
+        return days
+    return [d for d in days if d.lower() != _WEEKDAY_NAMES[published_on.weekday()]]
+
+
+def _numbers_not_from_names(missing: list[str], claim_text: str, quote: str) -> list[str]:
+    """The "3" of "Chandrayaan-3" is part of a name: a quote saying "the lander" need not repeat it.
+
+    It stays required if the quote gives the same name with another number (Chandrayaan-2)."""
+    for name, number in _NAME_NUMBER.findall(claim_text):
+        others = re.findall(rf"\b{name}-(\d+)\b", quote, re.IGNORECASE)
+        elsewhere = re.search(rf"(?<![\w.-]){number}(?![\w])", _NAME_NUMBER.sub(" ", claim_text))
+        if not elsewhere and all(o == number for o in others):
+            missing = [m for m in missing if m != number]
+    return missing
+
+
 def apply_guards(
     stance: Stance,
     *,
@@ -197,6 +225,7 @@ def apply_guards(
     quote: str,
     directness: Directness,
     source_type: SourceType,
+    published_on: date | None = None,
 ) -> GuardResult:
     """Weaken ``stance`` when the quote cannot carry it; cap ``directness`` by source type."""
     notes: list[str] = []
@@ -224,14 +253,14 @@ def apply_guards(
             "and the quote reports nobody saying anything"
         )
     elif stance is Stance.SUPPORTS:
-        days = ungrounded_day_names(claim_text, quote)
+        days = _days_not_dated_by_page(ungrounded_day_names(claim_text, quote), quote, published_on)
         if days:
             final = Stance.CONTEXT
             notes.append(
                 "stance supports lowered to context: day or month names of the claim are not in "
                 "the quote: " + ", ".join(days)
             )
-        missing = ungrounded_numbers(claim_text, quote)
+        missing = _numbers_not_from_names(ungrounded_numbers(claim_text, quote), claim_text, quote)
         if missing and final is stance:
             final = Stance.CONTEXT
             notes.append(

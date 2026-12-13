@@ -1,6 +1,8 @@
 # ruff: noqa: E501
 """Deterministic stance guards for A05 (pure)."""
 
+from datetime import date
+
 import pytest
 
 from meridian.agents.a05_evidence_analyst import apply_guards, cap_directness, hedge_markers
@@ -328,3 +330,45 @@ def test_a_quote_with_the_claims_own_date_does_not_refute_it(
         source_type=SourceType.SECONDARY,
     )
     assert result.stance is expected
+
+
+def guarded(claim: str, quote: str, published_on: date | None = None) -> Stance:
+    return apply_guards(
+        Stance.SUPPORTS,
+        claim_text=claim,
+        quote=quote,
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+        published_on=published_on,
+    ).stance
+
+
+@pytest.mark.parametrize(
+    ("quote", "published_on", "expected"),
+    [
+        ("Vale said he had formed a cabinet.", date(2026, 12, 6), Stance.SUPPORTS),  # a Sunday
+        ("Vale said he had formed a cabinet.", date(2026, 12, 7), Stance.CONTEXT),
+        ("Vale said he had formed a cabinet.", None, Stance.CONTEXT),
+        ("Vale said on Thursday he had formed a cabinet.", date(2026, 12, 6), Stance.CONTEXT),
+    ],
+)
+def test_a_page_published_that_weekday_need_not_name_it(
+    quote: str, published_on: date | None, expected: Stance
+) -> None:
+    claim = "Vale said on Sunday that he had formed a cabinet."
+    assert guarded(claim, quote, published_on) is expected
+
+
+@pytest.mark.parametrize(
+    ("claim", "quote", "expected"),
+    [
+        ("Probe-3 landed on the moon.", "The lander landed on the moon.", Stance.SUPPORTS),
+        ("Probe-3 landed on the moon.", "Probe-2 landed on the moon.", Stance.CONTEXT),
+        ("Probe-3 carried 3 rovers.", "The lander carried rovers.", Stance.CONTEXT),
+        ("The probe carried 3 rovers.", "The probe carried rovers.", Stance.CONTEXT),
+    ],
+)
+def test_a_number_inside_a_name_need_not_be_repeated(
+    claim: str, quote: str, expected: Stance
+) -> None:
+    assert guarded(claim, quote) is expected
