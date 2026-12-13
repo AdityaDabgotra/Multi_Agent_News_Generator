@@ -124,6 +124,8 @@ class ResearchOutput(MeridianModel):
     supporting_origins: int = 0
     refuting_origins: int = 0
     decisive_origins: int = 0  # independent origins with a supporting or refuting passage
+    # evidence id -> what the model first said and what the code checks changed
+    judgements: dict[str, list[str]] = Field(default_factory=dict)
     challenge_pages_read: int = 0  # 0: the refutation-seeking round did not happen
     challenge_evidence_ids: list[UUID] = Field(default_factory=list)
     challenge_stop: StopReason | None = None

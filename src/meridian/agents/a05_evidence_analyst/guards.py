@@ -117,6 +117,35 @@ def only_foreseen(claim_text: str, quote: str) -> bool:
     return bool(action.search(after)) and not action.search(before)
 
 
+_MONTH_NAMES = (
+    "january|february|march|april|may|june|july|august|september|october|november|december"
+)
+_YEAR = r"((?:19|20)\d\d)"
+_MONTH_YEAR = re.compile(rf"\b({_MONTH_NAMES})\s+(?:\d{{1,2}},?\s+)?{_YEAR}\b", re.IGNORECASE)
+_DAY_MONTH_YEAR = re.compile(
+    rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+({_MONTH_NAMES}),?\s+{_YEAR}\b", re.IGNORECASE
+)
+_NEGATION = re.compile(
+    r"\b(?:not|no|never|false|fake|denied|denies|deny|untrue)\b|n[\u2019']t\b", re.IGNORECASE
+)
+
+
+def _months_of(text: str) -> set[tuple[str, str]]:
+    found = [*_MONTH_YEAR.findall(text), *_DAY_MONTH_YEAR.findall(text)]
+    return {(month.lower(), year) for month, year in found}
+
+
+def agrees_on_date(claim_text: str, quote: str) -> bool:
+    """True if the only figure of the claim is a month and year, and the quote states the same
+    without any negation. Such a quote agrees about WHEN, so a small model calling it a refutation
+    is more likely wrong than right. It is only lowered to context, never turned into support."""
+    wanted = _months_of(claim_text)
+    if not wanted or _NEGATION.search(quote) or _NEGATION.search(claim_text):
+        return False
+    numbers = set(re.findall(r"\d+", claim_text)) - {year for _, year in wanted}
+    return not numbers and wanted <= _months_of(quote)
+
+
 def stance_from_facts(facts: Sequence[FactCheck]) -> Stance | None:
     """The stance a fact checklist implies, or None when the model gave no checklist.
 
@@ -182,6 +211,9 @@ def apply_guards(
     if hedges:
         final = Stance.CONTEXT
         notes.append(f"stance {stance.value} lowered to context: hedged wording {hedges}")
+    elif stance is Stance.REFUTES and agrees_on_date(claim_text, quote):
+        final = Stance.CONTEXT
+        notes.append("stance refutes lowered to context: the quote gives the claim's own date")
     elif stance is Stance.SUPPORTS and only_foreseen(claim_text, quote):
         final = Stance.CONTEXT
         notes.append("stance supports lowered to context: the quote only foresees or intends it")

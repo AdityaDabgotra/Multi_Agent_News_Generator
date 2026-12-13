@@ -292,3 +292,39 @@ def test_a_word_that_merely_starts_alike_does_not_hide_a_forecast() -> None:
         source_type=SourceType.SECONDARY,
     )
     assert result.stance is Stance.CONTEXT
+
+
+@pytest.mark.parametrize(
+    ("claim", "quote", "expected"),
+    [
+        (
+            "Vale took office in July 2022.",
+            "Vale won the election and held office on 25 July 2022.",
+            Stance.CONTEXT,
+        ),
+        (
+            "Vale took office in July 2022.",
+            "Vale did not take office in July 2022.",
+            Stance.REFUTES,
+        ),
+        ("Vale took office in July 2022.", "Vale took office in August 2022.", Stance.REFUTES),
+        ("Vale took office in July 2022.", "Vale took office much later.", Stance.REFUTES),
+        (
+            "Vale cut the rate to 9 percent in July 2022.",
+            "Vale cut the rate to 5 percent in July 2022.",
+            Stance.REFUTES,
+        ),
+    ],
+)
+def test_a_quote_with_the_claims_own_date_does_not_refute_it(
+    claim: str, quote: str, expected: Stance
+) -> None:
+    # SYNTHETIC, modelled on an agreeing quote judged "refutes" in the 2026-12-13 evaluation
+    result = apply_guards(
+        Stance.REFUTES,
+        claim_text=claim,
+        quote=quote,
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+    )
+    assert result.stance is expected

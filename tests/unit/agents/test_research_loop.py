@@ -942,3 +942,23 @@ def test_off_topic_means_no_name_of_the_claim_appears(
 def test_a_sentence_starting_word_alone_is_not_taken_for_a_name() -> None:
     assert not off_topic("Inflation reached a new high.", "A study of plagiarism.")
     assert off_topic("Gadi Vale resigned.", "A study of plagiarism.")
+
+
+@pytest.mark.parametrize(
+    ("claim", "page_text", "expected"),
+    [
+        ("The Zorvath Reserve Bank raised rates.", "The Federal Reserve Bank raised rates.", True),
+        ("The Zorvath Reserve Bank raised rates.", "Zorvath raised rates.", False),
+        ("The Supreme Court ruled.", "A court in the city ruled.", False),
+    ],
+)
+def test_sharing_only_common_words_with_the_claim_is_off_topic(
+    claim: str, page_text: str, expected: bool
+) -> None:
+    assert off_topic(claim, page_text) is expected
+
+
+def test_the_reason_for_each_stance_is_kept() -> None:
+    output = linked(BY_VALE, BY_VALE)
+    assert {str(e.evidence_id) for e in output.evidence} == set(output.judgements)
+    assert all(why[0] == "model: supports" for why in output.judgements.values())

@@ -107,6 +107,17 @@ _NOT_A_NAME = frozenset(
 )
 
 
+# capitalised words that many different subjects share
+_GENERIC = frozenset(
+    (
+        "president prime minister government parliament court supreme high bank reserve central "
+        + "federal national state states united republic union ministry university institute "
+        + "council committee commission party police army world cup final league team tower "
+        + "city new north south east west general company group international"
+    ).split()
+)
+
+
 def _names(claim_text: str) -> set[str]:
     """Capitalised words that are probably names.
 
@@ -120,10 +131,12 @@ def _names(claim_text: str) -> set[str]:
 
 
 def off_topic(claim_text: str, page_text: str) -> bool:
-    """True if the page mentions NONE of the names in the claim.
+    """True if the page mentions none of the distinctive names in the claim.
 
-    A cheap filter for search results about something else. A claim without names filters nothing,
-    and one mention of any of them keeps the page."""
-    names = _names(claim_text)
+    A cheap filter for search results about something else: for "The Zorvath Reserve Bank" a page
+    must say "Zorvath", not merely "Reserve". A claim made only of common capitalised words falls
+    back to those, a claim without names filters nothing, and one mention keeps the page."""
+    every = _names(claim_text)
+    names = (every - _GENERIC) or every
     page = page_text.lower()
     return bool(names) and not any(re.search(rf"\b{re.escape(n)}", page) for n in names)

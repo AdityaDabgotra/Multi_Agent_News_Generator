@@ -223,7 +223,9 @@ async def _run(
                 "searches": output.searches, "seconds": round(time.perf_counter() - started),
                 "stop": output.stop_reason,
                 "evidence": [
-                    {"stance": e.stance.value, "url": e.url, "quote": e.excerpt} for e in output.evidence
+                    {"stance": e.stance.value, "url": e.url, "quote": e.excerpt,
+                     "why": output.judgements.get(str(e.evidence_id), [])}
+                    for e in output.evidence
                 ],
             }  # fmt: skip
             with target.open("a", encoding="utf-8") as handle:

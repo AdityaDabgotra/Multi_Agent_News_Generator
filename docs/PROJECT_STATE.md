@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 10 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 10.1 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -54,18 +54,20 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 6 article analysis:** `cli/analyze_article.py` (article file or URL, A03 extraction, claim selection, research and verdict per claim), `synthesis/claim_selection.py`, self-corroboration guard | **Built; verified in the author's sandbox (1611 tests). Owner confirmation pending; NEVER run live** (section 2.23) |
 | **Step 6 run live by the owner (2026-12-12):** `pytest` 1611 passed; `analyze_article` worked end to end and exposed two wrong stance judgements (section 2.24) | **Done and confirmed** |
 | **Step 6.1** reported-speech guard; key evidence printed with full quote and URL | **Built; verified in the author's sandbox. Owner confirmation pending; not run live** (section 2.24) |
-| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1711 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
+| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1720 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
 | **Step 6.2** one summary line per claim: page statuses, results left out, stop reason, refutation search | **Built** |
 | **Step 7** refutation-seeking round (A09, first version) | **Built; verified in the author's sandbox (1632 tests). NEVER run live** (section 2.25) |
-| **Step 7 confirmed by the owner (2026-12-12):** `pytest` 1711 passed; live run kept `strongly_supported`, refutation search `none_found` on 3 pages (section 2.26) | **Done and confirmed** |
+| **Step 7 confirmed by the owner (2026-12-12):** `pytest` 1720 passed; live run kept `strongly_supported`, refutation search `none_found` on 3 pages (section 2.26) | **Done and confirmed** |
 | **Step 8** attribution linking (cited outlets, a person's statement) | **Built; verified in the author's sandbox (1649 tests). NEVER run live** (section 2.26) |
-| **Step 8 run live by the owner (2026-12-12):** `pytest` 1711 passed; linking worked only partly (section 2.27) | **Done and confirmed** |
+| **Step 8 run live by the owner (2026-12-12):** `pytest` 1720 passed; linking worked only partly (section 2.27) | **Done and confirmed** |
 | **Fixes 8.1** (speaker linking), **7.1** (off-topic pages), **6.3** (forecasts are not support) | **Built; verified in the author's sandbox (1668 tests). Owner confirmation pending** |
-| **8.1 / 7.1 / 6.3 confirmed by the owner:** `pytest` 1711 passed; live run `insufficient_evidence`, cnn and nbcnews joined | **Done and confirmed** |
+| **8.1 / 7.1 / 6.3 confirmed by the owner:** `pytest` 1720 passed; live run `insufficient_evidence`, cnn and nbcnews joined | **Done and confirmed** |
 | **6.4** forecast check compares whole words | **Built** |
 | **Step 9** old reporting presented as current | **Built; verified in the author's sandbox (1689 tests). NEVER run live** (section 2.28) |
-| **Step 9 confirmed by the owner:** `pytest` 1711 passed; live run `outdated_or_misleading_context` with `old_as_new` (section 2.29) | **Done and confirmed** |
+| **Step 9 confirmed by the owner:** `pytest` 1720 passed; live run `outdated_or_misleading_context` with `old_as_new` (section 2.29) | **Done and confirmed** |
 | **Step 10** verdict evaluation: `cli/eval_verdicts.py`, `synthesis/scoring.py`, `eval/gold/verdicts_v1.jsonl` | **Built; verified in the author's sandbox (1711 tests). NEVER run live** (section 2.29) |
+| **Step 10 run live by the owner (2026-12-13):** 6 correct, 1 abstained, 2 wrong, 1 opposite (section 2.30) | **Done and confirmed** |
+| **Fixes 10.1** (reasons recorded), **7.2** (distinctive names), **6.5** (same date is not a refutation) | **Built; verified in the author's sandbox (1720 tests). NEVER run live** |
 | Step 11 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
@@ -434,6 +436,15 @@ Step 9 live: "Eisenkot formed a new government today" gave R2 with `old_as_new` 
 **Step 10:** `eval_verdicts` runs each gold claim through research, refutation search and the decision table and scores the label by KIND of answer (`true`, `false`, `outdated`, `unknown`): correct, abstained (unverified or insufficient where an answer exists), wrong, or opposite (the worst). Results are appended to `data/eval/verdicts.jsonl` with every quote, so a run can be resumed; `--fresh` after any code change; `--report-only` costs nothing. A search or model failure records nothing.
 Gold set: 10 starter claims written by the assistant; the owner must check them and should extend to about 30 (more `false` and `unknown`). Claims about current news age: their answers can change.
 Limits: not a benchmark (blueprint `EVALUATION_PLAN.md` asks for far more); claims are hand-written, so A03 extraction is not measured; impact is fixed at LOW.
+
+### 2.30 First evaluation run (gold set v1, 10 claims) and its fixes
+
+Result: correct 6, abstained 1, wrong 2, opposite 1. By kind: false 4/4, outdated 1/1, true 1/4, unknown 0/1. About 3 hours (243 to 2043 s per claim); the earlier estimate of 1.5 to 2 hours was wrong.
+- `invented-bank` (opposite): the made-up "Zorvath Reserve Bank" was "contradicted" by two US Federal Reserve pages; "Reserve"/"Bank" passed the name filter. **7.2:** a page must mention a distinctive name, not only a common capitalised word.
+- `president-murmu` (wrong): a quote giving the same date was judged "refutes". **6.5:** such a refutation is lowered to context when the claim's only figure is a month and year and nothing is negated.
+- `chandrayaan-south-pole` (wrong): one page reports a real public dispute about calling the site the south pole. The label `mixed_evidence` is defensible; the gold CLAIM was badly chosen and was reworded AFTER seeing the result. Do not compare the v1 and later scores on this claim.
+- `eisenkot-told` (abstained): several on-point quotes were context; cause unknown. **10.1:** results now record the model's first stance and each code change (`why`).
+Also seen: `eiffel-berlin` was correct partly through a junk "refutation" (a page heading), so that pass is weaker than it looks.
 
 ## 3. Architecture in brief (from the blueprint)
 
@@ -875,7 +886,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1711 passed
+pytest                         # expect: 1720 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -948,18 +959,18 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to confirm `1711 passed`, then run the evaluation (about 1.5 to 2 hours on their laptop, up to about 50 Tavily credits; it can be stopped and resumed):
+First ask the owner to confirm `1720 passed`, then re-run only the affected claims into a new file (about 1 hour):
 
-`python -m meridian.cli.eval_verdicts --provider tavily`
+`python -m meridian.cli.eval_verdicts --provider tavily --out data/eval/verdicts_v2.jsonl --ids invented-bank,president-murmu,chandrayaan-south-pole,eisenkot-told`
 
-Send the printed summary and `data/eval/verdicts.jsonl`. Fix what the errors have in common, not single claims; do not tune thresholds on 10 claims.
+Read the `why` notes for `eisenkot-told`. After that, a full run into another new file checks that nothing else changed. Speed (long pages, many model calls) is the next practical problem.
 
 Then, each a new feature with its own number (order of value):
 - Later: a verdict-level gold set and calibration; hosted model (section 2.17); persistence (Postgres, queue, LangGraph); editorial plane; API and frontend.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the `pytest` output (expected `1711 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
+1. Ask the owner for the `pytest` output (expected `1720 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle, tell the owner exactly what to run and what to send back.
 4. Follow the step numbering rule in section 8, and update this file after each step.

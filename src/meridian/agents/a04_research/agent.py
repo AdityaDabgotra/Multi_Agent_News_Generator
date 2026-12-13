@@ -298,6 +298,13 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
         state.usage = state.usage.plus(judged.usage)
         found = judged.output.evidence
         state.evidence.extend(found)
+        for passage in judged.output.items:
+            if passage.evidence:
+                first = passage.model_stance.value if passage.model_stance else "unknown"
+                state.judgements[str(passage.evidence.evidence_id)] = [
+                    f"model: {first}",
+                    *passage.notes,
+                ]
         record(
             "analyzed" if found else "no_evidence",
             text_chars=len(text),
@@ -333,6 +340,7 @@ class _State:
         self.documents: list[DocumentRecord] = []
         self.queries: list[QueryRecord] = []
         self.evidence: list[Evidence] = []
+        self.judgements: dict[str, list[str]] = {}
         self.seen_urls: set[str] = set()
         self.domain_pages: Counter[str] = Counter()
         self.sources: dict[str, UUID] = {}
@@ -514,6 +522,7 @@ class _State:
             supporting_origins=sum(1 for o in independent if o.supports),
             refuting_origins=sum(1 for o in independent if o.refutes),
             decisive_origins=sum(1 for o in independent if o.supports or o.refutes),
+            judgements=self.judgements,
             challenge_pages_read=self.challenge_pages_read,
             challenge_evidence_ids=self.challenge_evidence_ids,
             challenge_stop=self.challenge_stop,
