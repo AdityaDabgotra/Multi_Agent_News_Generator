@@ -222,6 +222,11 @@ async def _run(
                 "support": output.supporting_origins, "refute": output.refuting_origins,
                 "searches": output.searches, "seconds": round(time.perf_counter() - started),
                 "stop": output.stop_reason,
+                "queries": [
+                    {"query": q.query, "results": q.results, "selected": q.selected,
+                     "left_out": q.left_out, "error": q.error}
+                    for q in output.queries
+                ],
                 "pages": [
                     {"url": d.url, "status": d.status, "detail": d.detail} for d in output.documents
                 ],

@@ -625,8 +625,8 @@ def test_the_number_of_fetch_attempts_is_limited_too() -> None:
     )
 
 
-def test_the_default_fetch_limit_is_twice_the_page_limit() -> None:
-    assert ResearchInput(claim=make_claim(), max_pages=5).fetch_limit() == 10
+def test_the_default_fetch_limit_is_four_times_the_page_limit() -> None:
+    assert ResearchInput(claim=make_claim(), max_pages=5).fetch_limit() == 20
     assert ResearchInput(claim=make_claim(), max_pages=30).fetch_limit() == 60
     assert ResearchInput(claim=make_claim(), max_pages=5, max_fetch_attempts=7).fetch_limit() == 7
 

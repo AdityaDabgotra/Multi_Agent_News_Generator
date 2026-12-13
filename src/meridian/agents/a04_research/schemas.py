@@ -61,7 +61,8 @@ class ResearchInput(MeridianModel):
     challenge_pages: int = Field(default=3, ge=1, le=10)
 
     def fetch_limit(self) -> int:
-        return self.max_fetch_attempts or min(60, 2 * self.max_pages)
+        # many sites refuse automated readers, and a failed fetch costs no search credit
+        return self.max_fetch_attempts or min(60, 4 * self.max_pages)
 
 
 class QueryRecord(MeridianModel):

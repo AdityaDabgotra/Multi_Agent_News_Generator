@@ -162,6 +162,7 @@ def test_claims_are_run_scored_and_recorded(tmp_path: Path) -> None:
         json.loads(x) for x in (tmp_path / "out.jsonl").read_text(encoding="utf-8").splitlines()
     ]
     assert [r["id"] for r in rows] == ["rate", "prices"] and rows[0]["evidence"][0]["url"]
+    assert rows[0]["queries"][0]["results"] == 2 and rows[0]["pages"][0]["status"] == "analyzed"
 
 
 def test_a_second_run_continues_instead_of_starting_again(tmp_path: Path) -> None:
@@ -205,9 +206,10 @@ def test_a_bad_gold_line_is_an_input_problem(tmp_path: Path, bad: dict[str, Any]
     assert code == 2 and "line 1" in text
 
 
-def test_the_shipped_gold_file_is_valid_and_mixes_kinds() -> None:
-    items = load_gold(SHIPPED)
-    assert len(items) == 10
+@pytest.mark.parametrize(("name", "count"), [("verdicts_v1.jsonl", 10), ("verdicts_v2.jsonl", 20)])
+def test_the_shipped_gold_files_are_valid_and_mix_kinds(name: str, count: int) -> None:
+    items = load_gold(SHIPPED.with_name(name))
+    assert len(items) == count
     assert {g.expected for g in items} == {"true", "false", "outdated", "unknown"}
 
 

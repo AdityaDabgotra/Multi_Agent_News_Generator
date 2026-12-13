@@ -110,7 +110,7 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
         """Same state, so copies are grouped across both rounds; only unused sites are read."""
         phase = _Phase(
             page_limit=state.reads() + inp.challenge_pages,
-            fetch_limit=state.fetches + 2 * inp.challenge_pages,
+            fetch_limit=state.fetches + 4 * inp.challenge_pages,
             enough=None,  # read the whole allowance: the point is to keep looking
             skip_domains=[*inp.skip_domains, *state.domain_pages],
             challenge=True,

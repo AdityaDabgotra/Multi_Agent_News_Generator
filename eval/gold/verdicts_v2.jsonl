@@ -1,0 +1,20 @@
+{"id": "berlin-wall-1989", "claim": "The Berlin Wall fell in November 1989.", "expected": "true", "topic": "general"}
+{"id": "armstrong-first", "claim": "Neil Armstrong was the first person to walk on the Moon.", "expected": "true", "topic": "general"}
+{"id": "brexit-leave", "claim": "The United Kingdom voted to leave the European Union in a referendum in June 2016.", "expected": "true", "topic": "general"}
+{"id": "everest-highest", "claim": "Mount Everest is the highest mountain above sea level on Earth.", "expected": "true", "topic": "general"}
+{"id": "gst-2017", "claim": "India's Goods and Services Tax came into effect in July 2017.", "expected": "true", "topic": "general"}
+{"id": "who-pandemic", "claim": "The World Health Organization declared COVID-19 a pandemic in March 2020.", "expected": "true", "topic": "general"}
+{"id": "tokyo-2021", "claim": "Tokyo hosted the Summer Olympics in 2021.", "expected": "true", "topic": "general"}
+{"id": "chopra-gold", "claim": "Neeraj Chopra won the javelin gold medal at the Tokyo Olympics.", "expected": "true", "topic": "general"}
+{"id": "fifa-2018-brazil", "claim": "Brazil won the 2018 FIFA World Cup.", "expected": "false", "topic": "general", "note": "France won."}
+{"id": "berlin-wall-1991", "claim": "The Berlin Wall fell in November 1991.", "expected": "false", "topic": "general", "note": "1989."}
+{"id": "aldrin-first", "claim": "Buzz Aldrin was the first person to walk on the Moon.", "expected": "false", "topic": "general", "note": "Armstrong."}
+{"id": "sydney-capital", "claim": "Sydney is the capital city of Australia.", "expected": "false", "topic": "general", "note": "Canberra."}
+{"id": "brexit-remain", "claim": "The United Kingdom voted to remain in the European Union in the 2016 referendum.", "expected": "false", "topic": "general"}
+{"id": "pyramid-mexico", "claim": "The Great Pyramid of Giza is located in Mexico.", "expected": "false", "topic": "general", "note": "Egypt."}
+{"id": "ipl-2008-csk", "claim": "Chennai Super Kings won the first Indian Premier League season in 2008.", "expected": "false", "topic": "general", "note": "Rajasthan Royals won."}
+{"id": "twitter-zuckerberg", "claim": "Mark Zuckerberg bought Twitter in 2022.", "expected": "false", "topic": "general", "note": "Elon Musk did."}
+{"id": "invented-institute", "claim": "The Velmora Institute of Oceanography announced a new deep-sea species on Tuesday.", "expected": "unknown", "topic": "news", "claim_date": "2026-12-13", "note": "Invented."}
+{"id": "invented-mayor", "claim": "Mayor Tobrin Haskelund of Quellford resigned yesterday.", "expected": "unknown", "topic": "news", "claim_date": "2026-12-13", "note": "Invented."}
+{"id": "chopra-today", "claim": "Neeraj Chopra won Olympic gold in Tokyo today.", "expected": "outdated", "topic": "general", "claim_date": "2026-12-13", "note": "August 2021."}
+{"id": "pandemic-today", "claim": "The World Health Organization declared COVID-19 a pandemic today.", "expected": "outdated", "topic": "general", "claim_date": "2026-12-13", "note": "March 2020."}
