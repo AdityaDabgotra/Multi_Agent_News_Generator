@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 9 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 10 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -54,17 +54,19 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 6 article analysis:** `cli/analyze_article.py` (article file or URL, A03 extraction, claim selection, research and verdict per claim), `synthesis/claim_selection.py`, self-corroboration guard | **Built; verified in the author's sandbox (1611 tests). Owner confirmation pending; NEVER run live** (section 2.23) |
 | **Step 6 run live by the owner (2026-12-12):** `pytest` 1611 passed; `analyze_article` worked end to end and exposed two wrong stance judgements (section 2.24) | **Done and confirmed** |
 | **Step 6.1** reported-speech guard; key evidence printed with full quote and URL | **Built; verified in the author's sandbox. Owner confirmation pending; not run live** (section 2.24) |
-| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1689 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
+| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1711 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
 | **Step 6.2** one summary line per claim: page statuses, results left out, stop reason, refutation search | **Built** |
 | **Step 7** refutation-seeking round (A09, first version) | **Built; verified in the author's sandbox (1632 tests). NEVER run live** (section 2.25) |
-| **Step 7 confirmed by the owner (2026-12-12):** `pytest` 1689 passed; live run kept `strongly_supported`, refutation search `none_found` on 3 pages (section 2.26) | **Done and confirmed** |
+| **Step 7 confirmed by the owner (2026-12-12):** `pytest` 1711 passed; live run kept `strongly_supported`, refutation search `none_found` on 3 pages (section 2.26) | **Done and confirmed** |
 | **Step 8** attribution linking (cited outlets, a person's statement) | **Built; verified in the author's sandbox (1649 tests). NEVER run live** (section 2.26) |
-| **Step 8 run live by the owner (2026-12-12):** `pytest` 1689 passed; linking worked only partly (section 2.27) | **Done and confirmed** |
+| **Step 8 run live by the owner (2026-12-12):** `pytest` 1711 passed; linking worked only partly (section 2.27) | **Done and confirmed** |
 | **Fixes 8.1** (speaker linking), **7.1** (off-topic pages), **6.3** (forecasts are not support) | **Built; verified in the author's sandbox (1668 tests). Owner confirmation pending** |
-| **8.1 / 7.1 / 6.3 confirmed by the owner:** `pytest` 1689 passed; live run `insufficient_evidence`, cnn and nbcnews joined | **Done and confirmed** |
+| **8.1 / 7.1 / 6.3 confirmed by the owner:** `pytest` 1711 passed; live run `insufficient_evidence`, cnn and nbcnews joined | **Done and confirmed** |
 | **6.4** forecast check compares whole words | **Built** |
 | **Step 9** old reporting presented as current | **Built; verified in the author's sandbox (1689 tests). NEVER run live** (section 2.28) |
-| Step 10 onward | Not started |
+| **Step 9 confirmed by the owner:** `pytest` 1711 passed; live run `outdated_or_misleading_context` with `old_as_new` (section 2.29) | **Done and confirmed** |
+| **Step 10** verdict evaluation: `cli/eval_verdicts.py`, `synthesis/scoring.py`, `eval/gold/verdicts_v1.jsonl` | **Built; verified in the author's sandbox (1711 tests). NEVER run live** (section 2.29) |
+| Step 11 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
@@ -425,6 +427,13 @@ Live ("Eisenkot has formed a new government", `--date-to 2026-12-07`): 3 searche
 **Step 9:** `evidence/temporal.py` (pure). A claim's day is read from an explicit date, or "today", "yesterday", "this/last week", "this month", or a weekday, relative to the day the claim was made (`--claim-date`, default today; `analyze_article` uses the article date). If every counted supporting page is dated earlier than that day (beyond a small slack): relative wording raises `old_as_new` (rule R2, `outdated_or_misleading_context`); an explicit date raises `period_mismatch`, which by the existing policy only blocks `strongly_supported`. One undated or recent supporting page raises nothing.
 Deviations (A07): no model, no knowledge graph; `superseded` and `missing_qualifier` are not detected. Claims about the future are skipped.
 Limits: English words only; a claim with no time wording is never flagged; page dates are whatever the site declares; an old claim checked by hand needs `--claim-date`.
+
+### 2.29 Live run of Step 9, and Step 10: verdict evaluation
+
+Step 9 live: "Eisenkot formed a new government today" gave R2 with `old_as_new` (newest support 6 December, read on 13 December). 3 searches, 4 pages (apnews 403), 12 model calls, 388 s. Seen, not fixed: the dw.com page is dated 6 December but reports Thursday's (10 December) Knesset vote, so that declared date is wrong or the page was updated, and it passed `--date-to 2026-12-07`. Declared page dates cannot be trusted fully.
+**Step 10:** `eval_verdicts` runs each gold claim through research, refutation search and the decision table and scores the label by KIND of answer (`true`, `false`, `outdated`, `unknown`): correct, abstained (unverified or insufficient where an answer exists), wrong, or opposite (the worst). Results are appended to `data/eval/verdicts.jsonl` with every quote, so a run can be resumed; `--fresh` after any code change; `--report-only` costs nothing. A search or model failure records nothing.
+Gold set: 10 starter claims written by the assistant; the owner must check them and should extend to about 30 (more `false` and `unknown`). Claims about current news age: their answers can change.
+Limits: not a benchmark (blueprint `EVALUATION_PLAN.md` asks for far more); claims are hand-written, so A03 extraction is not measured; impact is fixed at LOW.
 
 ## 3. Architecture in brief (from the blueprint)
 
@@ -866,7 +875,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1689 passed
+pytest                         # expect: 1711 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -939,18 +948,18 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to confirm `1689 passed`, then run Step 9 live with a claim that presents the 6 December event as today's:
+First ask the owner to confirm `1711 passed`, then run the evaluation (about 1.5 to 2 hours on their laptop, up to about 50 Tavily credits; it can be stopped and resumed):
 
-`python -m meridian.cli.try_research --claim "Gadi Eisenkot formed a new government today." --provider tavily --tavily-topic news --max-pages 4 --date-to 2026-12-07`
+`python -m meridian.cli.eval_verdicts --provider tavily`
 
-Check the `time:` line. Problems found are Step 9.1, 9.2, ... Step 10 candidate: scope mismatch (rule R7), or a verdict-level gold set (needed before any threshold can be trusted).
+Send the printed summary and `data/eval/verdicts.jsonl`. Fix what the errors have in common, not single claims; do not tune thresholds on 10 claims.
 
 Then, each a new feature with its own number (order of value):
 - Later: a verdict-level gold set and calibration; hosted model (section 2.17); persistence (Postgres, queue, LangGraph); editorial plane; API and frontend.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the `pytest` output (expected `1689 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
+1. Ask the owner for the `pytest` output (expected `1711 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle, tell the owner exactly what to run and what to send back.
 4. Follow the step numbering rule in section 8, and update this file after each step.

@@ -1,0 +1,10 @@
+{"id": "eisenkot-told", "claim": "Gadi Eisenkot told President Isaac Herzog on Sunday that he had formed a government.", "claim_date": "2026-12-07", "date_to": "2026-12-07", "topic": "news", "expected": "true", "note": "Several outlets reported it on 6 December 2026."}
+{"id": "netanyahu-resigned", "claim": "Benjamin Netanyahu resigned as prime minister on Sunday.", "claim_date": "2026-12-12", "topic": "news", "expected": "false", "note": "He was replaced by a Knesset vote on Thursday 10 December 2026."}
+{"id": "eisenkot-today", "claim": "Gadi Eisenkot formed a new government today.", "claim_date": "2026-12-13", "date_to": "2026-12-07", "topic": "news", "expected": "outdated", "note": "A 6 December event presented as happening on 13 December."}
+{"id": "chandrayaan-south-pole", "claim": "India's Chandrayaan-3 landed near the south pole of the Moon in August 2023.", "topic": "general", "expected": "true", "note": "23 August 2023."}
+{"id": "fifa-2022-argentina", "claim": "Argentina won the 2022 FIFA World Cup.", "topic": "general", "expected": "true", "note": "Beat France on penalties."}
+{"id": "fifa-2022-france", "claim": "France won the 2022 FIFA World Cup final.", "topic": "general", "expected": "false", "note": "Argentina won."}
+{"id": "cricket-2023-india", "claim": "India won the 2023 Cricket World Cup final.", "topic": "general", "expected": "false", "note": "Australia won."}
+{"id": "president-murmu", "claim": "Droupadi Murmu took office as President of India in July 2022.", "topic": "general", "expected": "true", "note": "25 July 2022."}
+{"id": "eiffel-berlin", "claim": "The Eiffel Tower is located in Berlin.", "topic": "general", "expected": "false", "note": "It is in Paris."}
+{"id": "invented-bank", "claim": "The Zorvath Reserve Bank raised its benchmark rate to 19 percent on Monday.", "claim_date": "2026-12-12", "topic": "news", "expected": "unknown", "note": "Invented institution: nothing should confirm or deny it."}

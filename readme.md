@@ -42,7 +42,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 1689 passed)
+pytest                 # all tests (expected: 1711 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -79,6 +79,15 @@ python -m meridian.cli.analyze_article --article story.txt --max-claims 2 --prov
 ```
 
 Needs Ollama, and `TAVILY_API_KEY` unless `--list-only`. One verdict per claim, none for the whole article. `--challenge auto|always|off` controls the search for counter-evidence (default: only when a claim would be upheld). Labels are uncalibrated drafts.
+
+## Score the verdicts (manual)
+
+```bash
+python -m meridian.cli.eval_verdicts --provider tavily    # resumes if stopped
+python -m meridian.cli.eval_verdicts --report-only        # no searches, no model
+```
+
+Gold claims are in `eval/gold/verdicts_v1.jsonl`. Use `--fresh` after changing code or prompts.
 
 ## Try page snapshots (optional, manual)
 
