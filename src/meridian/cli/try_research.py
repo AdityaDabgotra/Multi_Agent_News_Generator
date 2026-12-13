@@ -41,6 +41,7 @@ from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, uuid7
 from meridian.core.errors import ConfigError, PolicyError
 from meridian.evidence import FileSnapshotStore, SnapshotError
+from meridian.evidence.temporal import temporal_flags, time_reference
 from meridian.ingestion import SnapshotsConfig, fetch_and_snapshot, load_snapshots_config
 from meridian.models import build_router, load_models_config
 from meridian.prompting import PromptRegistry
@@ -157,6 +158,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-verdict", action="store_true", help="print the evidence only")
     p.add_argument("--verbose", action="store_true")
     add_challenge_arguments(p)
+    p.add_argument("--claim-date", help="YYYY-MM-DD the claim was made (default: today)")
     return p
 
 
@@ -205,14 +207,14 @@ def adversarial_outcome(output: Any) -> AdversarialOutcome:
 
 
 def challenge_rule(
-    mode: str, claim: Claim, policy: VerificationPolicy
+    mode: str, claim: Claim, policy: VerificationPolicy, as_of: date | None = None
 ) -> Callable[[Any], bool] | None:
     """When to look for counter-evidence: never, always, or if the claim is about to be upheld."""
     if mode == "off":
         return None
     if mode == "always":
         return lambda output: True
-    return lambda output: verdict_for(claim, output, policy).label in CHALLENGED_LABELS
+    return lambda output: verdict_for(claim, output, policy, as_of).label in CHALLENGED_LABELS
 
 
 def add_challenge_arguments(p: argparse.ArgumentParser) -> None:
@@ -250,7 +252,34 @@ def research_line(output: Any) -> str:
     return f"  Pages: {'; '.join(parts)}."
 
 
-def verdict_for(claim: Claim, output: Any, policy: VerificationPolicy) -> VerificationResult:
+def _support_dates(output: Any) -> list[date | None]:
+    """Publication days of the supporting passages that are counted."""
+    copies = {o.group_id for o in output.origins if o.copy_of_input}
+    return [
+        e.published_at.date() if e.published_at else None
+        for e in output.evidence
+        if e.stance is Stance.SUPPORTS and e.origin_group_id not in copies
+    ]
+
+
+def time_line(claim: Claim, output: Any, as_of: date) -> str | None:
+    """What day the claim points at and how that compares with its support."""
+    reference = time_reference(claim.text, as_of)
+    if reference is None:
+        return None
+    dates = _support_dates(output)
+    known = [d for d in dates if d is not None]
+    newest = max(known).isoformat() if known else "unknown"
+    flags = ", ".join(sorted(f.value for f in temporal_flags(reference, dates)))
+    return (
+        f"  time: {reference.phrase!r} read on {as_of} means {reference.day}; newest dated "
+        f"supporting page: {newest}" + (f"  -> {flags}" if flags else "")
+    )
+
+
+def verdict_for(
+    claim: Claim, output: Any, policy: VerificationPolicy, as_of: date | None = None
+) -> VerificationResult:
     """The decision table applied to one research run; copies of the input are left out."""
     copies = {o.group_id for o in output.origins if o.copy_of_input}
     independent = [o for o in output.origins if not o.copy_of_input]
@@ -266,14 +295,25 @@ def verdict_for(claim: Claim, output: Any, policy: VerificationPolicy) -> Verifi
         now=SystemClock().now(),
         policy=policy,
         adversarial=adversarial_outcome(output),
+        temporal_flags=(
+            temporal_flags(time_reference(claim.text, as_of), _support_dates(output))
+            if as_of
+            else frozenset()
+        ),
         excluded_evidence_ids={
             e.evidence_id for e in output.evidence if e.origin_group_id in copies
         },
     )
 
 
-def _print_verdict(out: TextIO, claim: Claim, output: Any, policy: VerificationPolicy) -> None:
-    result = verdict_for(claim, output, policy)
+def _print_verdict(
+    out: TextIO,
+    claim: Claim,
+    output: Any,
+    policy: VerificationPolicy,
+    as_of: date | None = None,
+) -> None:
+    result = verdict_for(claim, output, policy, as_of)
     s = result.strength
     _print(out, "\nAutomatic verdict (decision table, no model chooses it):")
     _print(out, f"  {result.label.value}  (rule {result.rule_id}, policy {policy.version})")
@@ -286,6 +326,9 @@ def _print_verdict(out: TextIO, claim: Claim, output: Any, policy: VerificationP
         _print_key(out, "support", by_id[evidence_id])
     for evidence_id in result.refuting_evidence_ids:
         _print_key(out, "refutation", by_id[evidence_id])
+    line = time_line(claim, output, as_of) if as_of else None
+    if line:
+        _print(out, line)
     for item in result.missing_information:
         _print(out, f"  missing: {item}")
     _print(
@@ -411,6 +454,13 @@ async def _run(
         except ValueError:
             _print(out, "--date-to must look like 2026-12-01.")
             return 2
+    claim_date = clock.now().date()
+    if args.claim_date:
+        try:
+            claim_date = date.fromisoformat(args.claim_date)
+        except ValueError:
+            _print(out, "--claim-date must look like 2026-12-01.")
+            return 2
     closers: list[Any] = []
     try:
         if search is None:
@@ -432,7 +482,7 @@ async def _run(
             claim_type=ClaimType.EVENT, check_worthiness=0.5, verifiable=True, impact=Impact.LOW,
         )  # fmt: skip
         policy = None if args.no_verdict else _load_policy(args.policy)
-        rule = challenge_rule(args.challenge, claim, policy) if policy else None
+        rule = challenge_rule(args.challenge, claim, policy, claim_date) if policy else None
         inp = ResearchInput(
             challenge_rounds=args.challenge_rounds, challenge_pages=args.challenge_pages,
             link_attribution=not args.no_attribution,
@@ -461,7 +511,7 @@ async def _run(
         _report(out, outcome.result, outcome.output, args.verbose, time.perf_counter() - started)
         _print(out, research_line(outcome.output))
         if policy:
-            _print_verdict(out, claim, outcome.output, policy)
+            _print_verdict(out, claim, outcome.output, policy, claim_date)
         return 0
     except SearchError as exc:
         _print(out, f"Search problem: {exc.code}: {exc.detail}")

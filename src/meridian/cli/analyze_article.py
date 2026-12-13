@@ -307,7 +307,7 @@ async def _research_all(
             link_attribution=not args.no_attribution,
         )  # fmt: skip
         claim_started = time.perf_counter()
-        outcome = await ResearchAgent(search, fetch, challenge_rule(args.challenge, claim, policy)).execute(
+        outcome = await ResearchAgent(search, fetch, challenge_rule(args.challenge, claim, policy, article.date.date())).execute(
             _task("A04", ResearchAgent.agent_version, "research claim", args.max_llm_calls, clock.now()),
             inp,
             _context(bundle, args.max_llm_calls, clock),
@@ -329,8 +329,8 @@ async def _research_all(
             for w in outcome.result.warnings:
                 _print(out, f"  warning: {w}")
         _print(out, research_line(output))
-        _print_verdict(out, claim, output, policy)
-        result = verdict_for(claim, output, policy)
+        _print_verdict(out, claim, output, policy, article.date.date())
+        result = verdict_for(claim, output, policy, article.date.date())
         rows.append(
             f"  {number}. {result.label.value} (rule {result.rule_id}; origins for/against "
             f"{output.supporting_origins}/{output.refuting_origins}): {claim.text}"

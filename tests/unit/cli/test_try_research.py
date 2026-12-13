@@ -17,6 +17,7 @@ from meridian.cli import try_research
 from meridian.cli.try_research import (
     GatewayFetchPort,
     SearchProviderPort,
+    _support_dates,
     adversarial_outcome,
     main,
 )
@@ -449,3 +450,68 @@ def test_only_what_the_refutation_search_found_counts_as_its_finding() -> None:
         challenge_stop="queries_exhausted",
     )
     assert adversarial_outcome(output) is AdversarialOutcome.NONE_FOUND
+
+
+class Dated(Fetch):
+    """Every page was published long before the claim."""
+
+    async def fetch(self, url: str) -> FetchedDocument:
+        document = await super().fetch(url)
+        snapshot, text = build_snapshot(
+            url=url,
+            final_url=url,
+            retrieved_at=NOW,
+            text=document.text,
+            extraction_method="trafilatura",
+            extraction_quality=1.0,
+            tool="test",
+            published_at=datetime(2025, 3, 4, tzinfo=UTC),
+        )
+        return FetchedDocument(snapshot=snapshot, text=text)
+
+
+@pytest.mark.parametrize(
+    ("claim_date", "label"),
+    [
+        ("2026-12-09", "outdated_or_misleading_context  (rule R2"),
+        ("2025-03-04", "supported  (rule R5"),
+    ],
+)
+def test_old_reports_do_not_support_a_claim_about_this_week(
+    tmp_path: Path, claim_date: str, label: str
+) -> None:
+    code, text = run(
+        ["--claim", CLAIM, "--config", setup(tmp_path), "--min-sites", "2",
+         "--challenge", "off", "--claim-date", claim_date],
+        search=Search(items("alpha.example", "beta.example")),
+        fetch=Dated(),
+    )  # fmt: skip
+    assert code == 0, text
+    assert label in text and "time: 'Tuesday' read on" in text
+    assert ("-> old_as_new" in text) == (claim_date == "2026-12-09")
+
+
+def test_a_bad_claim_date_is_an_input_problem(tmp_path: Path) -> None:
+    code, text = run(
+        ["--claim", CLAIM, "--config", setup(tmp_path), "--claim-date", "Sunday"],
+        search=Search([]),
+        fetch=Fetch(),
+    )
+    assert code == 2 and "--claim-date" in text
+
+
+def test_only_counted_supporting_pages_are_dated() -> None:
+    def item(stance: Stance, day: int, group: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            stance=stance, published_at=datetime(2026, 12, day, tzinfo=UTC), origin_group_id=group
+        )
+
+    output = SimpleNamespace(
+        origins=[SimpleNamespace(group_id=9, copy_of_input=True)],
+        evidence=[
+            item(Stance.SUPPORTS, 1, 1),
+            item(Stance.CONTEXT, 8, 2),
+            item(Stance.SUPPORTS, 8, 9),
+        ],
+    )
+    assert _support_dates(output) == [date(2026, 12, 1)]

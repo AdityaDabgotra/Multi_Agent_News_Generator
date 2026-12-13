@@ -102,16 +102,19 @@ _NOT_YET = re.compile(
 def only_foreseen(claim_text: str, quote: str) -> bool:
     """True if the claim states that something happened and the quote only foresees or intends it.
 
-    Words of the claim (lower case, four letters or more, first four letters compared) must appear
+    Words of the claim (lower case, four letters or more, in any simple inflection) must appear
     after the forecast wording and not before it, so "X has formed a cabinet and is expected to be
     sworn in" keeps its stance."""
     marker = _NOT_YET.search(quote)
     if not marker or _NOT_YET.search(claim_text) or re.search(r"\bwill\b", claim_text):
         return False
-    stems = {w[:4] for w in re.findall(r"\b[a-z]{4,}\b", claim_text)} - {"that", "have", "with"}
+    words = set(re.findall(r"\b[a-z]{4,}\b", claim_text)) - {"that", "have", "with"}
+    stems = {re.sub(r"(?<=\w{4})(?:ing|ed|es|s)$", "", w) for w in words}
+    if not stems:
+        return False
+    action = re.compile(rf"\b(?:{'|'.join(sorted(stems))})(?:e|es|ed|s|ing|ation)?\b")
     before, after = quote[: marker.start()].lower(), quote[marker.end() :].lower()
-    in_after = any(re.search(rf"\b{s}", after) for s in stems)
-    return in_after and not any(re.search(rf"\b{s}", before) for s in stems)
+    return bool(action.search(after)) and not action.search(before)
 
 
 def stance_from_facts(facts: Sequence[FactCheck]) -> Stance | None:

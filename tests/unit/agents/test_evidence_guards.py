@@ -280,3 +280,15 @@ def test_a_claim_about_a_plan_may_be_supported_by_a_plan() -> None:
         source_type=SourceType.SECONDARY,
     )
     assert result.stance is Stance.SUPPORTS
+
+
+def test_a_word_that_merely_starts_alike_does_not_hide_a_forecast() -> None:
+    # SYNTHETIC: "Former" once passed for "formed"
+    result = apply_guards(
+        Stance.SUPPORTS,
+        claim_text="Vale has formed a new government.",
+        quote="Former army chief Vale announced that he is ready to form a new government",
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+    )
+    assert result.stance is Stance.CONTEXT
