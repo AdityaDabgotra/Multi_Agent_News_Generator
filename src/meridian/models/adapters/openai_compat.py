@@ -7,7 +7,9 @@ placed in the Authorization header: it is never logged and never included in err
 
 from __future__ import annotations
 
+import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 import httpx
@@ -36,6 +38,10 @@ class OpenAICompatibleAdapter:
         send_temperature: bool = True,
         timeout_s: float = 60.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        requests_per_minute: float | None = None,
+        reasoning_effort: str | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._base = base_url.rstrip("/")
         self._api_key = api_key
@@ -44,6 +50,12 @@ class OpenAICompatibleAdapter:
         self._send_temperature = send_temperature
         self._timeout_s = timeout_s
         self._client = httpx.AsyncClient(transport=transport)
+        self._interval_s = 60.0 / requests_per_minute if requests_per_minute else 0.0
+        self._reasoning_effort = reasoning_effort
+        self._sleep = sleep
+        self._monotonic = monotonic
+        self._next_start = 0.0
+        self._pacing = asyncio.Lock()
 
     def __repr__(self) -> str:  # never reveal the key
         return f"OpenAICompatibleAdapter(base_url={self._base!r}, api_key=<hidden>)"
@@ -58,6 +70,8 @@ class OpenAICompatibleAdapter:
             self._max_tokens_param: request.max_tokens,
             "stream": False,
         }
+        if self._reasoning_effort is not None:
+            payload["reasoning_effort"] = self._reasoning_effort
         if self._send_temperature:  # some hosted "reasoning" models accept only the default
             payload["temperature"] = request.temperature
         if self._json_mode == "json_schema" and request.json_schema is not None:
@@ -69,10 +83,21 @@ class OpenAICompatibleAdapter:
             payload["response_format"] = {"type": "json_object"}
         return payload
 
+    async def _wait_for_turn(self) -> None:
+        """Space requests out so a free plan's per-minute limit is not hit."""
+        if not self._interval_s:
+            return
+        async with self._pacing:
+            wait = self._next_start - self._monotonic()
+            if wait > 0:
+                await self._sleep(wait)
+            self._next_start = self._monotonic() + self._interval_s
+
     async def complete(self, request: CompletionRequest) -> RawCompletion:
         url = f"{self._base}/chat/completions"
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
         timeout = request.timeout_s if request.timeout_s is not None else self._timeout_s
+        await self._wait_for_turn()
         started = time.perf_counter()
         try:
             response = await self._client.post(

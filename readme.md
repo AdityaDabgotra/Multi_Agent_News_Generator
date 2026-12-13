@@ -42,7 +42,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 1720 passed)
+pytest                 # all tests (expected: 1725 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -79,6 +79,15 @@ python -m meridian.cli.analyze_article --article story.txt --max-claims 2 --prov
 ```
 
 Needs Ollama, and `TAVILY_API_KEY` unless `--list-only`. One verdict per claim, none for the whole article. `--challenge auto|always|off` controls the search for counter-evidence (default: only when a claim would be upheld). Labels are uncalibrated drafts.
+
+## Use a hosted model (optional)
+
+```powershell
+$env:GEMINI_API_KEY = "your key from aistudio.google.com"
+python -m meridian.cli.check_models --config config/models.gemini.yaml
+```
+
+Then add `--config config/models.gemini.yaml` to any command that uses a model. Without it the local Ollama model is used.
 
 ## Score the verdicts (manual)
 

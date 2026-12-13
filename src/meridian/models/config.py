@@ -62,6 +62,10 @@ class OpenAICompatProvider(_Strict):
     max_tokens_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
     send_temperature: bool = True
     timeout_s: float = Field(default=60.0, gt=0)
+    # Free plans limit requests per minute: calls to this provider are spaced out to stay under it.
+    requests_per_minute: float | None = Field(default=None, gt=0)
+    # For models that think before answering ("minimal", "low", ...): thinking costs output tokens.
+    reasoning_effort: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def _key_only_over_https(self) -> OpenAICompatProvider:
@@ -188,6 +192,8 @@ def build_router(
                 send_temperature=provider.send_temperature,
                 timeout_s=provider.timeout_s,
                 transport=transport,
+                requests_per_minute=provider.requests_per_minute,
+                reasoning_effort=provider.reasoning_effort,
             )
         closers.append(built.aclose)
         adapters[name] = wrap(name, built) if wrap else built

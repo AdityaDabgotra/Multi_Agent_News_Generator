@@ -1,0 +1,55 @@
+"""check_models against a simulated hosted API. SYNTHETIC data."""
+
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from meridian.cli.check_models import main
+
+SHIPPED = str(Path(__file__).parents[3] / "config" / "models.gemini.yaml")
+KEY = {"GEMINI_API_KEY": "secret-key-value"}
+
+
+def server(seen: list[dict[str, Any]], status: int = 200) -> httpx.MockTransport:
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append({"url": str(request.url), **json.loads(request.content)})
+        if status != 200:
+            return httpx.Response(status, json={"error": {"message": "bad key secret-key-value"}})
+        content = json.dumps({"capital": "Paris"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    return httpx.MockTransport(handle)
+
+
+def one_role(tmp_path: Path) -> str:
+    """The shipped file without pacing, so the test does not wait."""
+    text = Path(SHIPPED).read_text(encoding="utf-8")
+    text = text.replace("    requests_per_minute: 10\n", "")
+    path = tmp_path / "models.yaml"
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+def test_the_shipped_hosted_config_sends_what_the_api_expects(tmp_path: Path) -> None:
+    seen: list[dict[str, Any]] = []
+    out = io.StringIO()
+    code = main(["--config", one_role(tmp_path)], transport=server(seen), environ=KEY, out=out)
+    assert code == 0, out.getvalue()
+    assert out.getvalue().count("answered 'Paris'") == 4 == len(seen)
+    assert seen[0]["url"].endswith("/v1beta/openai/chat/completions")
+    assert seen[0]["reasoning_effort"] == "minimal" and seen[0]["model"].startswith("gemini")
+
+
+def test_a_rejected_key_is_reported_and_never_printed(tmp_path: Path) -> None:
+    out = io.StringIO()
+    code = main(["--config", one_role(tmp_path)], transport=server([], 401), environ=KEY, out=out)
+    assert code == 1 and "FAILED" in out.getvalue() and "secret-key-value" not in out.getvalue()
+
+
+def test_a_missing_key_is_a_config_problem(tmp_path: Path) -> None:
+    out = io.StringIO()
+    code = main(["--config", SHIPPED], environ={}, out=out)
+    assert code == 2 and "GEMINI_API_KEY" in out.getvalue()
