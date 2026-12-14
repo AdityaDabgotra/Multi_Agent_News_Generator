@@ -58,6 +58,8 @@ class CheckedClaim:
     missing: tuple[str, ...] = ()
     timing: str | None = None
     note: str | None = None
+    near: tuple[Quote, ...] = ()  # passages found but not counted; ``kind`` says why
+    pages: str | None = None  # what happened to the pages
 
 
 def _link(url: str, words: str) -> str:
@@ -81,6 +83,15 @@ def _section(number: int, claim: CheckedClaim) -> str:
                 f"<p><strong>{escape(quote.kind)}</strong> · {_link(quote.url, quote.publisher)}</p>"
                 f"<blockquote>{escape(quote.text)}</blockquote>"
             )
+        if claim.near:
+            parts.append('<p class="muted">Found, but not counted as proof either way:</p>')
+            for quote in claim.near:
+                parts.append(
+                    f'<p class="muted">{_link(quote.url, quote.publisher)} · {escape(quote.kind)}</p>'
+                    f'<blockquote class="muted">{escape(quote.text)}</blockquote>'
+                )
+        if claim.pages:
+            parts.append(f'<p class="muted">{escape(claim.pages)}</p>')
         if claim.timing:
             parts.append(f'<p class="muted">{escape(claim.timing)}</p>')
         if claim.missing:

@@ -275,3 +275,21 @@ def test_a_readable_report_is_written_when_asked_for(tmp_path: Path) -> None:
     page = target.read_text(encoding="utf-8")
     assert FIRST in page and "Supported" in page and 'href="https://alpha.example/a"' in page
     assert SECOND in page and "over the claim limit" in page
+
+
+def test_the_report_shows_what_was_found_but_not_counted(tmp_path: Path) -> None:
+    target = tmp_path / "report.html"
+    code, text = run(
+        tmp_path,
+        ["--article", article(tmp_path, SECOND), "--max-claims", "2", "--challenge", "off",
+         "--report", str(target)],
+        search=Search(("alpha.example", "beta.example")),
+        fetch=Fetch(),
+    )  # fmt: skip
+    assert code == 0, text
+    page = target.read_text(encoding="utf-8")
+    # the pages are about a bank rate, so their "supports" of the inflation claim is not counted
+    assert "Found, but not counted as proof either way" in page
+    assert (
+        "names of the claim are not in the quote: october" in page and "Pages: 2 analyzed" in page
+    )

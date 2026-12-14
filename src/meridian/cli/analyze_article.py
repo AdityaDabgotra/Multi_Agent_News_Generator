@@ -23,6 +23,7 @@ import argparse
 import asyncio
 import sys
 import time
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -62,7 +63,7 @@ from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, uuid7
 from meridian.core.errors import ConfigError, PolicyError
 from meridian.models import build_router, load_models_config
 from meridian.prompting import PromptError, PromptRegistry
-from meridian.schemas import AgentTask, BudgetSlice, Claim
+from meridian.schemas import AgentTask, BudgetSlice, Claim, Stance
 from meridian.synthesis import select_claims
 from meridian.tools.search import SearchError
 
@@ -192,6 +193,39 @@ async def _load_article(
     return Article(text=text, url=url, date=published)
 
 
+NEAR_SHOWN = 4
+
+
+def _why_not_counted(notes: Sequence[str]) -> str:
+    """The last reason the code lowered it, else the model's own judgement."""
+    for note in reversed(notes):
+        if "lowered to context:" in note:
+            return note.split("lowered to context:", 1)[1].strip()
+        if note.startswith("context check changed"):
+            return note.split(":", 1)[-1].strip()
+    return "judged background only"
+
+
+def _near_misses(output: Any) -> tuple[Quote, ...]:
+    """For a claim with nothing for or against: what came closest, supports-then-lowered first."""
+    context = [e for e in output.evidence if e.stance is Stance.CONTEXT]
+    why = {
+        e.evidence_id: _why_not_counted(output.judgements.get(str(e.evidence_id), []))
+        for e in context
+    }
+    context.sort(key=lambda e: why[e.evidence_id] == "judged background only")
+    return tuple(
+        Quote(why[e.evidence_id], e.publisher, e.excerpt, e.url) for e in context[:NEAR_SHOWN]
+    )
+
+
+def _pages_line(output: Any) -> str:
+    read = Counter(d.status for d in output.documents)
+    return "Pages: " + (
+        ", ".join(f"{n} {s.replace('_', ' ')}" for s, n in read.most_common()) or "none"
+    )
+
+
 def checked_claim(claim: Claim, output: Any, result: Any, as_of: date) -> CheckedClaim:
     by_id = {e.evidence_id: e for e in output.evidence}
     quotes = [
@@ -210,6 +244,8 @@ def checked_claim(claim: Claim, output: Any, result: Any, as_of: date) -> Checke
         support=output.supporting_origins,
         refute=output.refuting_origins,
         quotes=tuple(quotes),
+        near=() if quotes else _near_misses(output),
+        pages=_pages_line(output),
         missing=tuple(result.missing_information),
         timing=timing.strip() if timing else None,
     )

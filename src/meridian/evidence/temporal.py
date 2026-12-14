@@ -50,10 +50,30 @@ def _explicit(claim_text: str) -> tuple[date, str] | None:
     return max(found) if found else None
 
 
+_REPORTED = re.compile(r"\b(?:said|announced|told|stated|declared|confirmed)\b", re.IGNORECASE)
+
+
+def _about_the_future(claim_text: str, phrase_at: int) -> bool:
+    """True if the time wording may belong to something that has not happened yet.
+
+    Future wording is harmless only when a past saying comes before it and the time wording comes
+    before it too: "Vale said on Saturday the pact will cut tariffs" is about Saturday."""
+    future = _FUTURE.search(claim_text)
+    if not future:
+        return False
+    said = _REPORTED.search(claim_text[: future.start()])
+    return not (said and phrase_at < future.start())
+
+
 def time_reference(claim_text: str, as_of: date) -> TimeReference | None:
     """The day a claim points at, read on ``as_of`` (the day the claim was made)."""
-    if _FUTURE.search(claim_text):
+    found = _point_in_time(claim_text, as_of)
+    if found is None or _about_the_future(claim_text, claim_text.find(found.phrase)):
         return None
+    return found
+
+
+def _point_in_time(claim_text: str, as_of: date) -> TimeReference | None:
     explicit = _explicit(claim_text)
     if explicit:
         return TimeReference(explicit[0], explicit[1], "explicit", 1)

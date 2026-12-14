@@ -50,3 +50,18 @@ def test_only_support_that_is_all_older_is_flagged(
     claim: str, dates: list[date | None], flags: set[TemporalFlag]
 ) -> None:
     assert temporal_flags(time_reference(claim, SAT), dates) == flags
+
+
+@pytest.mark.parametrize(
+    ("claim", "day"),
+    [
+        ("Vale said on Sunday the pact will cut tariffs.", date(2026, 12, 6)),
+        ("Vale said the parliament will vote on Sunday.", None),
+        ("On Sunday the pact will be signed.", None),
+    ],
+)
+def test_a_saying_in_the_past_about_the_future_still_has_its_day(
+    claim: str, day: date | None
+) -> None:
+    reference = time_reference(claim, SAT)
+    assert (reference.day if reference else None) == day
