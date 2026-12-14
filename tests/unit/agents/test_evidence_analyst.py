@@ -604,3 +604,15 @@ def test_a_missing_quote_with_a_long_passage_is_still_rejected() -> None:
         make_ctx(FakeAdapter([stance("supports", quote="", facts=checklist("found"))])), inp
     )
     assert outcome.output is not None and outcome.output.items[0].reason == "quote_not_in_passage"
+
+
+@pytest.mark.parametrize("said", ["context", "irrelevant"])
+def test_the_checklist_cannot_turn_background_into_a_refutation(said: str) -> None:
+    # SYNTHETIC, modelled on refutations derived from "context" answers (2026-12-14)
+    reply = stance(said, quote=QUOTE1, facts=checklist("found", "contradicted"))
+    outcome = run(make_ctx(FakeAdapter([reply, context()])), make_input())
+    assert outcome.output is not None
+    item = outcome.output.items[0]
+    assert item.final_stance is not Stance.REFUTES
+    assert item.model_stance is not Stance.REFUTES
+    assert any("not counted as a refutation" in note for note in item.notes)

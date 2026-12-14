@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after fixes 6.7, 12.2, 5.9 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
+Document version: after fix 6.8 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -54,34 +54,36 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 6 article analysis:** `cli/analyze_article.py` (article file or URL, A03 extraction, claim selection, research and verdict per claim), `synthesis/claim_selection.py`, self-corroboration guard | **Built; verified in the author's sandbox (1611 tests). Owner confirmation pending; NEVER run live** (section 2.23) |
 | **Step 6 run live by the owner (2026-12-12):** `pytest` 1611 passed; `analyze_article` worked end to end and exposed two wrong stance judgements (section 2.24) | **Done and confirmed** |
 | **Step 6.1** reported-speech guard; key evidence printed with full quote and URL | **Built; verified in the author's sandbox. Owner confirmation pending; not run live** (section 2.24) |
-| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1757 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
+| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1760 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
 | **Step 6.2** one summary line per claim: page statuses, results left out, stop reason, refutation search | **Built** |
 | **Step 7** refutation-seeking round (A09, first version) | **Built; verified in the author's sandbox (1632 tests). NEVER run live** (section 2.25) |
-| **Step 7 confirmed by the owner (2026-12-12):** `pytest` 1757 passed; live run kept `strongly_supported`, refutation search `none_found` on 3 pages (section 2.26) | **Done and confirmed** |
+| **Step 7 confirmed by the owner (2026-12-12):** `pytest` 1760 passed; live run kept `strongly_supported`, refutation search `none_found` on 3 pages (section 2.26) | **Done and confirmed** |
 | **Step 8** attribution linking (cited outlets, a person's statement) | **Built; verified in the author's sandbox (1649 tests). NEVER run live** (section 2.26) |
-| **Step 8 run live by the owner (2026-12-12):** `pytest` 1757 passed; linking worked only partly (section 2.27) | **Done and confirmed** |
+| **Step 8 run live by the owner (2026-12-12):** `pytest` 1760 passed; linking worked only partly (section 2.27) | **Done and confirmed** |
 | **Fixes 8.1** (speaker linking), **7.1** (off-topic pages), **6.3** (forecasts are not support) | **Built; verified in the author's sandbox (1668 tests). Owner confirmation pending** |
-| **8.1 / 7.1 / 6.3 confirmed by the owner:** `pytest` 1757 passed; live run `insufficient_evidence`, cnn and nbcnews joined | **Done and confirmed** |
+| **8.1 / 7.1 / 6.3 confirmed by the owner:** `pytest` 1760 passed; live run `insufficient_evidence`, cnn and nbcnews joined | **Done and confirmed** |
 | **6.4** forecast check compares whole words | **Built** |
 | **Step 9** old reporting presented as current | **Built; verified in the author's sandbox (1689 tests). NEVER run live** (section 2.28) |
-| **Step 9 confirmed by the owner:** `pytest` 1757 passed; live run `outdated_or_misleading_context` with `old_as_new` (section 2.29) | **Done and confirmed** |
+| **Step 9 confirmed by the owner:** `pytest` 1760 passed; live run `outdated_or_misleading_context` with `old_as_new` (section 2.29) | **Done and confirmed** |
 | **Step 10** verdict evaluation: `cli/eval_verdicts.py`, `synthesis/scoring.py`, `eval/gold/verdicts_v1.jsonl` | **Built; verified in the author's sandbox (1711 tests). NEVER run live** (section 2.29) |
 | **Step 10 run live by the owner (2026-12-13):** 6 correct, 1 abstained, 2 wrong, 1 opposite (section 2.30) | **Done and confirmed** |
 | **Fixes 10.1** (reasons recorded), **7.2** (distinctive names), **6.5** (same date is not a refutation) | **Built; verified in the author's sandbox (1720 tests). NEVER run live** |
-| **Step 10.1 confirmed by the owner:** `pytest` 1757 passed; 4 claims re-run: 3 correct, 1 abstained (section 2.31) | **Done and confirmed** |
+| **Step 10.1 confirmed by the owner:** `pytest` 1760 passed; 4 claims re-run: 3 correct, 1 abstained (section 2.31) | **Done and confirmed** |
 | **Step 11** hosted model: `config/models.gemini.yaml`, request pacing, `reasoning_effort`, `cli/check_models.py` | **Built; verified in the author's sandbox against a fake server (1725 tests). NEVER called against the real Gemini API** |
-| **Step 11 run live by the owner:** `pytest` 1757 passed; Gemini answered all roles; 10 claims scored (section 2.32) | **Done and confirmed** |
+| **Step 11 run live by the owner:** `pytest` 1760 passed; Gemini answered all roles; 10 claims scored (section 2.32) | **Done and confirmed** |
 | **Fixes 6.6** (weekday from publication date, numbers inside names) and **10.2** (page statuses recorded) | **Built; verified in the author's sandbox (1734 tests). Not run live** |
 | **6.6 / 10.2 run live by the owner:** correct 7, abstained 3, wrong 0, opposite 0 (section 2.33) | **Done and confirmed** |
 | **5.8** more fetch attempts; **10.3** held-out gold set v2 (20 claims) and search records | **Built; verified in the author's sandbox. Not run live** |
 | **5.8 / 10.3 run by the owner:** gold set v2, first run: 19 correct, 1 abstained, 0 wrong, 0 opposite (section 2.34) | **Done and confirmed** |
 | **Fix 8.2** (Wikipedia and its copies are one source); **Step 12** HTML report (`analyze_article --report`) | **Built; verified in the author's sandbox (1739 tests). Not run live** |
-| **Step 12 first live try:** `pytest` 1757 passed; claim extraction failed with Gemini (section 2.35) | **Done** |
+| **Step 12 first live try:** `pytest` 1760 passed; claim extraction failed with Gemini (section 2.35) | **Done** |
 | **Fix 11.1** schema limits not sent to Gemini; `check_models` uses the real schemas | **Built; verified in the author's sandbox (1740 tests). NOT yet tried against Gemini** |
 | **11.1 confirmed live by the owner:** Gemini extracted 3 claims and the report was written (section 2.36) | **Done and confirmed** |
 | **12.1** report shows uncounted passages and page statuses; **9.1** temporal check for past sayings about the future | **Built; verified in the author's sandbox (1744 tests). Not run live** |
 | **12.1 run live by the owner:** the report showed why claims had nothing counted (section 2.37) | **Done and confirmed** |
 | **6.7** weekday from the page; **12.2** copies labelled in the report; **5.9** Canadian government sites are official | **Built; verified in the author's sandbox (1757 tests). Not run live** |
+| **6.7 run live by the owner:** gold set v1 gave 5 correct, 3 abstained, 2 wrong (section 2.38) | **Done** |
+| **6.8** the checklist no longer turns "context" into "refutes"; key quotes print why | **Built; verified in the author's sandbox (1760 tests). Not run live** |
 | Step 13 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
@@ -506,6 +508,15 @@ Same CNBC article: all 3 claims `insufficient_evidence`. Pages from nbcnews, yah
 **6.7:** a quote naming no weekday is accepted if its page was published that day or up to two days later, or names that weekday anywhere. A quote naming another weekday is still rejected. This is looser: a page mentioning the weekday for another reason now passes.
 **12.2:** passages from pages that reuse the article are labelled as such. **5.9:** `.gc.ca` and `canada.ca` are official.
 Expect: this article may STILL give `insufficient_evidence`. Several of those pages may carry the same wire story as the article (it cites an interview with Reuters), and the article cannot confirm itself. Claim 2 has only one on-topic passage, which does not state the number 11.
+
+### 2.38 Run after 6.7, and fix 6.8
+
+Gold set v1: correct 5, abstained 3, wrong 2 (previous run: 7, 3, 0). The result rows show the weekday change caused neither wrong label.
+- `eisenkot-told`: a quote the model called `context` was turned into `refutes` by the fact checklist. **6.8** stops that for `context` and `irrelevant`; `supports` can still be corrected to `refutes`.
+- `fifa-2022-argentina` (`mixed_evidence`): an out-of-date page ("2 times") refuted against 5 supporting origins. NOT fixed: one credible refutation is enough for `mixed_evidence` in the current policy.
+- Other changes from the previous run come from different search results and model answers (the Eisenkot queries returned 1 to 2 results).
+**Run-to-run variation is large.** One run of a small gold set is not a stable measurement; this applies to the 19/20 figure too. Report several runs.
+CNBC article: claim 1 was marked refuted by a page that agrees with it (cause not visible then; key quotes now print `why`). Claims 2 and 3 are correctly thin: matching pages mostly reprint the article.
 
 ## 3. Architecture in brief (from the blueprint)
 
@@ -947,7 +958,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1757 passed
+pytest                         # expect: 1760 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -1020,14 +1031,14 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to confirm `1757 passed`, re-run the CNBC article, and, because the weekday rule changed, re-run gold set v1 into a new file. Still to decide: a small web page (Step 13) or source quality tiers.
+First ask the owner to confirm `1760 passed` and re-run both gold sets into new files, and the CNBC article (read the `why` lines). Then agree on priorities: the lone-refutation rule, saving search results so runs can be compared, or the web page (Step 13).
 
 Then, each a new feature with its own number (order of value):
 - Later: a verdict-level gold set and calibration; hosted model (section 2.17); persistence (Postgres, queue, LangGraph); editorial plane; API and frontend.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the `pytest` output (expected `1757 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
+1. Ask the owner for the `pytest` output (expected `1760 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle, tell the owner exactly what to run and what to send back.
 4. Follow the step numbering rule in section 8, and update this file after each step.

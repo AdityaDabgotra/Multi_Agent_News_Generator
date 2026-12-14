@@ -181,10 +181,12 @@ def _load_policy(path: str) -> VerificationPolicy:
     return load_policy(path) if Path(path).exists() else default_policy()
 
 
-def _print_key(out: TextIO, kind: str, item: Any) -> None:
+def _print_key(out: TextIO, kind: str, item: Any, why: Sequence[str] = ()) -> None:
     """The whole quote and its page, so a person can check the judgement."""
     _print(out, f"  key {kind}: {item.publisher}: {item.excerpt!r}")
     _print(out, f"    {item.url}")
+    if len(why) > 1:  # more than the model's own answer: the code changed or noted something
+        _print(out, f"    why: {'; '.join(why)}")
 
 
 CHALLENGED_LABELS = (Label.SUPPORTED, Label.STRONGLY_SUPPORTED, Label.PARTIALLY_SUPPORTED)
@@ -323,9 +325,11 @@ def _print_verdict(
     )
     by_id = {e.evidence_id: e for e in output.evidence}
     for evidence_id in result.key_evidence_ids:
-        _print_key(out, "support", by_id[evidence_id])
+        _print_key(out, "support", by_id[evidence_id], output.judgements.get(str(evidence_id), ()))
     for evidence_id in result.refuting_evidence_ids:
-        _print_key(out, "refutation", by_id[evidence_id])
+        _print_key(
+            out, "refutation", by_id[evidence_id], output.judgements.get(str(evidence_id), ())
+        )
     line = time_line(claim, output, as_of) if as_of else None
     if line:
         _print(out, line)

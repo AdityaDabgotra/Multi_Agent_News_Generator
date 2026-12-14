@@ -163,7 +163,15 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
         # With a fact checklist (evidence_stance@3) the stance is derived by code from it.
         said = reply.stance
         derived = stance_from_facts(reply.facts)
-        if derived is not None:
+        passed_over = derived is Stance.REFUTES and said in (Stance.CONTEXT, Stance.IRRELEVANT)
+        if passed_over:
+            # The checklist may correct "supports", but never turns "background" into a
+            # refutation: with a stronger model that produced refutations out of nothing.
+            notes.append(
+                "a checklist fact was marked contradicted, but the model itself said "
+                f"{said.value}; not counted as a refutation"
+            )
+        elif derived is not None:
             counts_by_status = Counter(f.status for f in reply.facts)
             if derived is not said:
                 notes.append(

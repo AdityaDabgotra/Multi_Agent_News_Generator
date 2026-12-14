@@ -17,6 +17,7 @@ from meridian.cli import try_research
 from meridian.cli.try_research import (
     GatewayFetchPort,
     SearchProviderPort,
+    _print_key,
     _support_dates,
     adversarial_outcome,
     main,
@@ -515,3 +516,12 @@ def test_only_counted_supporting_pages_are_dated() -> None:
         ],
     )
     assert _support_dates(output) == [date(2026, 12, 1)]
+
+
+def test_a_key_quote_says_why_when_the_code_stepped_in() -> None:
+    item = SimpleNamespace(publisher="a.example", excerpt="Text.", url="https://a.example/x")
+    out = io.StringIO()
+    _print_key(out, "support", item, ["model: supports"])
+    assert "why:" not in out.getvalue()
+    _print_key(out, "refutation", item, ["model: supports", "derived from the checklist"])
+    assert "why: model: supports; derived from the checklist" in out.getvalue()
