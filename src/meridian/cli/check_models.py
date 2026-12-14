@@ -1,4 +1,7 @@
-"""Send one tiny request to the model of every role and report whether it answers.
+"""Send one small request to the model of every role and report whether it answers.
+
+Each role is asked with the SAME output schema it uses in real runs, because a provider can accept
+a simple request and still reject that schema.
 
     python -m meridian.cli.check_models --config config/models.gemini.yaml
 
@@ -17,15 +20,30 @@ from typing import Any, TextIO
 
 from pydantic import BaseModel
 
+from meridian.agents.a03_claim_extractor.schemas import ExtractedClaims
+from meridian.agents.a04_reader.schemas import ReaderReply
+from meridian.agents.a05_evidence_analyst.schemas import ContextReply, StanceReply
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock
 from meridian.core.errors import ConfigError, MeridianError
 from meridian.models import Message, build_router, load_models_config
 
-PROMPT = 'Reply with JSON only: {"capital": "<the capital of France>"}'
+PROMPT = (
+    "This is a connection test, not a real task. Reply with JSON that matches the required schema, "
+    "using short placeholder values and empty lists where they are allowed."
+)
 
 
 class Answer(BaseModel):
     capital: str
+
+
+# role -> the reply type its agent asks for
+SCHEMAS: dict[str, type[BaseModel]] = {
+    "claim_extract": ExtractedClaims,
+    "reader_extract": ReaderReply,
+    "evidence_stance": StanceReply,
+    "evidence_context": ContextReply,
+}
 
 
 async def _check(bundle: Any, roles: Sequence[str], out: TextIO) -> int:
@@ -35,16 +53,17 @@ async def _check(bundle: Any, roles: Sequence[str], out: TextIO) -> int:
             BudgetLimits(5, 100_000, 1, 1, 600), name="check", clock=SystemClock()
         )
         started = time.perf_counter()
+        schema = SCHEMAS.get(role, Answer)
         try:
             result = await bundle.router.complete(
-                role, [Message("user", PROMPT)], Answer, governor, max_tokens=300
+                role, [Message("user", PROMPT)], schema, governor, max_tokens=800
             )
         except MeridianError as exc:
             failed += 1
             print(f"  FAILED  {role}: {exc}", file=out)
             continue
         print(
-            f"  ok      {role}: {result.model.key} answered {result.value.capital!r} "
+            f"  ok      {role}: {result.model.key} accepted the {schema.__name__} schema "
             f"in {time.perf_counter() - started:.1f}s",
             file=out,
         )

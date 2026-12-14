@@ -13,12 +13,29 @@ SHIPPED = str(Path(__file__).parents[3] / "config" / "models.gemini.yaml")
 KEY = {"GEMINI_API_KEY": "secret-key-value"}
 
 
+REPLIES: dict[str, dict[str, Any]] = {
+    "ExtractedClaims": {"claims": []},
+    "ReaderReply": {"passages": []},
+    "StanceReply": {"stance": "context"},
+    "ContextReply": {"changes_meaning": False, "revised_stance": "context"},
+}
+
+
+def keywords(node: Any) -> set[str]:
+    if isinstance(node, dict):
+        return set(node) | {k for v in node.values() for k in keywords(v)}
+    if isinstance(node, list):
+        return {k for v in node for k in keywords(v)}
+    return set()
+
+
 def server(seen: list[dict[str, Any]], status: int = 200) -> httpx.MockTransport:
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append({"url": str(request.url), **json.loads(request.content)})
         if status != 200:
             return httpx.Response(status, json={"error": {"message": "bad key secret-key-value"}})
-        content = json.dumps({"capital": "Paris"})
+        schema = seen[-1]["response_format"]["json_schema"]["schema"]
+        content = json.dumps(REPLIES[schema["title"]])
         return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
 
     return httpx.MockTransport(handle)
@@ -38,7 +55,10 @@ def test_the_shipped_hosted_config_sends_what_the_api_expects(tmp_path: Path) ->
     out = io.StringIO()
     code = main(["--config", one_role(tmp_path)], transport=server(seen), environ=KEY, out=out)
     assert code == 0, out.getvalue()
-    assert out.getvalue().count("answered 'Paris'") == 4 == len(seen)
+    assert out.getvalue().count("accepted the") == 4 == len(seen)
+    sent = {r["response_format"]["json_schema"]["schema"]["title"] for r in seen}
+    assert sent == set(REPLIES)  # the real reply types, not a toy one
+    assert not keywords([r["response_format"] for r in seen]) & {"maxItems", "maxLength"}
     assert seen[0]["url"].endswith("/v1beta/openai/chat/completions")
     assert seen[0]["reasoning_effort"] == "minimal" and seen[0]["model"].startswith("gemini")
 

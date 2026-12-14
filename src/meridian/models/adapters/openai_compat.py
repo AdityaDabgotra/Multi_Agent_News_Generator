@@ -27,6 +27,27 @@ JsonMode = Literal["json_schema", "json_object", "off"]
 MaxTokensParam = Literal["max_tokens", "max_completion_tokens"]
 
 
+# Schema keywords that only bound a size or shape. Some hosted APIs reject a schema that has them
+# ("too many states"). The reply is validated against the full schema here either way.
+_LIMITS = ("maxItems", "minItems", "maxLength", "minLength", "pattern", "format")
+_NAMED = ("properties", "$defs", "definitions")  # their keys are names, not keywords
+
+
+def without_limits(schema: Any) -> Any:
+    """A copy of a JSON schema without size and shape bounds."""
+    if isinstance(schema, list):
+        return [without_limits(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    result: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in _NAMED and isinstance(value, dict):
+            result[key] = {name: without_limits(child) for name, child in value.items()}
+        elif key not in _LIMITS:
+            result[key] = without_limits(value)
+    return result
+
+
 class OpenAICompatibleAdapter:
     def __init__(
         self,
@@ -40,6 +61,7 @@ class OpenAICompatibleAdapter:
         transport: httpx.AsyncBaseTransport | None = None,
         requests_per_minute: float | None = None,
         reasoning_effort: str | None = None,
+        drop_schema_limits: bool = False,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -52,6 +74,7 @@ class OpenAICompatibleAdapter:
         self._client = httpx.AsyncClient(transport=transport)
         self._interval_s = 60.0 / requests_per_minute if requests_per_minute else 0.0
         self._reasoning_effort = reasoning_effort
+        self._drop_schema_limits = drop_schema_limits
         self._sleep = sleep
         self._monotonic = monotonic
         self._next_start = 0.0
@@ -75,9 +98,12 @@ class OpenAICompatibleAdapter:
         if self._send_temperature:  # some hosted "reasoning" models accept only the default
             payload["temperature"] = request.temperature
         if self._json_mode == "json_schema" and request.json_schema is not None:
+            schema: Any = request.json_schema
+            if self._drop_schema_limits:
+                schema = without_limits(schema)
             payload["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {"name": "output", "schema": request.json_schema},
+                "json_schema": {"name": "output", "schema": schema},
             }
         elif self._json_mode == "json_object":
             payload["response_format"] = {"type": "json_object"}

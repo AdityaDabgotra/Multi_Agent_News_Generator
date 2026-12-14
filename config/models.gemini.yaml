@@ -10,6 +10,7 @@ providers:
     base_url: https://generativelanguage.googleapis.com/v1beta/openai
     api_key_env: GEMINI_API_KEY
     json_mode: json_schema      # if check_models reports HTTP 400 about the schema, use json_object
+    drop_schema_limits: true    # Gemini rejects the claim schema with its array limit
     reasoning_effort: minimal   # thinking would use up the small answer budget of each call
     requests_per_minute: 10
     timeout_s: 90
