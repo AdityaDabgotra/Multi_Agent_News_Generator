@@ -260,3 +260,18 @@ def test_a_copy_does_not_satisfy_the_stop_rule(tmp_path: Path) -> None:
     )
     assert code == 0, text
     assert "origins for/against 2/0" in text and "pages fetched: 3" in text
+
+
+def test_a_readable_report_is_written_when_asked_for(tmp_path: Path) -> None:
+    target = tmp_path / "out" / "report.html"
+    code, text = run(
+        tmp_path,
+        ["--article", article(tmp_path), "--min-origins", "2", "--challenge", "off",
+         "--max-claims", "1", "--report", str(target)],
+        search=Search(("alpha.example", "beta.example")),
+        fetch=Fetch(),
+    )  # fmt: skip
+    assert code == 0 and "Report written to" in text
+    page = target.read_text(encoding="utf-8")
+    assert FIRST in page and "Supported" in page and 'href="https://alpha.example/a"' in page
+    assert SECOND in page and "over the claim limit" in page

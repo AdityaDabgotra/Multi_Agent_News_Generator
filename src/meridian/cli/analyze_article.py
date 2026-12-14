@@ -42,6 +42,7 @@ from meridian.agents.a04_research import (
 )
 from meridian.agents.a04_research.selection import DEFAULT_SKIP_DOMAINS, domain_of
 from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
+from meridian.cli.report_html import CheckedClaim, Quote, render_report
 from meridian.cli.try_research import (
     ROLES,
     _load_policy,
@@ -54,6 +55,7 @@ from meridian.cli.try_research import (
     open_fetch,
     open_search,
     research_line,
+    time_line,
     verdict_for,
 )
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, uuid7
@@ -106,6 +108,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tools-config", default="config/tools.yaml")
     add_challenge_arguments(p)
     p.add_argument("--policy", default="config/verification_policy.yaml")
+    p.add_argument("--report", help="also write the results as a readable HTML file here")
     p.add_argument("--verbose", action="store_true", help="print every page and passage per claim")
     return p
 
@@ -189,6 +192,29 @@ async def _load_article(
     return Article(text=text, url=url, date=published)
 
 
+def checked_claim(claim: Claim, output: Any, result: Any, as_of: date) -> CheckedClaim:
+    by_id = {e.evidence_id: e for e in output.evidence}
+    quotes = [
+        Quote(kind, by_id[i].publisher, by_id[i].excerpt, by_id[i].url)
+        for kind, ids in (
+            ("Supports", result.key_evidence_ids),
+            ("Refutes", result.refuting_evidence_ids),
+        )
+        for i in ids
+    ]
+    timing = time_line(claim, output, as_of)
+    return CheckedClaim(
+        claim.text,
+        label=result.label.value,
+        rule=result.rule_id,
+        support=output.supporting_origins,
+        refute=output.refuting_origins,
+        quotes=tuple(quotes),
+        missing=tuple(result.missing_information),
+        timing=timing.strip() if timing else None,
+    )
+
+
 def _list_claims(out: TextIO, title: str, claims: Sequence[Claim]) -> None:
     _print(out, title)
     for n, c in enumerate(claims, start=1):
@@ -260,7 +286,16 @@ async def _run(
             return 0
         assert search is not None and fetch is not None
         return await _research_all(
-            args, bundle, out, article, picked.selected, search, fetch, date_to, started
+            args,
+            bundle,
+            out,
+            article,
+            picked.selected,
+            search,
+            fetch,
+            date_to,
+            started,
+            [(s.claim.text, s.reason) for s in picked.skipped],
         )
     except SearchError as exc:
         _print(out, f"Search problem: {exc.code}: {exc.detail}")
@@ -282,6 +317,7 @@ async def _research_all(
     fetch: FetchPort,
     date_to: date | None,
     started: float,
+    skipped: Sequence[tuple[str, str]],
 ) -> int:
     clock = SystemClock()
     policy = _load_policy(args.policy)
@@ -291,11 +327,13 @@ async def _research_all(
         skip.append(own_site)
         _print(out, f"\nThe article's own site ({own_site}) is not used as evidence.")
     rows: list[str] = []
+    checked: list[CheckedClaim] = []
     searches = fetches = calls = finished = 0
     stopped = False
     for number, claim in enumerate(claims, start=1):
         if stopped:
             rows.append(f"  {number}. not researched: {claim.text}")
+            checked.append(CheckedClaim(claim.text, note="Not researched: the run stopped early."))
             continue
         _print(out, f"\n=== Claim {number} of {len(claims)}: {claim.text}")
         inp = ResearchInput(
@@ -318,6 +356,7 @@ async def _research_all(
             reason = f"{err.code.value}: {err.message}" if err else "unknown error"
             _print(out, f"Research failed: {reason}")
             rows.append(f"  {number}. research failed ({reason}): {claim.text}")
+            checked.append(CheckedClaim(claim.text, note=f"Research failed: {reason}"))
             continue
         finished += 1
         searches += output.searches
@@ -331,6 +370,7 @@ async def _research_all(
         _print(out, research_line(output))
         _print_verdict(out, claim, output, policy, article.date.date())
         result = verdict_for(claim, output, policy, article.date.date())
+        checked.append(checked_claim(claim, output, result, article.date.date()))
         rows.append(
             f"  {number}. {result.label.value} (rule {result.rule_id}; origins for/against "
             f"{output.supporting_origins}/{output.refuting_origins}): {claim.text}"
@@ -349,6 +389,16 @@ async def _research_all(
         f"Searches: {searches}; pages fetched: {fetches}; research model calls: {calls}; total time: {time.perf_counter() - started:.0f}s.",
     )
     _print(out, "Labels are UNCALIBRATED drafts from untested defaults.")
+    if args.report:
+        page = render_report(article.url or args.article, article.date.date(), checked, skipped)
+        try:
+            target = Path(args.report)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(page, encoding="utf-8")
+        except OSError as exc:
+            _print(out, f"Could not write the report: {type(exc).__name__}: {exc}")
+            return 1
+        _print(out, f"Report written to {target}")
     return 0 if finished else 1
 
 

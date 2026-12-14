@@ -30,6 +30,21 @@ OUTLETS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "Haaretz": (("Haaretz",), ("haaretz.com",)),
     "PTI": (("Press Trust of India", "PTI"), ("ptinews.com",)),
     "ANI": (("ANI",), ("aninews.in",)),
+    # Wikipedia and sites that republish or rewrite it: rewording defeats the text-reuse check
+    "Wikipedia": (
+        ("Wikipedia",),
+        (
+            "wikipedia.org",
+            "kiddle.co",
+            "wikiwand.com",
+            "handwiki.org",
+            "owiki.org",
+            "bharatpedia.org",
+            "alegsaonline.com",
+            "nina.az",
+            "nucleos.com",
+        ),
+    ),
 }
 _DATELINE_CHARS = 400
 _SPEECH = (

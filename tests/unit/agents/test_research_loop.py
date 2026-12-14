@@ -973,3 +973,15 @@ def test_the_publication_day_of_a_page_reaches_the_weekday_check() -> None:
     outcome = asyncio.run(agent.execute(make_task(), ResearchInput(claim=claim), ctx))
     assert outcome.output is not None
     assert [e.stance for e in outcome.output.evidence] == [Stance.SUPPORTS]
+
+
+def test_a_rewrite_of_wikipedia_is_not_a_second_source() -> None:
+    wiki, mirror = "https://en.wikipedia.org/wiki/X", "https://kids.kiddle.co/X"
+    ctx, _ = make_ctx()
+    agent = ResearchAgent(
+        FakeSearch([[hit(wiki), hit(mirror)]]), FakeFetch({wiki: page(), mirror: page()})
+    )
+    outcome = asyncio.run(agent.execute(make_task(), ResearchInput(claim=make_claim()), ctx))
+    assert outcome.output is not None
+    assert outcome.output.supporting_origins == 1
+    assert "cites Wikipedia" in outcome.output.origins[0].linked_by
