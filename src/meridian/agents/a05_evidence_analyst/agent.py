@@ -284,6 +284,7 @@ class EvidenceAnalystAgent(BaseAgent[EvidenceAnalysisInput, EvidenceAnalysisOutp
             directness=reply.directness,
             source_type=inp.source_type,
             published_on=snapshot.published_at.date() if snapshot.published_at else None,
+            page_text=inp.text,
         )
         notes.extend(guarded.notes)
         evidence = Evidence(

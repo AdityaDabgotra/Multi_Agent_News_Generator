@@ -21,7 +21,7 @@ from meridian.agents.a04_research import (
     SearchFailed,
     SearchItem,
 )
-from meridian.agents.a04_research.selection import off_topic
+from meridian.agents.a04_research.selection import classify_source, off_topic
 from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
 from meridian.core import BudgetGovernor, BudgetLimits, FixedClock, uuid7
 from meridian.core.budget import Resource
@@ -985,3 +985,23 @@ def test_a_rewrite_of_wikipedia_is_not_a_second_source() -> None:
     assert outcome.output is not None
     assert outcome.output.supporting_origins == 1
     assert "cites Wikipedia" in outcome.output.origins[0].linked_by
+
+
+@pytest.mark.parametrize(
+    ("domain", "official"),
+    [("pm.gc.ca", True), ("canada.ca", True), ("pib.gov.in", True), ("gc.ca.example.com", False),
+     ("notcanada.ca", False)],
+)  # fmt: skip
+def test_government_sites_are_recognised(domain: str, official: bool) -> None:
+    assert (classify_source(domain) is SourceType.PRIMARY_OFFICIAL) is official
+
+
+def test_the_page_text_reaches_the_weekday_check() -> None:
+    ctx, _ = make_ctx()
+    claim = make_claim().model_copy(update={"text": "The Reserve Bank raised rates on Sunday."})
+    said = "The Reserve Bank raised rates."
+    text = page(said) + "\n\nThe committee met on Sunday."
+    agent = ResearchAgent(FakeSearch([[hit(A)]]), FakeFetch({A: text}))
+    outcome = asyncio.run(agent.execute(make_task(), ResearchInput(claim=claim), ctx))
+    assert outcome.output is not None
+    assert [e.stance for e in outcome.output.evidence] == [Stance.SUPPORTS]

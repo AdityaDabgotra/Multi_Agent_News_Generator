@@ -19,7 +19,7 @@ FACT_CHECK_DOMAINS = (
     "snopes.com", "politifact.com", "factcheck.org", "fullfact.org", "factcheck.afp.com",
     "altnews.in", "boomlive.in",
 )  # fmt: skip
-_OFFICIAL_SUFFIXES = (".gov", ".mil", ".int", ".nic.in", ".europa.eu")
+_OFFICIAL_SUFFIXES = (".gov", ".mil", ".int", ".nic.in", ".europa.eu", ".gc.ca")
 
 
 def domain_of(url: str) -> str:
@@ -40,6 +40,7 @@ def _is_official(domain: str) -> bool:
         any(domain.endswith(s) for s in _OFFICIAL_SUFFIXES)
         or ".gov." in domain
         or domain.startswith("gov.")
+        or domain == "canada.ca"  # the Government of Canada
     )
 
 

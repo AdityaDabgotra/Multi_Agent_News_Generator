@@ -293,3 +293,16 @@ def test_the_report_shows_what_was_found_but_not_counted(tmp_path: Path) -> None
     assert (
         "names of the claim are not in the quote: october" in page and "Pages: 2 analyzed" in page
     )
+
+
+def test_a_copy_of_the_article_is_labelled_as_such_in_the_report(tmp_path: Path) -> None:
+    target = tmp_path / "report.html"
+    code, text = run(
+        tmp_path,
+        ["--article", article(tmp_path), "--max-claims", "1", "--challenge", "off",
+         "--report", str(target)],
+        search=Search(("mirror.example",)),
+        fetch=Fetch(copies=("mirror.example",)),
+    )  # fmt: skip
+    assert code == 0, text
+    assert "same text as your article" in target.read_text(encoding="utf-8")

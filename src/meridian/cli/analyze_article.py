@@ -208,9 +208,14 @@ def _why_not_counted(notes: Sequence[str]) -> str:
 
 def _near_misses(output: Any) -> tuple[Quote, ...]:
     """For a claim with nothing for or against: what came closest, supports-then-lowered first."""
-    context = [e for e in output.evidence if e.stance is Stance.CONTEXT]
+    copies = {o.group_id for o in output.origins if o.copy_of_input}
+    context = [
+        e for e in output.evidence if e.stance is Stance.CONTEXT or e.origin_group_id in copies
+    ]
     why = {
-        e.evidence_id: _why_not_counted(output.judgements.get(str(e.evidence_id), []))
+        e.evidence_id: "same text as your article, so not an independent source"
+        if e.origin_group_id in copies
+        else _why_not_counted(output.judgements.get(str(e.evidence_id), []))
         for e in context
     }
     context.sort(key=lambda e: why[e.evidence_id] == "judged background only")

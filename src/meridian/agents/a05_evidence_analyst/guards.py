@@ -195,15 +195,28 @@ _WEEKDAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "satur
 _NAME_NUMBER = re.compile(r"\b([A-Za-z]{2,})-(\d+)\b")  # Chandrayaan-3, COVID-19
 
 
-def _days_not_dated_by_page(days: list[str], quote: str, published_on: date | None) -> list[str]:
-    """A page published on Sunday that names no weekday in the quote is reporting that Sunday.
+def _days_not_dated_by_page(
+    days: list[str], quote: str, published_on: date | None, page_text: str
+) -> list[str]:
+    """Weekdays of the claim that neither the quote nor its page accounts for.
 
-    Only the publication day itself counts, and not if the quote names any other weekday."""
-    if published_on is None or any(
-        re.search(rf"\b{d}\b", quote, re.IGNORECASE) for d in _WEEKDAY_NAMES
-    ):
+    News quotes rarely repeat the day. A quote that names NO weekday is accepted if its page was
+    published on the claimed weekday or up to two days after, or the page names that weekday
+    somewhere. A quote that names another weekday is never accepted."""
+    if any(re.search(rf"\b{d}\b", quote, re.IGNORECASE) for d in _WEEKDAY_NAMES):
         return days
-    return [d for d in days if d.lower() != _WEEKDAY_NAMES[published_on.weekday()]]
+    left = []
+    for day in days:
+        lower = day.lower()
+        if lower not in _WEEKDAY_NAMES:  # a month: the page does not settle that
+            left.append(day)
+            continue
+        soon_after = published_on is not None and (
+            (published_on.weekday() - _WEEKDAY_NAMES.index(lower)) % 7 <= 2
+        )
+        if not soon_after and not re.search(rf"\b{lower}\b", page_text, re.IGNORECASE):
+            left.append(day)
+    return left
 
 
 def _numbers_not_from_names(missing: list[str], claim_text: str, quote: str) -> list[str]:
@@ -226,6 +239,7 @@ def apply_guards(
     directness: Directness,
     source_type: SourceType,
     published_on: date | None = None,
+    page_text: str = "",
 ) -> GuardResult:
     """Weaken ``stance`` when the quote cannot carry it; cap ``directness`` by source type."""
     notes: list[str] = []
@@ -253,7 +267,9 @@ def apply_guards(
             "and the quote reports nobody saying anything"
         )
     elif stance is Stance.SUPPORTS:
-        days = _days_not_dated_by_page(ungrounded_day_names(claim_text, quote), quote, published_on)
+        days = _days_not_dated_by_page(
+            ungrounded_day_names(claim_text, quote), quote, published_on, page_text
+        )
         if days:
             final = Stance.CONTEXT
             notes.append(

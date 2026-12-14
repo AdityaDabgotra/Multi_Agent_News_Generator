@@ -347,7 +347,9 @@ def guarded(claim: str, quote: str, published_on: date | None = None) -> Stance:
     ("quote", "published_on", "expected"),
     [
         ("Vale said he had formed a cabinet.", date(2026, 12, 6), Stance.SUPPORTS),  # a Sunday
-        ("Vale said he had formed a cabinet.", date(2026, 12, 7), Stance.CONTEXT),
+        ("Vale said he had formed a cabinet.", date(2026, 12, 8), Stance.SUPPORTS),  # 2 days on
+        ("Vale said he had formed a cabinet.", date(2026, 12, 9), Stance.CONTEXT),
+        ("Vale said he had formed a cabinet.", date(2026, 12, 5), Stance.CONTEXT),  # before
         ("Vale said he had formed a cabinet.", None, Stance.CONTEXT),
         ("Vale said on Thursday he had formed a cabinet.", date(2026, 12, 6), Stance.CONTEXT),
     ],
@@ -372,3 +374,30 @@ def test_a_number_inside_a_name_need_not_be_repeated(
     claim: str, quote: str, expected: Stance
 ) -> None:
     assert guarded(claim, quote) is expected
+
+
+@pytest.mark.parametrize(
+    ("claim", "quote", "page_text", "expected"),
+    [
+        ("Vale said on Saturday the talks ended.", "Vale said the talks ended.",
+         "He spoke on Saturday.", Stance.SUPPORTS),
+        ("Vale said on Saturday the talks ended.", "Vale said on Monday the talks ended.",
+         "He spoke on Saturday.", Stance.CONTEXT),
+        ("Vale said on Saturday the talks ended.", "Vale said the talks ended.",
+         "No day is given.", Stance.CONTEXT),
+        ("Vale said in June the talks ended.", "Vale said the talks ended.",
+         "It was June.", Stance.CONTEXT),
+    ],
+)  # fmt: skip
+def test_the_page_may_supply_the_weekday_but_not_the_month(
+    claim: str, quote: str, page_text: str, expected: Stance
+) -> None:
+    result = apply_guards(
+        Stance.SUPPORTS,
+        claim_text=claim,
+        quote=quote,
+        directness=Directness.DIRECT_SECONDARY,
+        source_type=SourceType.SECONDARY,
+        page_text=page_text,
+    )
+    assert result.stance is expected
