@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from meridian.agents.a03_claim_extractor.impact import ImpactPolicy
 from meridian.schemas import Claim, ClaimType, MeridianModel
 
 
@@ -36,6 +37,7 @@ class ClaimExtractionInput(MeridianModel):
     source_url: str | None = None
     max_claims: int = Field(default=20, ge=1, le=100)
     prompt_version: int | None = Field(default=None, ge=1)  # None = newest registered version
+    impact_policy: ImpactPolicy | None = None
 
 
 class DroppedClaim(MeridianModel):

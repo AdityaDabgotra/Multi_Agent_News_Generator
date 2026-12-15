@@ -11,14 +11,18 @@ orchestrator turns into graceful termination with partial results, never silent 
 from __future__ import annotations
 
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
+
+import yaml
 
 from meridian.core.clock import Clock, SystemClock
-from meridian.core.errors import MeridianError
+from meridian.core.errors import ConfigError, MeridianError
 
 
 class Resource(StrEnum):
@@ -100,6 +104,73 @@ PROFILES: dict[str, BudgetLimits] = {
     "breaking": BudgetLimits(150, 600_000, 120, 3, 1_200, 8),
     "deep": BudgetLimits(500, 2_500_000, 400, 4, 7_200, 8),
 }
+
+_PROFILE_INT_FIELDS = ("max_llm_calls", "max_tokens", "max_tool_calls", "max_depth", "max_parallel")
+_PROFILE_FIELDS = (*_PROFILE_INT_FIELDS, "max_duration_s")
+
+
+def _parse_profile_limits(name: str, raw: Any) -> BudgetLimits:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"profile {name!r} must be a mapping")
+    unknown = set(raw) - set(_PROFILE_FIELDS)
+    if unknown:
+        raise ConfigError(f"profile {name!r} has unknown keys: {sorted(unknown)}")
+    missing = [field for field in _PROFILE_FIELDS if field not in raw]
+    if missing:
+        raise ConfigError(f"profile {name!r} missing keys: {missing}")
+    parsed_ints: dict[str, int] = {}
+    for field in _PROFILE_INT_FIELDS:
+        val = raw[field]
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise ConfigError(f"profile {name!r} field {field} must be an integer")
+        parsed_ints[field] = val
+    dur = raw["max_duration_s"]
+    if isinstance(dur, bool) or not isinstance(dur, (int, float)):
+        raise ConfigError(f"profile {name!r} field max_duration_s must be a number")
+    try:
+        return BudgetLimits(
+            max_llm_calls=parsed_ints["max_llm_calls"],
+            max_tokens=parsed_ints["max_tokens"],
+            max_tool_calls=parsed_ints["max_tool_calls"],
+            max_depth=parsed_ints["max_depth"],
+            max_duration_s=float(dur),
+            max_parallel=parsed_ints["max_parallel"],
+        )
+    except ValueError as exc:
+        raise ConfigError(f"invalid limits in profile {name!r}: {exc}") from exc
+
+
+def load_profiles(path: str | Path) -> dict[str, BudgetLimits]:
+    """Load and validate investigation budget profiles from YAML."""
+    file = Path(path)
+    try:
+        raw: Any = yaml.safe_load(file.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ConfigError(f"profiles file not found: {file}") from exc
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"profiles file is not valid YAML: {file}") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError("profiles file must contain a mapping at the top level")
+    unknown_top = set(raw) - {"version", "profiles"}
+    if unknown_top:
+        raise ConfigError(f"profiles file has unknown keys: {sorted(unknown_top)}")
+    raw_profiles = raw.get("profiles")
+    if not isinstance(raw_profiles, dict) or not raw_profiles:
+        raise ConfigError("profiles file must contain a non-empty 'profiles' mapping")
+    profiles: dict[str, BudgetLimits] = {}
+    for name, entry in raw_profiles.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError("profile names must be non-empty strings")
+        profiles[name] = _parse_profile_limits(name, entry)
+    return profiles
+
+
+def profile_limits(name: str, profiles: Mapping[str, BudgetLimits] | None = None) -> BudgetLimits:
+    """Look up a named profile or raise ConfigError."""
+    table = PROFILES if profiles is None else profiles
+    if name not in table:
+        raise ConfigError(f"unknown profile {name!r}; expected one of {sorted(table)}")
+    return table[name]
 
 
 class KillSwitch:

@@ -3,6 +3,13 @@
 from pathlib import Path
 
 from meridian.agents.a03_claim_extractor.agent import ClaimExtractorAgent
+from meridian.agents.a03_claim_extractor.impact import (
+    ImpactPolicy,
+    assess_impact,
+    default_impact,
+    default_impact_policy,
+    load_impact_policy,
+)
 from meridian.agents.a03_claim_extractor.schemas import (
     ClaimExtractionInput,
     ClaimExtractionOutput,
@@ -21,6 +28,11 @@ __all__ = [
     "ClaimExtractorAgent",
     "DroppedClaim",
     "ExtractedClaims",
+    "ImpactPolicy",
     "RawClaim",
     "ReanchoredClaim",
+    "assess_impact",
+    "default_impact",
+    "default_impact_policy",
+    "load_impact_policy",
 ]

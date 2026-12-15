@@ -1,0 +1,34 @@
+# Investigation budget profiles (blueprint section 13.2).
+# Design defaults, to be tuned from real measurements.
+# Kept in sync with meridian.core.budget.PROFILES (enforced by tests).
+version: "1.0"
+
+profiles:
+  lightweight:
+    max_llm_calls: 10
+    max_tokens: 30000
+    max_tool_calls: 8
+    max_depth: 1
+    max_duration_s: 120
+    max_parallel: 2
+  standard:
+    max_llm_calls: 60
+    max_tokens: 250000
+    max_tool_calls: 40
+    max_depth: 2
+    max_duration_s: 600
+    max_parallel: 4
+  breaking:
+    max_llm_calls: 150
+    max_tokens: 600000
+    max_tool_calls: 120
+    max_depth: 3
+    max_duration_s: 1200
+    max_parallel: 8
+  deep:
+    max_llm_calls: 500
+    max_tokens: 2500000
+    max_tool_calls: 400
+    max_depth: 4
+    max_duration_s: 7200
+    max_parallel: 8

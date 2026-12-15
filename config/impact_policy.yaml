@@ -1,0 +1,34 @@
+# Impact assessment policy (blueprint sections 12.1 and 16).
+# Claims about named private individuals or high-risk public topics are HIGH impact
+# (requiring adversarial disconfirmation and human editorial gating).
+version: "1.0"
+
+high_impact_stems:
+  - election
+  - vote
+  - ballot
+  - vaccin
+  - outbreak
+  - pandemic
+  - died
+  - death
+  - killed
+  - casualt
+  - evacuat
+  - arrest
+  - charged
+  - convicted
+  - indicted
+  - terror
+  - bankrupt
+  - default
+  - recall
+
+medium_claim_types:
+  - statistic
+  - causal
+  - quote
+  - attribution
+
+private_person_is_high: true
+global_reach_elevates_low_to_medium: true

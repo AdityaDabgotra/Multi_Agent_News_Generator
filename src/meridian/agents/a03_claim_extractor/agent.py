@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
-from meridian.agents.a03_claim_extractor.impact import default_impact
+from meridian.agents.a03_claim_extractor.impact import assess_impact
 from meridian.agents.a03_claim_extractor.schemas import (
     ClaimExtractionInput,
     ClaimExtractionOutput,
@@ -188,7 +188,7 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
                         verifiable=raw.verifiable,
                         non_verifiable_reason=reason,
                         needs_context=raw.needs_context,
-                        impact=default_impact(raw.claim_type, text),
+                        impact=assess_impact(raw.claim_type, text, policy=inp.impact_policy),
                         reference_period=(start, end),
                     )
                 )

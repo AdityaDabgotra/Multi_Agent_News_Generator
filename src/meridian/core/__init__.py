@@ -12,6 +12,8 @@ from meridian.core.budget import (
     KillSwitchEngaged,
     Reservation,
     Resource,
+    load_profiles,
+    profile_limits,
 )
 from meridian.core.clock import Clock, FixedClock, SystemClock
 from meridian.core.errors import ConfigError, DecisionError, MeridianError, PolicyError
@@ -29,6 +31,8 @@ __all__ = [
     "KillSwitchEngaged",
     "Reservation",
     "Resource",
+    "load_profiles",
+    "profile_limits",
     "Clock",
     "ConfigError",
     "DecisionError",

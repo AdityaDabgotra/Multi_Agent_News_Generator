@@ -1,5 +1,6 @@
 import threading
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -10,11 +11,14 @@ from meridian.core import (
     BudgetExceeded,
     BudgetGovernor,
     BudgetLimits,
+    ConfigError,
     DeadlineExceeded,
     FixedClock,
     KillSwitch,
     KillSwitchEngaged,
     Resource,
+    load_profiles,
+    profile_limits,
 )
 
 START = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
@@ -258,3 +262,42 @@ def test_committed_usage_never_exceeds_limit_when_actual_equals_reserved(
         assert snap.used[Resource.TOKENS] <= 1000
         assert snap.reserved[Resource.TOKENS] == 0
         assert snap.overrun[Resource.TOKENS] == 0
+
+
+def test_config_profiles_yaml_matches_code_defaults(repo_root: Path) -> None:
+    loaded = load_profiles(repo_root / "config" / "profiles.yaml")
+    assert loaded == PROFILES
+    assert profile_limits("standard", loaded) == PROFILES["standard"]
+
+
+def test_load_profiles_rejects_invalid_inputs(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError):
+        load_profiles(tmp_path / "missing.yaml")
+
+    bad_yaml = tmp_path / "bad.yaml"
+    bad_yaml.write_text("profiles: [1, 2", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_profiles(bad_yaml)
+
+    unknown_key = tmp_path / "unknown.yaml"
+    unknown_key.write_text(
+        "version: '1.0'\nextra: 1\nprofiles:\n  p:\n"
+        "    max_llm_calls: 1\n    max_tokens: 1\n    max_tool_calls: 1\n"
+        "    max_depth: 1\n    max_duration_s: 1\n    max_parallel: 1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError):
+        load_profiles(unknown_key)
+
+    bool_field = tmp_path / "bool.yaml"
+    bool_field.write_text(
+        "profiles:\n  p:\n"
+        "    max_llm_calls: true\n    max_tokens: 1\n    max_tool_calls: 1\n"
+        "    max_depth: 1\n    max_duration_s: 1\n    max_parallel: 1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError):
+        load_profiles(bool_field)
+
+    with pytest.raises(ConfigError):
+        profile_limits("nonexistent")
