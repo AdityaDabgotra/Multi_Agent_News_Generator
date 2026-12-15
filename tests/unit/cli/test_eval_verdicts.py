@@ -241,3 +241,9 @@ def test_a_rerun_with_a_cache_does_not_touch_the_web(tmp_path: Path) -> None:
     assert code == 0, text
     assert again["search"].calls == 0 and again["fetch"].urls == []
     assert "searches 1 reused, 0 new; pages 2 reused" in text and "-> supported (correct)" in text
+
+
+def test_the_cause_of_a_stop_is_printed(tmp_path: Path) -> None:
+    search = Search(error=SearchFailed("search_auth", "key refused"))
+    _, text = run(tmp_path, ["--gold", gold(tmp_path, ONE)], search=search, fetch=Fetch())
+    assert "cause:" in text and "key refused" in text

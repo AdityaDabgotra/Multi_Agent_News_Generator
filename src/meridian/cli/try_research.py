@@ -235,6 +235,13 @@ def add_challenge_arguments(p: argparse.ArgumentParser) -> None:
     )
 
 
+def stop_reason_detail(output: Any) -> str | None:
+    """The last error message behind a model or search failure, if one was recorded."""
+    errors = [d.detail for d in output.documents if d.status == "model_failed" and d.detail]
+    errors += [q.error for q in output.queries if q.error]
+    return errors[-1] if errors else None
+
+
 def research_line(output: Any) -> str:
     """One line on what the research did, so a weak verdict can be explained."""
     pages = Counter(d.status for d in output.documents)

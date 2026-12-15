@@ -42,7 +42,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 1773 passed)
+pytest                 # all tests (expected: 1785 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -79,6 +79,14 @@ python -m meridian.cli.analyze_article --article story.txt --max-claims 2 --prov
 ```
 
 Add `--report data/report.html` for a readable page of the results. Needs Ollama (or a hosted `--config`), and `TAVILY_API_KEY` unless `--list-only`. One verdict per claim, none for the whole article. `--challenge auto|always|off` controls the search for counter-evidence (default: only when a claim would be upheld). Labels are uncalibrated drafts.
+
+## Web page (demo)
+
+```powershell
+python -m meridian.cli.web --config config/models.gemini.yaml --provider tavily --tavily-topic news --cache data/webcache
+```
+
+Open http://127.0.0.1:8000, paste a link or the text, and read the report. One user, one check at a time, this computer only.
 
 ## Use a hosted model (optional)
 

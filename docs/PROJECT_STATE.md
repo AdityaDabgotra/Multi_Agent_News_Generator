@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 13 and fix 11.2 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 14 and fix 10.4 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -54,29 +54,29 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 6 article analysis:** `cli/analyze_article.py` (article file or URL, A03 extraction, claim selection, research and verdict per claim), `synthesis/claim_selection.py`, self-corroboration guard | **Built; verified in the author's sandbox (1611 tests). Owner confirmation pending; NEVER run live** (section 2.23) |
 | **Step 6 run live by the owner (2026-12-12):** `pytest` 1611 passed; `analyze_article` worked end to end and exposed two wrong stance judgements (section 2.24) | **Done and confirmed** |
 | **Step 6.1** reported-speech guard; key evidence printed with full quote and URL | **Built; verified in the author's sandbox. Owner confirmation pending; not run live** (section 2.24) |
-| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1773 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
+| **Step 6.1 confirmed by the owner (2026-12-12):** `pytest` 1785 passed; live run gave two correct support quotes, labels `insufficient_evidence` and `unverified` | **Done and confirmed** |
 | **Step 6.2** one summary line per claim: page statuses, results left out, stop reason, refutation search | **Built** |
 | **Step 7** refutation-seeking round (A09, first version) | **Built; verified in the author's sandbox (1632 tests). NEVER run live** (section 2.25) |
-| **Step 7 confirmed by the owner (2026-12-12):** `pytest` 1773 passed; live run kept `strongly_supported`, refutation search `none_found` on 3 pages (section 2.26) | **Done and confirmed** |
+| **Step 7 confirmed by the owner (2026-12-12):** `pytest` 1785 passed; live run kept `strongly_supported`, refutation search `none_found` on 3 pages (section 2.26) | **Done and confirmed** |
 | **Step 8** attribution linking (cited outlets, a person's statement) | **Built; verified in the author's sandbox (1649 tests). NEVER run live** (section 2.26) |
-| **Step 8 run live by the owner (2026-12-12):** `pytest` 1773 passed; linking worked only partly (section 2.27) | **Done and confirmed** |
+| **Step 8 run live by the owner (2026-12-12):** `pytest` 1785 passed; linking worked only partly (section 2.27) | **Done and confirmed** |
 | **Fixes 8.1** (speaker linking), **7.1** (off-topic pages), **6.3** (forecasts are not support) | **Built; verified in the author's sandbox (1668 tests). Owner confirmation pending** |
-| **8.1 / 7.1 / 6.3 confirmed by the owner:** `pytest` 1773 passed; live run `insufficient_evidence`, cnn and nbcnews joined | **Done and confirmed** |
+| **8.1 / 7.1 / 6.3 confirmed by the owner:** `pytest` 1785 passed; live run `insufficient_evidence`, cnn and nbcnews joined | **Done and confirmed** |
 | **6.4** forecast check compares whole words | **Built** |
 | **Step 9** old reporting presented as current | **Built; verified in the author's sandbox (1689 tests). NEVER run live** (section 2.28) |
-| **Step 9 confirmed by the owner:** `pytest` 1773 passed; live run `outdated_or_misleading_context` with `old_as_new` (section 2.29) | **Done and confirmed** |
+| **Step 9 confirmed by the owner:** `pytest` 1785 passed; live run `outdated_or_misleading_context` with `old_as_new` (section 2.29) | **Done and confirmed** |
 | **Step 10** verdict evaluation: `cli/eval_verdicts.py`, `synthesis/scoring.py`, `eval/gold/verdicts_v1.jsonl` | **Built; verified in the author's sandbox (1711 tests). NEVER run live** (section 2.29) |
 | **Step 10 run live by the owner (2026-12-13):** 6 correct, 1 abstained, 2 wrong, 1 opposite (section 2.30) | **Done and confirmed** |
 | **Fixes 10.1** (reasons recorded), **7.2** (distinctive names), **6.5** (same date is not a refutation) | **Built; verified in the author's sandbox (1720 tests). NEVER run live** |
-| **Step 10.1 confirmed by the owner:** `pytest` 1773 passed; 4 claims re-run: 3 correct, 1 abstained (section 2.31) | **Done and confirmed** |
+| **Step 10.1 confirmed by the owner:** `pytest` 1785 passed; 4 claims re-run: 3 correct, 1 abstained (section 2.31) | **Done and confirmed** |
 | **Step 11** hosted model: `config/models.gemini.yaml`, request pacing, `reasoning_effort`, `cli/check_models.py` | **Built; verified in the author's sandbox against a fake server (1725 tests). NEVER called against the real Gemini API** |
-| **Step 11 run live by the owner:** `pytest` 1773 passed; Gemini answered all roles; 10 claims scored (section 2.32) | **Done and confirmed** |
+| **Step 11 run live by the owner:** `pytest` 1785 passed; Gemini answered all roles; 10 claims scored (section 2.32) | **Done and confirmed** |
 | **Fixes 6.6** (weekday from publication date, numbers inside names) and **10.2** (page statuses recorded) | **Built; verified in the author's sandbox (1734 tests). Not run live** |
 | **6.6 / 10.2 run live by the owner:** correct 7, abstained 3, wrong 0, opposite 0 (section 2.33) | **Done and confirmed** |
 | **5.8** more fetch attempts; **10.3** held-out gold set v2 (20 claims) and search records | **Built; verified in the author's sandbox. Not run live** |
 | **5.8 / 10.3 run by the owner:** gold set v2, first run: 19 correct, 1 abstained, 0 wrong, 0 opposite (section 2.34) | **Done and confirmed** |
 | **Fix 8.2** (Wikipedia and its copies are one source); **Step 12** HTML report (`analyze_article --report`) | **Built; verified in the author's sandbox (1739 tests). Not run live** |
-| **Step 12 first live try:** `pytest` 1773 passed; claim extraction failed with Gemini (section 2.35) | **Done** |
+| **Step 12 first live try:** `pytest` 1785 passed; claim extraction failed with Gemini (section 2.35) | **Done** |
 | **Fix 11.1** schema limits not sent to Gemini; `check_models` uses the real schemas | **Built; verified in the author's sandbox (1740 tests). NOT yet tried against Gemini** |
 | **11.1 confirmed live by the owner:** Gemini extracted 3 claims and the report was written (section 2.36) | **Done and confirmed** |
 | **12.1** report shows uncounted passages and page statuses; **9.1** temporal check for past sayings about the future | **Built; verified in the author's sandbox (1744 tests). Not run live** |
@@ -86,7 +86,9 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **6.8** the checklist no longer turns "context" into "refutes"; key quotes print why | **Built; verified in the author's sandbox (1760 tests). Not run live** |
 | **6.8 run live by the owner:** gold set v1: 8 correct, 2 abstained, 0 wrong (section 2.39) | **Done and confirmed** |
 | **Step 13** saved searches and pages (`--cache`); **11.2** model errors are named | **Built; verified in the author's sandbox (1773 tests). Not run live** |
-| Step 14 onward | Not started |
+| **Step 13 run by the owner:** replay cache used; the run stopped on `model_unavailable` after 7 of 10 claims (cause not printed) (section 2.40) | **Done** |
+| **Step 14** local web page (`cli/web.py`); **10.4** stop causes printed by `eval_verdicts` | **Built; verified in the author's sandbox (1785 tests; real command smoke-tested without a model). Not run live** |
+| Step 15 onward | Not started |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
@@ -526,6 +528,12 @@ Gold set v1: correct 8, abstained 2, wrong 0, opposite 0. Across the three Gemin
 The CNBC article run stopped after two failed model calls (`model_unavailable`); the cause was not printed. The evaluation right after it worked. **11.2** prints the model's error under the pages line.
 **Step 13:** `--cache DIR` on `eval_verdicts` and `analyze_article` (`cli/replay.py`) saves searches and pages and reuses them. Lasting refusals are saved; timeouts, DNS errors, HTTP 406/429/5xx and failed searches are not.
 Limits: model answers are NOT saved and still vary between runs; a cached run shows the web as it was when first saved; new queries still go to the web.
+
+### 2.40 Run with the cache, and Step 14: web page
+
+Gold set v1 with `--cache`: 7 of 10 claims scored (5 correct, 2 abstained, 0 wrong) before `model_unavailable`; a second run stopped at claim 1 with the same error. Most likely the Gemini free daily limit (cause not printed then; **10.4** prints it). Seen: `netanyahu-resigned` abstained because a refuting quote the model called `context` is no longer turned into a refutation (6.8); earlier it was `contradicted`. 6.8 trades some correct refutations for fewer wrong ones; this is the first sign of the cost.
+Model answers are not cached, so a full gold run costs roughly 200 model calls and the free limit allows about two a day.
+**Step 14:** `python -m meridian.cli.web [--config ... --provider ... --tavily-topic ... --cache ...]` serves a page on 127.0.0.1 (standard library only). One check at a time; a link or pasted text; progress log; the report. Protections: a one-time token in the form, a Host check against DNS tricks, a body limit, no scripts (Content-Security-Policy), escaped output, the link passed as `--url=...` so it cannot become an option; the fetch gateway still blocks private addresses. It is a single-user demo, not a deployable service (no login, no queue, no persistence beyond report files in `data/reports`).
 
 ## 3. Architecture in brief (from the blueprint)
 
@@ -967,7 +975,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1773 passed
+pytest                         # expect: 1785 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
@@ -1040,18 +1048,18 @@ python -m meridian.cli.try_search "query" --fixture evaluation/search_cache/run1
 
 ## 11. Recommended next step
 
-First ask the owner to confirm `1773 passed`, then run gold set v1 twice with the same cache; the second run should cost no Tavily credits, and any difference is model variation:
+First ask the owner to confirm `1785 passed` and start the page after the Gemini limit resets:
 
-`python -m meridian.cli.eval_verdicts --config config/models.gemini.yaml --provider tavily --cache data/webcache --out data/eval/v1_cache_a.jsonl`
+`python -m meridian.cli.web --config config/models.gemini.yaml --provider tavily --tavily-topic news --cache data/webcache`
 
-(same again with `--out data/eval/v1_cache_b.jsonl`). Next: Step 14, the web page for the demo.
+Then finish the two cached gold runs (`--cache data/webcache`, resuming with the same `--out`).
 
 Then, each a new feature with its own number (order of value):
 - Later: a verdict-level gold set and calibration; hosted model (section 2.17); persistence (Postgres, queue, LangGraph); editorial plane; API and frontend.
 
 ## 12. Instructions for the next assistant session
 
-1. Ask the owner for the `pytest` output (expected `1773 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
+1. Ask the owner for the `pytest` output (expected `1785 passed`; no new dependencies) and resolve failures first. Everything up to Step 5.7 is confirmed on their machine. The project is on GitHub (AdityaDabgotra/Multi_Agent_News_Generator).
 2. Read `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` sections 4 to 6 and `AGENT_SPECIFICATIONS.md` before writing new code.
 3. Deliver each step as a complete, tested bundle, tell the owner exactly what to run and what to send back.
 4. Follow the step numbering rule in section 8, and update this file after each step.

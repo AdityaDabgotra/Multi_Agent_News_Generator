@@ -36,6 +36,7 @@ from meridian.cli.try_research import (
     close_all,
     open_fetch,
     open_search,
+    stop_reason_detail,
     verdict_for,
 )
 from meridian.core import SystemClock, uuid7
@@ -222,6 +223,9 @@ async def _run(
                 _print(
                     out, f"  stopping: {fatal}. Nothing recorded for this claim; run again later."
                 )
+                detail = stop_reason_detail(output)
+                if detail:
+                    _print(out, f"  cause: {detail}")
                 return 1
             result = verdict_for(claim, output, policy, as_of)
             row = {
