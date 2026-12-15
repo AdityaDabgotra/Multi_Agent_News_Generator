@@ -6,6 +6,7 @@ from meridian.synthesis.verdict import (
     DEFAULT_RELIABILITY,
     ResearchFacts,
     build_verification,
+    coverage_from_plan,
     coverage_proxy,
 )
 
@@ -18,6 +19,7 @@ __all__ = [
     "SkippedClaim",
     "assess_claim",
     "build_verification",
+    "coverage_from_plan",
     "coverage_proxy",
     "select_claims",
 ]

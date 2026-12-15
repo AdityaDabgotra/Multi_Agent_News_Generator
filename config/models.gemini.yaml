@@ -16,6 +16,10 @@ providers:
     timeout_s: 90
 
 roles:
+  plan_investigation:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  plan_claim:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
   claim_extract:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
   reader_extract:

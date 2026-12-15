@@ -9,7 +9,7 @@ from meridian.prompting.registry import (
     RenderedPrompt,
     load_registry,
 )
-from meridian.prompting.untrusted import sanitize_text, wrap_untrusted
+from meridian.prompting.untrusted import data_text, sanitize_text, wrap_untrusted
 
 __all__ = [
     "GLOBAL_CONTRACT",
@@ -18,6 +18,7 @@ __all__ = [
     "PromptRegistry",
     "PromptTemplate",
     "RenderedPrompt",
+    "data_text",
     "load_registry",
     "sanitize_text",
     "wrap_untrusted",

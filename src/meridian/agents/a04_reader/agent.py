@@ -24,19 +24,13 @@ from meridian.agents.a04_reader.schemas import (
 from meridian.agents.base import AgentContext, AgentOutput, BaseAgent
 from meridian.evidence import locate_quote
 from meridian.models import Message
-from meridian.prompting import sanitize_text
+from meridian.prompting import data_text as data_text
 from meridian.schemas import Usage
 
 PROMPT_NAME = "reader_extract"
 MIN_PASSAGE_WORDS = 4
 DETAIL_LIMIT = 200
 _WORD = re.compile(r"\w+", re.UNICODE)
-
-
-def data_text(text: str, limit: int = 600) -> str:
-    """Text that goes into a prompt as DATA: control characters and angle brackets removed."""
-    cleaned = sanitize_text(text, max_chars=limit)
-    return " ".join(cleaned.replace("<", "(").replace(">", ")").split())
 
 
 def relevance(passage: str, question: str) -> float:

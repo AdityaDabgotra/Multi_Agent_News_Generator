@@ -31,6 +31,10 @@ providers:
   #   timeout_s: 120
 
 roles:
+  plan_investigation:
+    - {provider: local, model: "qwen3:4b", family: qwen}
+  plan_claim:
+    - {provider: local, model: "qwen3:4b", family: qwen}
   claim_extract:
     - {provider: local, model: "qwen3:4b", family: qwen}
     # - {provider: hosted, model: "your-hosted-model", family: other}

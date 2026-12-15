@@ -17,7 +17,7 @@ import re
 from collections import Counter
 from datetime import date
 
-from meridian.agents.a04_reader.agent import data_text
+from meridian.agents.a04_reader import data_text as data_text
 from meridian.agents.a05_evidence_analyst.guards import apply_guards, stance_from_facts
 from meridian.agents.a05_evidence_analyst.schemas import (
     AnalyzedPassage,

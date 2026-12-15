@@ -24,6 +24,7 @@ from meridian.synthesis import (
     DEFAULT_RELIABILITY,
     ResearchFacts,
     build_verification,
+    coverage_from_plan,
     coverage_proxy,
 )
 from meridian.verification import default_policy
@@ -292,3 +293,25 @@ def test_the_default_reliability_table_covers_every_source_type_within_bounds() 
         0 < v <= 1 for v in DEFAULT_RELIABILITY.values()
     )
     assert default_policy().min_coverage <= 2 / 3  # two independent origins are enough to leave R1
+
+
+def test_coverage_from_plan_weights_must_answer_and_diversity() -> None:
+    full = coverage_from_plan(
+        must_answer_total=2,
+        must_answer_answered=2,
+        optional_total=1,
+        optional_answered=1,
+        expected_source_types={SourceType.PRIMARY_OFFICIAL, SourceType.SECONDARY},
+        seen_source_types={SourceType.PRIMARY_OFFICIAL, SourceType.SECONDARY},
+    )
+    assert full == pytest.approx(1.0)
+    partial_diversity = coverage_from_plan(
+        must_answer_total=2,
+        must_answer_answered=2,
+        expected_source_types={SourceType.PRIMARY_OFFICIAL, SourceType.SECONDARY},
+        seen_source_types={SourceType.SECONDARY},
+    )
+    assert partial_diversity == pytest.approx(0.75)
+    interrupted = coverage_from_plan(must_answer_total=1, must_answer_answered=1, complete=False)
+    assert interrupted == pytest.approx(0.5)
+    assert coverage_from_plan(must_answer_total=0, must_answer_answered=0) == 0.0

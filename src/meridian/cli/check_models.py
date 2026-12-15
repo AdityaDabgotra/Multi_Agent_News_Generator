@@ -20,6 +20,7 @@ from typing import Any, TextIO
 
 from pydantic import BaseModel
 
+from meridian.agents.a02_planner.schemas import RawClaimPlan, RawInvestigationPlan
 from meridian.agents.a03_claim_extractor.schemas import ExtractedClaims
 from meridian.agents.a04_reader.schemas import ReaderReply
 from meridian.agents.a05_evidence_analyst.schemas import ContextReply, StanceReply
@@ -39,6 +40,8 @@ class Answer(BaseModel):
 
 # role -> the reply type its agent asks for
 SCHEMAS: dict[str, type[BaseModel]] = {
+    "plan_investigation": RawInvestigationPlan,
+    "plan_claim": RawClaimPlan,
     "claim_extract": ExtractedClaims,
     "reader_extract": ReaderReply,
     "evidence_stance": StanceReply,

@@ -71,6 +71,34 @@ def coverage_proxy(facts: ResearchFacts, target: int = TARGET_ORIGINS) -> float:
     return coverage if facts.complete else min(coverage, INCOMPLETE_COVERAGE_CAP)
 
 
+def coverage_from_plan(
+    *,
+    must_answer_total: int,
+    must_answer_answered: int,
+    optional_total: int = 0,
+    optional_answered: int = 0,
+    expected_source_types: Collection[SourceType] = frozenset(),
+    seen_source_types: Collection[SourceType] = frozenset(),
+    complete: bool = True,
+) -> float:
+    """Coverage from answered verification questions and source-type diversity (blueprint 5.6)."""
+    if must_answer_total < 0 or optional_total < 0:
+        raise ValueError("question totals must be >= 0")
+    weighted_total = must_answer_total * 2.0 + optional_total * 1.0
+    if weighted_total == 0:
+        return 0.0
+    answered_must = min(max(0, must_answer_answered), must_answer_total)
+    answered_opt = min(max(0, optional_answered), optional_total)
+    q_score = (answered_must * 2.0 + answered_opt * 1.0) / weighted_total
+    expected = set(expected_source_types)
+    if expected:
+        diversity = 0.5 + 0.5 * (len(expected & set(seen_source_types)) / len(expected))
+    else:
+        diversity = 1.0
+    coverage = min(1.0, q_score * diversity)
+    return coverage if complete else min(coverage, INCOMPLETE_COVERAGE_CAP)
+
+
 def _weighted(
     evidence: Sequence[Evidence], reliability: Mapping[SourceType, float]
 ) -> list[WeightedEvidence]:
@@ -189,5 +217,6 @@ __all__ = [
     "Label",
     "ResearchFacts",
     "build_verification",
+    "coverage_from_plan",
     "coverage_proxy",
 ]

@@ -14,6 +14,8 @@ KEY = {"GEMINI_API_KEY": "secret-key-value"}
 
 
 REPLIES: dict[str, dict[str, Any]] = {
+    "RawInvestigationPlan": {"prioritized_claims": []},
+    "RawClaimPlan": {"questions": []},
     "ExtractedClaims": {"claims": []},
     "ReaderReply": {"passages": []},
     "StanceReply": {"stance": "context"},
@@ -55,7 +57,7 @@ def test_the_shipped_hosted_config_sends_what_the_api_expects(tmp_path: Path) ->
     out = io.StringIO()
     code = main(["--config", one_role(tmp_path)], transport=server(seen), environ=KEY, out=out)
     assert code == 0, out.getvalue()
-    assert out.getvalue().count("accepted the") == 4 == len(seen)
+    assert out.getvalue().count("accepted the") == len(REPLIES) == len(seen)
     sent = {r["response_format"]["json_schema"]["schema"]["title"] for r in seen}
     assert sent == set(REPLIES)  # the real reply types, not a toy one
     assert not keywords([r["response_format"] for r in seen]) & {"maxItems", "maxLength"}

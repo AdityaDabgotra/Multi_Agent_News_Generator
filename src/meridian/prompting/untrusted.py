@@ -48,3 +48,9 @@ def wrap_untrusted(
     """Return the text inside a single, well-formed ``<untrusted_document>`` block."""
     body = sanitize_text(text, max_chars=max_chars)
     return f'<{TAG} id="{_safe_attr(doc_id)}" source="{_safe_attr(source)}">\n{body}\n</{TAG}>'
+
+
+def data_text(text: str, limit: int = 600) -> str:
+    """Text that goes into a prompt as DATA: control characters and angle brackets removed."""
+    cleaned = sanitize_text(text, max_chars=limit)
+    return " ".join(cleaned.replace("<", "(").replace(">", ")").split())
