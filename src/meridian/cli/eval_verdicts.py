@@ -26,6 +26,7 @@ from typing import Any, TextIO
 
 from meridian.agents.a04_research import FetchPort, ResearchAgent, ResearchInput, SearchPort
 from meridian.cli.analyze_article import FATAL_STOPS, _context, _task
+from meridian.cli.replay import ReplayCache, ReplayFetch, ReplaySearch
 from meridian.cli.try_research import (
     ROLES,
     _load_policy,
@@ -149,6 +150,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-origins", type=int, default=3, choices=range(1, 11))
     p.add_argument("--max-llm-calls", type=int, default=100)
     p.add_argument("--store-dir")
+    p.add_argument("--cache", help="folder that saves searches and pages and reuses them")
     p.add_argument("--no-robots", action="store_true")
     p.add_argument("--config", default="config/models.yaml")
     p.add_argument("--tools-config", default="config/tools.yaml")
@@ -174,6 +176,9 @@ async def _run(
         policy = _load_policy(args.policy)
         if fetch is None:
             fetch = await open_fetch(args, clock, closers)
+        cache = ReplayCache(Path(args.cache)) if args.cache else None
+        if cache:
+            fetch = ReplayFetch(fetch, cache)
         target = Path(args.out)
         target.parent.mkdir(parents=True, exist_ok=True)
         for number, g in enumerate(todo, start=1):
@@ -184,6 +189,8 @@ async def _run(
                     options = argparse.Namespace(**{**vars(args), "tavily_topic": g.topic})
                     searches[g.topic] = open_search(options, environ, search_transport, closers)
                 port = searches[g.topic]
+            if cache:
+                port = ReplaySearch(port, cache, args.provider or "configured", g.topic)
             as_of = g.claim_date or clock.now().date()
             claim = Claim(
                 claim_id=uuid7(), article_id=uuid7(), text=g.claim, original_span=(0, len(g.claim)),
@@ -242,6 +249,8 @@ async def _run(
                 out,
                 f"  -> {result.label.value} ({score(g.expected, result.label)}), {row['seconds']}s",
             )
+        if cache:
+            _print(out, cache.summary())
         return 0
     except SearchError as exc:
         _print(out, f"Search problem: {exc.code}: {exc.detail}")

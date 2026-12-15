@@ -306,3 +306,14 @@ def test_a_copy_of_the_article_is_labelled_as_such_in_the_report(tmp_path: Path)
     )  # fmt: skip
     assert code == 0, text
     assert "same text as your article" in target.read_text(encoding="utf-8")
+
+
+def test_an_article_check_can_be_repeated_from_saved_web_data(tmp_path: Path) -> None:
+    argv = ["--article", article(tmp_path), "--max-claims", "1", "--challenge", "off",
+            "--cache", str(tmp_path / "web")]  # fmt: skip
+    hosts = ("alpha.example", "beta.example")
+    run(tmp_path, argv, search=Search(hosts), fetch=Fetch())
+    search, fetch = Search(hosts), Fetch()
+    code, text = run(tmp_path, argv, search=search, fetch=fetch)
+    assert code == 0, text
+    assert search.calls == 0 and fetch.urls == [] and "searches 3 reused, 0 new" in text

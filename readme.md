@@ -42,7 +42,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 1760 passed)
+pytest                 # all tests (expected: 1773 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -96,7 +96,7 @@ python -m meridian.cli.eval_verdicts --provider tavily    # resumes if stopped
 python -m meridian.cli.eval_verdicts --report-only        # no searches, no model
 ```
 
-Gold claims are in `eval/gold/`: v1 was used while fixing errors, v2 (`--gold`) is for testing on unseen claims. Use `--fresh` after changing code or prompts.
+Add `--cache data/webcache` to save searches and pages, so a later run uses the same web data and costs no search credits. Gold claims are in `eval/gold/`: v1 was used while fixing errors, v2 (`--gold`) is for testing on unseen claims. Use `--fresh` after changing code or prompts.
 
 ## Try page snapshots (optional, manual)
 

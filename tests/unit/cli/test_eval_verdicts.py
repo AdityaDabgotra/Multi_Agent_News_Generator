@@ -230,3 +230,14 @@ def test_the_date_limit_of_a_gold_claim_reaches_the_search(tmp_path: Path) -> No
     code, text = run(tmp_path, ["--gold", gold(tmp_path, row)], search=search, fetch=Fetch())
     assert code == 0, text
     assert set(search.seen) == {date(2026, 12, 9)}
+
+
+def test_a_rerun_with_a_cache_does_not_touch_the_web(tmp_path: Path) -> None:
+    path, cache = gold(tmp_path, ONE), str(tmp_path / "web")
+    first = ports()
+    run(tmp_path, ["--gold", path, "--cache", cache], **first)
+    again = ports()
+    code, text = run(tmp_path, ["--gold", path, "--cache", cache, "--fresh"], **again)
+    assert code == 0, text
+    assert again["search"].calls == 0 and again["fetch"].urls == []
+    assert "searches 1 reused, 0 new; pages 2 reused" in text and "-> supported (correct)" in text

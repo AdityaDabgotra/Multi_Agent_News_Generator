@@ -43,6 +43,7 @@ from meridian.agents.a04_research import (
 )
 from meridian.agents.a04_research.selection import DEFAULT_SKIP_DOMAINS, domain_of
 from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
+from meridian.cli.replay import ReplayCache, ReplayFetch, ReplaySearch
 from meridian.cli.report_html import CheckedClaim, Quote, render_report
 from meridian.cli.try_research import (
     ROLES,
@@ -104,6 +105,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--stance-version", type=int)
     p.add_argument("--max-llm-calls", type=int, default=100, help="model calls per claim")
     p.add_argument("--store-dir")
+    p.add_argument("--cache", help="folder that saves searches and pages and reuses them")
     p.add_argument("--no-robots", action="store_true")
     p.add_argument("--config", default="config/models.yaml")
     p.add_argument("--tools-config", default="config/tools.yaml")
@@ -287,6 +289,11 @@ async def _run(
         article = await _load_article(args, fetch, out, clock)
         if isinstance(article, int):
             return article
+        cache = ReplayCache(Path(args.cache)) if args.cache else None
+        if cache and search is not None and fetch is not None:
+            fetch = ReplayFetch(fetch, cache)
+            source = (args.provider or "configured", args.tavily_topic or "general")
+            search = ReplaySearch(search, cache, *source)
 
         if len(article.text) > LONG_ARTICLE_CHARS:
             _print(
@@ -326,7 +333,7 @@ async def _run(
             _print(out, "No claim in this article can be checked.")
             return 0
         assert search is not None and fetch is not None
-        return await _research_all(
+        code = await _research_all(
             args,
             bundle,
             out,
@@ -338,6 +345,9 @@ async def _run(
             started,
             [(s.claim.text, s.reason) for s in picked.skipped],
         )
+        if cache:
+            _print(out, cache.summary())
+        return code
     except SearchError as exc:
         _print(out, f"Search problem: {exc.code}: {exc.detail}")
         return 2

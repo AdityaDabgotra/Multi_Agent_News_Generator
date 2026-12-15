@@ -21,6 +21,7 @@ from meridian.cli.try_research import (
     _support_dates,
     adversarial_outcome,
     main,
+    research_line,
 )
 from meridian.evidence import SnapshotError, build_snapshot
 from meridian.schemas import AdversarialOutcome, Stance
@@ -525,3 +526,12 @@ def test_a_key_quote_says_why_when_the_code_stepped_in() -> None:
     assert "why:" not in out.getvalue()
     _print_key(out, "refutation", item, ["model: supports", "derived from the checklist"])
     assert "why: model: supports; derived from the checklist" in out.getvalue()
+
+
+def test_a_model_error_is_named_under_the_pages_line() -> None:
+    failed = SimpleNamespace(status="model_failed", detail="the model API returned HTTP 503")
+    output = SimpleNamespace(
+        documents=[failed], queries=[], stop_reason="model_unavailable", origins=[], evidence=[],
+        challenge_evidence_ids=[], challenge_pages_read=0, challenge_stop=None,
+    )  # fmt: skip
+    assert "Model error: the model API returned HTTP 503" in research_line(output)

@@ -251,7 +251,11 @@ def research_line(output: Any) -> str:
         f"refutation search: {adversarial_outcome(output).value}, "
         f"{output.challenge_pages_read} page(s)"
     )
-    return f"  Pages: {'; '.join(parts)}."
+    line = f"  Pages: {'; '.join(parts)}."
+    errors = [d.detail for d in output.documents if d.status == "model_failed" and d.detail]
+    if errors:  # the last one is usually the reason the run stopped
+        line += f"\n  Model error: {errors[-1]}"
+    return line
 
 
 def _support_dates(output: Any) -> list[date | None]:
