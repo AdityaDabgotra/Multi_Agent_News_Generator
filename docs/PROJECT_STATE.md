@@ -88,7 +88,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 13** saved searches and pages (`--cache`); **11.2** model errors are named | **Built; verified in the author's sandbox (1773 tests). Not run live** |
 | **Step 13 run by the owner:** replay cache used; the run stopped on `model_unavailable` after 7 of 10 claims (cause not printed) (section 2.40) | **Done** |
 | **Step 14** local web page (`cli/web.py`); **10.4** stop causes printed by `eval_verdicts` | **Built; verified in the author's sandbox (1785 tests; real command smoke-tested without a model). Not run live** |
-| Step 15 onward | Not started |
+| **Fix 14.1** drain bounded rejected POST body and close cleanly in `cli/web.py` (fixes Windows TCP RST `WinError 10053` on oversized POSTs) | **Done and verified (1785 passed on Windows)** |
+| Step 15 onward | In progress |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 

@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 from meridian.cli import analyze_article
 
 MAX_BODY_BYTES = 200_000
+MAX_DRAIN_BYTES = 1_048_576  # drain bounded rejected bodies so Windows clients read 403/413 cleanly
 # runs one check: (arguments of analyze_article, where to write progress) -> exit code
 Runner = Callable[[Sequence[str], TextIO], int]
 
@@ -151,11 +152,26 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
             port = self.connection.getsockname()[1]
             return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
 
-        def _send(self, status: int, body: str) -> None:
+        def _drain(self, length: int) -> None:
+            """Read a bounded amount of an unaccepted request body to prevent TCP RST on Windows."""
+            remaining = min(max(length, 0), MAX_DRAIN_BYTES)
+            while remaining > 0:
+                try:
+                    chunk = self.rfile.read(min(remaining, 65_536))
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+
+        def _send(self, status: int, body: str, *, close: bool = False) -> None:
             data = body.encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            if close:
+                self.close_connection = True
+                self.send_header("Connection", "close")
             # no scripts at all: everything shown comes from web pages or a model
             self.send_header(
                 "Content-Security-Policy",
@@ -165,11 +181,12 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
             self.wfile.write(data)
+            self.wfile.flush()
 
         def do_GET(self) -> None:
             path = urlsplit(self.path).path
             if not self._local():
-                self._send(403, "Forbidden")
+                self._send(403, "Forbidden", close=True)
             elif path == "/":
                 self._send(200, app.page())
             elif path == "/report" and app.job and app.job.report:
@@ -183,10 +200,16 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
             except ValueError:
                 length = -1
             if not self._local() or urlsplit(self.path).path != "/check":
-                self._send(403, "Forbidden")
+                self._drain(length)
+                self._send(403, "Forbidden", close=True)
                 return
             if not 0 < length <= MAX_BODY_BYTES:
-                self._send(413, app.page("The text is too long (or the form was empty)."))
+                self._drain(length)
+                self._send(
+                    413,
+                    app.page("The text is too long (or the form was empty)."),
+                    close=True,
+                )
                 return
             form = parse_qs(self.rfile.read(length).decode("utf-8", errors="replace"))
             value = {key: values[0] for key, values in form.items()}

@@ -122,7 +122,9 @@ def test_other_sites_cannot_start_a_check(site: tuple[httpx.Client, App, Check])
     )
     assert rebound.status_code == 403
     assert client.get("/", headers={"Host": "attacker.example"}).status_code == 403
-    assert client.post("/check", data={"text": "x" * 300_000}).status_code in (403, 413)
+    oversized = submit(client, app, text="x" * 300_000)
+    assert oversized.status_code == 413
+    assert "too long" in oversized.text
     assert not check.calls
 
 
