@@ -317,3 +317,15 @@ def test_an_article_check_can_be_repeated_from_saved_web_data(tmp_path: Path) ->
     code, text = run(tmp_path, argv, search=search, fetch=fetch)
     assert code == 0, text
     assert search.calls == 0 and fetch.urls == [] and "searches 3 reused, 0 new" in text
+
+
+def test_analyze_article_with_plan_template_and_profile(tmp_path: Path) -> None:
+    argv = [
+        "--article", article(tmp_path), "--max-claims", "1", "--challenge", "off",
+        "--plan", "template", "--profile", "standard",
+    ]  # fmt: skip
+    code, text = run(
+        tmp_path, argv, search=Search(("alpha.example", "beta.example")), fetch=Fetch()
+    )
+    assert code == 0, text
+    assert "Summary (one verdict per claim" in text

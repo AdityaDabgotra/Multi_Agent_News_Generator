@@ -26,6 +26,15 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from meridian.agents import AgentContext
+from meridian.agents.a02_planner import (
+    PROMPTS_DIR as PLANNER_PROMPTS,
+)
+from meridian.agents.a02_planner import (
+    ClaimPlan,
+    ClaimPlanInput,
+    ClaimPlannerAgent,
+    template_claim_plan,
+)
 from meridian.agents.a04_reader import PROMPTS_DIR as READER_PROMPTS
 from meridian.agents.a04_research import (
     FetchedDocument,
@@ -38,13 +47,13 @@ from meridian.agents.a04_research import (
     SearchPort,
 )
 from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
-from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, uuid7
+from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, load_profiles, uuid7
 from meridian.core.errors import ConfigError, PolicyError
 from meridian.evidence import FileSnapshotStore, SnapshotError
 from meridian.evidence.temporal import temporal_flags, time_reference
 from meridian.ingestion import SnapshotsConfig, fetch_and_snapshot, load_snapshots_config
 from meridian.models import build_router, load_models_config
-from meridian.prompting import PromptRegistry
+from meridian.prompting import PromptError, PromptRegistry
 from meridian.schemas import (
     AdversarialOutcome,
     AgentTask,
@@ -56,7 +65,7 @@ from meridian.schemas import (
     Stance,
     VerificationResult,
 )
-from meridian.synthesis import ResearchFacts, build_verification
+from meridian.synthesis import ResearchFacts, build_verification, coverage_from_plan
 from meridian.tools.extract import ExtractionError, load_extract_config
 from meridian.tools.fetch_gateway import FetchConfig, FetchError, FetchGateway, load_fetch_config
 from meridian.tools.search import (
@@ -158,6 +167,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-verdict", action="store_true", help="print the evidence only")
     p.add_argument("--verbose", action="store_true")
     add_challenge_arguments(p)
+    add_plan_and_profile_arguments(p)
     p.add_argument("--claim-date", help="YYYY-MM-DD the claim was made (default: today)")
     return p
 
@@ -235,6 +245,78 @@ def add_challenge_arguments(p: argparse.ArgumentParser) -> None:
     )
 
 
+def add_plan_and_profile_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--plan",
+        choices=["off", "template", "auto"],
+        default="off",
+        help="A02 verification planning: off, deterministic template, or LLM with template fallback",
+    )
+    p.add_argument(
+        "--profile",
+        choices=["lightweight", "standard", "breaking", "deep"],
+        help="budget profile name from --profiles-config",
+    )
+    p.add_argument(
+        "--profiles-config",
+        default="config/profiles.yaml",
+        help="budget profiles YAML file",
+    )
+
+
+def resolve_budget_limits(
+    profile: str | None, profiles_config: str, *, max_llm_calls: int
+) -> BudgetLimits:
+    if profile is None:
+        return BudgetLimits(max_llm_calls, 5_000_000, 60, 4, 3600)
+    profiles = load_profiles(profiles_config)
+    if profile not in profiles:
+        raise ConfigError(f"unknown budget profile {profile!r} in {profiles_config}")
+    return profiles[profile]
+
+
+async def build_claim_plan(
+    mode: str,
+    claim: Claim,
+    ctx: AgentContext,
+    *,
+    max_tool_calls: int,
+) -> ClaimPlan | None:
+    if mode == "off":
+        return None
+    template_only = mode == "template" or not ctx.router.has_role("plan_claim")
+    now = ctx.clock.now()
+    task = AgentTask(
+        task_id=uuid7(),
+        investigation_id=uuid7(),
+        agent_id="A02",
+        agent_version=ClaimPlannerAgent.agent_version,
+        prompt_version="plan_claim",
+        objective="plan claim verification",
+        budget=BudgetSlice(
+            max_llm_calls=3,
+            max_tokens=10_000,
+            max_tool_calls=0,
+            deadline=now,
+            max_depth=2,
+        ),
+        idempotency_key=f"plan-{claim.claim_id}-{uuid7()}",
+        created_at=now,
+    )
+    outcome = await ClaimPlannerAgent().execute(
+        task,
+        ClaimPlanInput(
+            claim=claim,
+            max_tool_calls=max_tool_calls,
+            use_template_only=template_only,
+        ),
+        ctx,
+    )
+    if outcome.output is not None:
+        return outcome.output.plan
+    return template_claim_plan(claim, max_tool_calls=max_tool_calls)
+
+
 def stop_reason_detail(output: Any) -> str | None:
     """The last error message behind a model or search failure, if one was recorded."""
     errors = [d.detail for d in output.documents if d.status == "model_failed" and d.detail]
@@ -290,8 +372,34 @@ def time_line(claim: Claim, output: Any, as_of: date) -> str | None:
     )
 
 
+def _plan_coverage(plan: ClaimPlan | None, output: Any) -> float | None:
+    if plan is None:
+        return None
+    must_total = sum(1 for q in plan.questions if q.must_answer)
+    opt_total = len(plan.questions) - must_total
+    answered = set(getattr(output, "answered_question_ids", ()))
+    must_answered = sum(1 for q in plan.questions if q.must_answer and q.question_id in answered)
+    opt_answered = sum(1 for q in plan.questions if not q.must_answer and q.question_id in answered)
+    expected_types = {t for q in plan.questions for t in q.evidence_types}
+    seen_types = set(getattr(output, "seen_source_types", ()))
+    return coverage_from_plan(
+        must_answer_total=must_total,
+        must_answer_answered=must_answered,
+        optional_total=opt_total,
+        optional_answered=opt_answered,
+        expected_source_types=expected_types,
+        seen_source_types=seen_types,
+        complete=output.stop_reason in COMPLETE_STOPS,
+    )
+
+
 def verdict_for(
-    claim: Claim, output: Any, policy: VerificationPolicy, as_of: date | None = None
+    claim: Claim,
+    output: Any,
+    policy: VerificationPolicy,
+    as_of: date | None = None,
+    *,
+    plan: ClaimPlan | None = None,
 ) -> VerificationResult:
     """The decision table applied to one research run; copies of the input are left out."""
     copies = {o.group_id for o in output.origins if o.copy_of_input}
@@ -316,6 +424,7 @@ def verdict_for(
         excluded_evidence_ids={
             e.evidence_id for e in output.evidence if e.origin_group_id in copies
         },
+        plan_coverage=_plan_coverage(plan, output),
     )
 
 
@@ -325,8 +434,10 @@ def _print_verdict(
     output: Any,
     policy: VerificationPolicy,
     as_of: date | None = None,
+    *,
+    plan: ClaimPlan | None = None,
 ) -> None:
-    result = verdict_for(claim, output, policy, as_of)
+    result = verdict_for(claim, output, policy, as_of, plan=plan)
     s = result.strength
     _print(out, "\nAutomatic verdict (decision table, no model chooses it):")
     _print(out, f"  {result.label.value}  (rule {result.rule_id}, policy {policy.version})")
@@ -482,20 +593,20 @@ async def _run(
             search = open_search(args, environ, search_transport, closers)
         if fetch is None:
             fetch = await open_fetch(args, clock, closers)
+        limits = resolve_budget_limits(
+            args.profile, args.profiles_config, max_llm_calls=args.max_llm_calls
+        )
         ctx = AgentContext(
             router=bundle.router,
-            prompts=PromptRegistry(READER_PROMPTS, ANALYST_PROMPTS),
-            governor=BudgetGovernor(
-                BudgetLimits(args.max_llm_calls, 5_000_000, 60, 4, 3600),
-                name="research",
-                clock=clock,
-            ),
+            prompts=PromptRegistry(READER_PROMPTS, ANALYST_PROMPTS, PLANNER_PROMPTS),
+            governor=BudgetGovernor(limits, name="research", clock=clock),
             clock=clock,
         )
         claim = Claim(
             claim_id=uuid7(), article_id=uuid7(), text=claim_text, original_span=(0, len(claim_text)),
             claim_type=ClaimType.EVENT, check_worthiness=0.5, verifiable=True, impact=Impact.LOW,
         )  # fmt: skip
+        plan = await build_claim_plan(args.plan, claim, ctx, max_tool_calls=limits.max_tool_calls)
         policy = None if args.no_verdict else _load_policy(args.policy)
         rule = challenge_rule(args.challenge, claim, policy, claim_date) if policy else None
         inp = ResearchInput(
@@ -504,13 +615,13 @@ async def _run(
             claim=claim, max_rounds=args.max_rounds, max_pages=args.max_pages,
             max_fetch_attempts=args.max_fetches, min_decisive_origins=args.min_origins, date_to=date_to,
             exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
-            stance_prompt_version=args.stance_version,
+            stance_prompt_version=args.stance_version, plan=plan,
         )  # fmt: skip
         now = clock.now()
         task = AgentTask(
             task_id=uuid7(), investigation_id=uuid7(), agent_id="A04", agent_version=ResearchAgent.agent_version,
             prompt_version="research", objective="manual research run",
-            budget=BudgetSlice(max_llm_calls=args.max_llm_calls, max_tokens=5_000_000, max_tool_calls=60, deadline=now, max_depth=2),
+            budget=BudgetSlice(max_llm_calls=limits.max_llm_calls, max_tokens=limits.max_tokens, max_tool_calls=limits.max_tool_calls, deadline=now, max_depth=limits.max_depth),
             idempotency_key=f"manual-{uuid7()}", created_at=now,
         )  # fmt: skip
         _print(out, f"Claim: {claim_text}")
@@ -526,12 +637,12 @@ async def _run(
         _report(out, outcome.result, outcome.output, args.verbose, time.perf_counter() - started)
         _print(out, research_line(outcome.output))
         if policy:
-            _print_verdict(out, claim, outcome.output, policy, claim_date)
+            _print_verdict(out, claim, outcome.output, policy, claim_date, plan=plan)
         return 0
     except SearchError as exc:
         _print(out, f"Search problem: {exc.code}: {exc.detail}")
         return 2
-    except (ValueError, ConfigError, PolicyError) as exc:
+    except (ValueError, ConfigError, PolicyError, PromptError) as exc:
         _print(out, f"Problem: {exc}")
         return 2
     finally:

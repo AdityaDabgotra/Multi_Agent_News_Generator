@@ -315,3 +315,22 @@ def test_coverage_from_plan_weights_must_answer_and_diversity() -> None:
     interrupted = coverage_from_plan(must_answer_total=1, must_answer_answered=1, complete=False)
     assert interrupted == pytest.approx(0.5)
     assert coverage_from_plan(must_answer_total=0, must_answer_answered=0) == 0.0
+
+
+def test_build_verification_uses_plan_coverage_and_caps_incomplete() -> None:
+    items = [ev(Stance.SUPPORTS, g) for g in groups(2)]
+    planned = build_verification(
+        claim(), items, facts(2, complete=True), now=NOW, plan_coverage=0.85
+    )
+    assert planned.strength.coverage == pytest.approx(0.85)
+    assert planned.label is Label.SUPPORTED
+    assert "from plan questions" in planned.justification
+
+    interrupted = build_verification(
+        claim(), items, facts(2, complete=False), now=NOW, plan_coverage=0.9
+    )
+    assert interrupted.strength.coverage == pytest.approx(0.5)
+    assert interrupted.label is Label.UNVERIFIED
+
+    with pytest.raises(ValueError, match="plan_coverage"):
+        build_verification(claim(), items, facts(2), now=NOW, plan_coverage=1.2)

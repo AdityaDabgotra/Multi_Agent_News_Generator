@@ -1005,3 +1005,18 @@ def test_the_page_text_reaches_the_weekday_check() -> None:
     outcome = asyncio.run(agent.execute(make_task(), ResearchInput(claim=claim), ctx))
     assert outcome.output is not None
     assert [e.stance for e in outcome.output.evidence] == [Stance.SUPPORTS]
+
+
+def test_research_loop_tracks_answered_plan_questions_and_seen_source_types() -> None:
+    from meridian.agents.a02_planner import template_claim_plan
+
+    ctx, _ = make_ctx()
+    claim = make_claim()
+    plan = template_claim_plan(claim, max_questions=3, max_tool_calls=8)
+    agent = ResearchAgent(FakeSearch([[hit(A)]]), FakeFetch({A: page()}))
+    outcome = asyncio.run(
+        agent.execute(make_task(), ResearchInput(claim=claim, plan=plan, max_rounds=1), ctx)
+    )
+    assert outcome.output is not None
+    assert outcome.output.answered_question_ids
+    assert SourceType.SECONDARY in outcome.output.seen_source_types

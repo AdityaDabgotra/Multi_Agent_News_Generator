@@ -129,6 +129,9 @@ class ModelRouter:
     def breaker_state(self, model: ModelRef) -> CircuitState:
         return self._breaker(model).state
 
+    def has_role(self, role: str) -> bool:
+        return role in self._routes
+
     def _breaker(self, model: ModelRef) -> CircuitBreaker:
         if model.key not in self._breakers:
             self._breakers[model.key] = self._breaker_factory()

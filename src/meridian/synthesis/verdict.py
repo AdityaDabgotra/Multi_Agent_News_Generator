@@ -160,6 +160,7 @@ def build_verification(
     temporal_flags: frozenset[TemporalFlag] = frozenset(),
     scope_mismatch: bool = False,
     excluded_evidence_ids: Collection[UUID] = frozenset(),
+    plan_coverage: float | None = None,
     pipeline_version: str = PIPELINE_VERSION,
     verification_id: UUID | None = None,
 ) -> VerificationResult:
@@ -167,7 +168,15 @@ def build_verification(
     policy = policy or default_policy()
     counted = [e for e in evidence if e.evidence_id not in excluded_evidence_ids]
     items = _weighted(counted, reliability or DEFAULT_RELIABILITY)
-    strength = compute_strength(items, coverage_proxy(facts), policy)
+    if plan_coverage is not None:
+        if not 0.0 <= plan_coverage <= 1.0:
+            raise ValueError("plan_coverage must be in [0, 1]")
+        cov = plan_coverage if facts.complete else min(plan_coverage, INCOMPLETE_COVERAGE_CAP)
+        cov_source = "from plan questions"
+    else:
+        cov = coverage_proxy(facts)
+        cov_source = "proxy: independent origins read"
+    strength = compute_strength(items, cov, policy)
     support_groups = {i.origin_group_id for i in items if i.stance is Stance.SUPPORTS}
     features = VerificationFeatures(
         strength=strength,
@@ -185,7 +194,7 @@ def build_verification(
         f"{strength.n_support_groups} credible independent origin(s) support the claim "
         f"(mass {strength.support_mass:.2f}) and {strength.n_refute_groups} refute it "
         f"(mass {strength.refute_mass:.2f}); coverage {strength.coverage:.2f} "
-        "(proxy: independent origins read). Written by code from the rule table, not by a model."
+        f"({cov_source}). Written by code from the rule table, not by a model."
     )
     return VerificationResult(
         verification_id=verification_id or uuid7(),

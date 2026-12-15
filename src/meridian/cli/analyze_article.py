@@ -31,6 +31,13 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from meridian.agents import AgentContext
+from meridian.agents.a02_planner import (
+    PROMPTS_DIR as PLANNER_PROMPTS,
+)
+from meridian.agents.a02_planner import (
+    InvestigationPlanInput,
+    InvestigationPlannerAgent,
+)
 from meridian.agents.a03_claim_extractor import PROMPTS_DIR as EXTRACT_PROMPTS
 from meridian.agents.a03_claim_extractor import ClaimExtractionInput, ClaimExtractorAgent
 from meridian.agents.a04_reader import PROMPTS_DIR as READER_PROMPTS
@@ -52,11 +59,14 @@ from meridian.cli.try_research import (
     _print_verdict,
     _report,
     add_challenge_arguments,
+    add_plan_and_profile_arguments,
+    build_claim_plan,
     challenge_rule,
     close_all,
     open_fetch,
     open_search,
     research_line,
+    resolve_budget_limits,
     time_line,
     verdict_for,
 )
@@ -110,6 +120,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--config", default="config/models.yaml")
     p.add_argument("--tools-config", default="config/tools.yaml")
     add_challenge_arguments(p)
+    add_plan_and_profile_arguments(p)
     p.add_argument("--policy", default="config/verification_policy.yaml")
     p.add_argument("--report", help="also write the results as a readable HTML file here")
     p.add_argument("--verbose", action="store_true", help="print every page and passage per claim")
@@ -148,13 +159,13 @@ def _task(agent_id: str, version: str, objective: str, calls: int, now: datetime
     )  # fmt: skip
 
 
-def _context(bundle: Any, calls: int, clock: Any) -> AgentContext:
+def _context(
+    bundle: Any, limits: BudgetLimits, clock: Any, *, governor: BudgetGovernor | None = None
+) -> AgentContext:
     return AgentContext(
         router=bundle.router,
-        prompts=PromptRegistry(EXTRACT_PROMPTS, READER_PROMPTS, ANALYST_PROMPTS),
-        governor=BudgetGovernor(
-            BudgetLimits(calls, 5_000_000, 60, 4, 3600), name="article", clock=clock
-        ),
+        prompts=PromptRegistry(EXTRACT_PROMPTS, READER_PROMPTS, ANALYST_PROMPTS, PLANNER_PROMPTS),
+        governor=governor or BudgetGovernor(limits, name="article", clock=clock),
         clock=clock,
     )
 
@@ -300,9 +311,12 @@ async def _run(
                 out,
                 f"Note: the article has {len(article.text)} characters; a local model with num_ctx 8192 may not see all of it.",
             )
-        ctx = _context(bundle, args.max_llm_calls, clock)
+        limits = resolve_budget_limits(
+            args.profile, args.profiles_config, max_llm_calls=args.max_llm_calls
+        )
+        ctx = _context(bundle, limits, clock)
         extraction = await ClaimExtractorAgent().execute(
-            _task("A03", ClaimExtractorAgent.agent_version, "extract claims", args.max_llm_calls, clock.now()),
+            _task("A03", ClaimExtractorAgent.agent_version, "extract claims", limits.max_llm_calls, clock.now()),
             ClaimExtractionInput(
                 article_id=uuid7(), article_text=article.text, article_date=article.date,
                 source_url=article.url, max_claims=args.extract_max,
@@ -332,18 +346,45 @@ async def _run(
         if not picked.selected:
             _print(out, "No claim in this article can be checked.")
             return 0
+        ordered_claims = list(picked.selected)
+        if args.plan != "off" and ordered_claims:
+            plan_outcome = await InvestigationPlannerAgent().execute(
+                _task(
+                    "A02",
+                    InvestigationPlannerAgent.agent_version,
+                    "plan investigation",
+                    limits.max_llm_calls,
+                    clock.now(),
+                ),
+                InvestigationPlanInput(
+                    claims=ordered_claims,
+                    profile=args.profile or "standard",
+                    use_template_only=(
+                        args.plan == "template" or not ctx.router.has_role("plan_investigation")
+                    ),
+                ),
+                ctx,
+            )
+            if plan_outcome.output is not None:
+                by_id = {c.claim_id: c for c in ordered_claims}
+                ordered_claims = [
+                    by_id[p.claim_id]
+                    for p in plan_outcome.output.plan.prioritized_claims
+                    if p.claim_id in by_id
+                ]
         assert search is not None and fetch is not None
         code = await _research_all(
             args,
             bundle,
             out,
             article,
-            picked.selected,
+            ordered_claims,
             search,
             fetch,
             date_to,
             started,
             [(s.claim.text, s.reason) for s in picked.skipped],
+            limits,
         )
         if cache:
             _print(out, cache.summary())
@@ -369,6 +410,7 @@ async def _research_all(
     date_to: date | None,
     started: float,
     skipped: Sequence[tuple[str, str]],
+    limits: BudgetLimits,
 ) -> int:
     clock = SystemClock()
     policy = _load_policy(args.policy)
@@ -381,25 +423,33 @@ async def _research_all(
     checked: list[CheckedClaim] = []
     searches = fetches = calls = finished = 0
     stopped = False
+    root_governor = BudgetGovernor(limits, name="article", clock=clock) if args.profile else None
     for number, claim in enumerate(claims, start=1):
         if stopped:
             rows.append(f"  {number}. not researched: {claim.text}")
             checked.append(CheckedClaim(claim.text, note="Not researched: the run stopped early."))
             continue
         _print(out, f"\n=== Claim {number} of {len(claims)}: {claim.text}")
+        claim_gov = (
+            root_governor.child(f"claim-{number}", limits) if root_governor is not None else None
+        )
+        claim_ctx = _context(bundle, limits, clock, governor=claim_gov)
+        claim_plan = await build_claim_plan(
+            args.plan, claim, claim_ctx, max_tool_calls=limits.max_tool_calls
+        )
         inp = ResearchInput(
             claim=claim, max_rounds=args.max_rounds, max_pages=args.max_pages,
             min_decisive_origins=args.min_origins, date_to=date_to, skip_domains=skip,
             exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
             stance_prompt_version=args.stance_version, input_text=article.text,
             challenge_rounds=args.challenge_rounds, challenge_pages=args.challenge_pages,
-            link_attribution=not args.no_attribution,
+            link_attribution=not args.no_attribution, plan=claim_plan,
         )  # fmt: skip
         claim_started = time.perf_counter()
         outcome = await ResearchAgent(search, fetch, challenge_rule(args.challenge, claim, policy, article.date.date())).execute(
-            _task("A04", ResearchAgent.agent_version, "research claim", args.max_llm_calls, clock.now()),
+            _task("A04", ResearchAgent.agent_version, "research claim", limits.max_llm_calls, clock.now()),
             inp,
-            _context(bundle, args.max_llm_calls, clock),
+            claim_ctx,
         )  # fmt: skip
         output = outcome.output
         if output is None:
@@ -419,8 +469,8 @@ async def _research_all(
             for w in outcome.result.warnings:
                 _print(out, f"  warning: {w}")
         _print(out, research_line(output))
-        _print_verdict(out, claim, output, policy, article.date.date())
-        result = verdict_for(claim, output, policy, article.date.date())
+        _print_verdict(out, claim, output, policy, article.date.date(), plan=claim_plan)
+        result = verdict_for(claim, output, policy, article.date.date(), plan=claim_plan)
         checked.append(checked_claim(claim, output, result, article.date.date()))
         rows.append(
             f"  {number}. {result.label.value} (rule {result.rule_id}; origins for/against "

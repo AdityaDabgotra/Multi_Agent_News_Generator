@@ -535,3 +535,27 @@ def test_a_model_error_is_named_under_the_pages_line() -> None:
         challenge_evidence_ids=[], challenge_pages_read=0, challenge_stop=None,
     )  # fmt: skip
     assert "Model error: the model API returned HTTP 503" in research_line(output)
+
+
+def test_try_research_accepts_plan_and_profile_flags(tmp_path: Path) -> None:
+    cfg = tmp_path / "models.yaml"
+    cfg.write_text(CONFIG, encoding="utf-8")
+    out = io.StringIO()
+    code = main(
+        [
+            "--claim", CLAIM, "--config", str(cfg), "--provider", "fixture",
+            "--plan", "template", "--profile", "standard",
+            "--max-rounds", "1", "--max-pages", "2", "--min-origins", "2", "--challenge", "off",
+        ],
+        transport=httpx.MockTransport(ollama),
+        search=Search(
+            [
+                SearchItem(url="https://alpha.example/p", title="Alpha", snippet="Bank raised rates."),
+                SearchItem(url="https://beta.example/p", title="Beta", snippet="Bank raised rates."),
+            ]
+        ),
+        fetch=Fetch(),
+        out=out,
+    )  # fmt: skip
+    assert code == 0, out.getvalue()
+    assert "Automatic verdict" in out.getvalue()

@@ -8,8 +8,9 @@ from uuid import UUID
 
 from pydantic import Field
 
+from meridian.agents.a02_planner.schemas import ClaimPlan
 from meridian.agents.a04_research.selection import DEFAULT_SKIP_DOMAINS
-from meridian.schemas import Claim, Evidence, MeridianModel
+from meridian.schemas import Claim, Evidence, MeridianModel, SourceType
 
 StopReason = Literal[
     "enough_origins",
@@ -59,6 +60,7 @@ class ResearchInput(MeridianModel):
     # The refutation-seeking round (Step 7): extra budget, on sites not used before.
     challenge_rounds: int = Field(default=2, ge=1, le=4)
     challenge_pages: int = Field(default=3, ge=1, le=10)
+    plan: ClaimPlan | None = None
 
     def fetch_limit(self) -> int:
         # many sites refuse automated readers, and a failed fetch costs no search credit
@@ -130,3 +132,5 @@ class ResearchOutput(MeridianModel):
     challenge_pages_read: int = 0  # 0: the refutation-seeking round did not happen
     challenge_evidence_ids: list[UUID] = Field(default_factory=list)
     challenge_stop: StopReason | None = None
+    answered_question_ids: list[str] = Field(default_factory=list)
+    seen_source_types: list[SourceType] = Field(default_factory=list)

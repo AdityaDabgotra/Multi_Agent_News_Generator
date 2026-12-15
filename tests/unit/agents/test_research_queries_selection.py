@@ -5,6 +5,7 @@ from collections import Counter
 
 import pytest
 
+from meridian.agents.a02_planner import template_claim_plan
 from meridian.agents.a04_research import (
     SearchItem,
     build_queries,
@@ -13,7 +14,18 @@ from meridian.agents.a04_research import (
     keywords,
     select_urls,
 )
-from meridian.schemas import SourceType
+from meridian.agents.a04_research.queries import answered_questions, build_challenge_queries
+from meridian.core import uuid7
+from meridian.schemas import (
+    Claim,
+    ClaimType,
+    ConfidenceMeta,
+    Directness,
+    Evidence,
+    Impact,
+    SourceType,
+    Stance,
+)
 
 CLAIM = "The Northern Reserve Bank raised its benchmark rate by 25 basis points on Tuesday."
 
@@ -160,3 +172,53 @@ def test_domain_of(url: str, domain: str) -> None:
 )  # fmt: skip
 def test_source_classification_is_cautious(domain: str, expected: SourceType) -> None:
     assert classify_source(domain) is expected
+
+
+def test_build_queries_and_answered_questions_use_claim_plan() -> None:
+    from datetime import UTC, datetime
+
+    claim = Claim(
+        claim_id=uuid7(),
+        article_id=uuid7(),
+        text="Northern Reserve Bank raised benchmark rates by 25 basis points.",
+        original_span=(0, 62),
+        claim_type=ClaimType.STATISTIC,
+        check_worthiness=0.9,
+        verifiable=True,
+        impact=Impact.MEDIUM,
+    )
+    plan = template_claim_plan(claim, max_questions=4, max_tool_calls=12)
+    qs = build_queries(claim.text, 5, plan=plan)
+    assert len(qs) == 5
+    assert any("official" in q.lower() or "methodology" in q.lower() for q in qs)
+    cqs = build_challenge_queries(claim.text, 3, qs, plan=plan)
+    assert len(cqs) == 3
+
+    now = datetime(2026, 12, 15, tzinfo=UTC)
+    ev = Evidence(
+        evidence_id=uuid7(),
+        claim_ids=[claim.claim_id],
+        source_id=uuid7(),
+        article_id=None,
+        url="https://bank.gov/release",
+        publisher="bank.gov",
+        author=None,
+        published_at=now,
+        retrieved_at=now,
+        snapshot_ref="sha256:abc",
+        snapshot_sha256="a" * 64,
+        excerpt="The Northern Reserve Bank raised its benchmark rate by 25 basis points in its methodology release.",
+        excerpt_char_start=0,
+        excerpt_char_end=98,
+        evidence_type=SourceType.PRIMARY_OFFICIAL,
+        directness=Directness.PRIMARY,
+        stance=Stance.SUPPORTS,
+        stance_confidence=ConfidenceMeta(kind="rule_derived"),
+        origin_group_id=uuid7(),
+        credibility_profile_id=None,
+        extraction_method="llm_quarantined",
+        verification_status="quote_verified",
+    )
+    answered, seen = answered_questions(plan, [ev])
+    assert answered
+    assert SourceType.PRIMARY_OFFICIAL in seen

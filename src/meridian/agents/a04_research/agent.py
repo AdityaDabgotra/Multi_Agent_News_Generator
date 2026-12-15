@@ -23,7 +23,11 @@ from meridian.agents.a04_research.ports import (
     SearchItem,
     SearchPort,
 )
-from meridian.agents.a04_research.queries import build_challenge_queries, build_queries
+from meridian.agents.a04_research.queries import (
+    answered_questions,
+    build_challenge_queries,
+    build_queries,
+)
 from meridian.agents.a04_research.schemas import (
     DocumentRecord,
     DocumentStatus,
@@ -100,7 +104,7 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
             skip_domains=inp.skip_domains,
         )
         reason = await self._phase(
-            build_queries(inp.claim.text, inp.max_rounds), main, inp, ctx, state
+            build_queries(inp.claim.text, inp.max_rounds, plan=inp.plan), main, inp, ctx, state
         )
         if self._challenge and reason in COMPLETE and self._challenge(state.output(reason)):
             await self._challenge_round(inp, ctx, state)
@@ -117,7 +121,10 @@ class ResearchAgent(BaseAgent[ResearchInput, ResearchOutput]):
         )
         reads_before, evidence_before = state.reads(), len(state.evidence)
         queries = build_challenge_queries(
-            inp.claim.text, inp.challenge_rounds, [q.query for q in state.queries]
+            inp.claim.text,
+            inp.challenge_rounds,
+            [q.query for q in state.queries],
+            plan=inp.plan,
         )
         state.model_failures = 0
         state.challenge_stop = await self._phase(queries, phase, inp, ctx, state)
@@ -507,6 +514,17 @@ class _State:
         lineage, counts = self._origins()
         origins, evidence = self._origin_summaries(lineage, counts)
         independent = [o for o in origins if not o.copy_of_input]
+        copy_groups = {o.group_id for o in origins if o.copy_of_input}
+        independent_evidence = [e for e in evidence if e.origin_group_id not in copy_groups]
+        if self.inp.plan is not None:
+            answered_ids, seen_types = answered_questions(self.inp.plan, independent_evidence)
+        else:
+            answered_ids = []
+            seen_types = {
+                e.evidence_type
+                for e in independent_evidence
+                if e.stance in (Stance.SUPPORTS, Stance.REFUTES)
+            }
         return ResearchOutput(
             evidence=evidence,
             documents=self.documents,
@@ -526,6 +544,8 @@ class _State:
             challenge_pages_read=self.challenge_pages_read,
             challenge_evidence_ids=self.challenge_evidence_ids,
             challenge_stop=self.challenge_stop,
+            answered_question_ids=answered_ids,
+            seen_source_types=sorted(seen_types, key=lambda t: t.value),
         )
 
     def finish(self, reason: StopReason, ctx: AgentContext) -> AgentOutput[ResearchOutput]:
