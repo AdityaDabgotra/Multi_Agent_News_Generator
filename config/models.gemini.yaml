@@ -28,6 +28,8 @@ roles:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
   evidence_context:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  numeric_spec:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
 
 router:
   max_repairs: 2

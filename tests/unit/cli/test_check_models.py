@@ -20,6 +20,7 @@ REPLIES: dict[str, dict[str, Any]] = {
     "ReaderReply": {"passages": []},
     "StanceReply": {"stance": "context"},
     "ContextReply": {"changes_meaning": False, "revised_stance": "context"},
+    "RawNumericSpec": {"quantity": "rate", "value": 1.0, "formula": "x"},
 }
 
 

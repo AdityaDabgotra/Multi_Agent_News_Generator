@@ -46,6 +46,8 @@ roles:
     # - {provider: openai, model: "EXACT-MODEL-NAME", family: openai}   # production: put FIRST
   evidence_context:
     - {provider: local, model: "qwen3:4b", family: qwen}
+  numeric_spec:
+    - {provider: local, model: "qwen3:4b", family: qwen}
 
 router:
   max_repairs: 2

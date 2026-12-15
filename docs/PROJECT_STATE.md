@@ -92,7 +92,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 15** config-driven budget profiles (`config/profiles.yaml`, `load_profiles`) and impact policy (`config/impact_policy.yaml`, `ImpactPolicy`, `assess_impact`) | **Done and verified (1790 passed, ruff & mypy clean)** |
 | **Step 16** A02 Investigation & Claim Planner (`agents/a02_planner/`, `plan_claim@1`, `plan_investigation@1`, deterministic template fallbacks, `coverage_from_plan`) | **Done and verified (ruff & mypy clean)** |
 | **Step 17** plan-driven research (`ResearchInput.plan`, `answered_questions`, plan-based `build_verification` coverage) & CLI `--plan`/`--profile` wiring | **Done and verified (86 sync + 113 async targeted tests passed, ruff & mypy clean)** |
-| Step 18 onward | In progress |
+| **Step 18** A08 Numeric & Statistical Verifier (`agents/a08_numeric/`, AST `sandbox.py`, `config/tolerance_policy.yaml`, `numeric_spec@1`, deterministic fallback) | **Done and verified (9 new/CLI tests + 28 architecture tests passed, ruff & mypy clean)** |
+| Step 19 onward | In progress |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
