@@ -97,7 +97,7 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 20** A06 Provenance Analyst (`agents/a06_provenance/`, quarantined `attribution_extract@1`, verbatim-verified LLM attributions + lineage grouping) | **Done and verified (5 new/CLI tests + 29 architecture tests passed, ruff & mypy clean)** |
 | **Step 21** A01 Case Orchestrator (`orchestration/`, validated state transitions with hashes, `FileCheckpointStore`, hierarchical budgets, idempotency & resume, conditional A06/A08/A07 activation) | **Done and verified (4 orchestrator tests + 31 architecture tests passed, ruff & mypy clean)** |
 | **Step 22** Editorial Plane (A12 `a12_writer/`, A13 `a13_neutrality/`, A14 `a14_citation_verifier/`, A15 `a15_editorial_gate/`, `run_editorial_pipeline` with revision loop & different-family judges) | **Done and verified (8 editorial/check_models tests + 31 architecture tests passed, ruff & mypy clean)** |
-| **Step 23** Calibration & Persistence (`verification/calibration.py` Platt calibrator/ECE/Brier, `db/store.py` `SqliteCaseStore` with append-only `audit_log` triggers, CLI `--db`/`--write-article`/`--article-out`) | **Done and verified (35 sync + 20 analyze_article tests passed, ruff & mypy clean)** |
+| **Step 23** Calibration & Persistence (`verification/calibration.py` Platt calibrator/ECE/Brier, `db/store.py` `SqliteCaseStore` with append-only `audit_log` triggers, CLI `--db`/`--write-article`/`--article-out`, and `_context` int compatibility fix for `eval_verdicts`) | **Done and verified (ruff & mypy clean; full suite verification below)** |
 | Remaining (optional/deferred) | Hosted API live benchmarks, Postgres/Alembic + Next.js frontend when deploying |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2

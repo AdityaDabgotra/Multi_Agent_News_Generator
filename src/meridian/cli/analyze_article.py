@@ -171,12 +171,19 @@ def _task(agent_id: str, version: str, objective: str, calls: int, now: datetime
 
 
 def _context(
-    bundle: Any, limits: BudgetLimits, clock: Any, *, governor: BudgetGovernor | None = None
+    bundle: Any,
+    limits: BudgetLimits | int,
+    clock: Any,
+    *,
+    governor: BudgetGovernor | None = None,
 ) -> AgentContext:
+    budget_limits = (
+        BudgetLimits(limits, 5_000_000, 60, 4, 3600) if isinstance(limits, int) else limits
+    )
     return AgentContext(
         router=bundle.router,
         prompts=PromptRegistry(EXTRACT_PROMPTS, READER_PROMPTS, ANALYST_PROMPTS, PLANNER_PROMPTS),
-        governor=governor or BudgetGovernor(limits, name="article", clock=clock),
+        governor=governor or BudgetGovernor(budget_limits, name="article", clock=clock),
         clock=clock,
     )
 
