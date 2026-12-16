@@ -25,6 +25,7 @@ REPLIES: dict[str, dict[str, Any]] = {
         "justification": "Supported by verified sources.",
         "missing_information": [],
     },
+    "RawAttributionReply": {"attributions": []},
 }
 
 

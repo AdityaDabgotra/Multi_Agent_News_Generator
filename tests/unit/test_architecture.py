@@ -93,7 +93,12 @@ def test_nothing_outside_cli_imports_the_cli_package() -> None:
         assert "meridian.cli" not in py_file.read_text(encoding="utf-8"), py_file
 
 
-QUARANTINED_AGENT_DIRS = ("a03_claim_extractor", "a04_reader", "a05_evidence_analyst")
+QUARANTINED_AGENT_DIRS = (
+    "a03_claim_extractor",
+    "a04_reader",
+    "a05_evidence_analyst",
+    "a06_provenance",
+)
 
 
 @pytest.mark.parametrize("name", QUARANTINED_AGENT_DIRS)
@@ -111,8 +116,14 @@ def test_every_agent_that_reads_page_text_is_declared_quarantined() -> None:
     from meridian.agents.a03_claim_extractor import ClaimExtractorAgent
     from meridian.agents.a04_reader import PassageReaderAgent
     from meridian.agents.a05_evidence_analyst import EvidenceAnalystAgent
+    from meridian.agents.a06_provenance import ProvenanceAnalystAgent
 
-    for agent in (ClaimExtractorAgent, PassageReaderAgent, EvidenceAnalystAgent):
+    for agent in (
+        ClaimExtractorAgent,
+        PassageReaderAgent,
+        EvidenceAnalystAgent,
+        ProvenanceAnalystAgent,
+    ):
         assert agent.quarantined is True
 
 

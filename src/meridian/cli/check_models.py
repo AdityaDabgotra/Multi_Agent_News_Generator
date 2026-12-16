@@ -24,6 +24,7 @@ from meridian.agents.a02_planner.schemas import RawClaimPlan, RawInvestigationPl
 from meridian.agents.a03_claim_extractor.schemas import ExtractedClaims
 from meridian.agents.a04_reader.schemas import ReaderReply
 from meridian.agents.a05_evidence_analyst.schemas import ContextReply, StanceReply
+from meridian.agents.a06_provenance.schemas import RawAttributionReply
 from meridian.agents.a08_numeric.schemas import RawNumericSpec
 from meridian.agents.a10_verdict.schemas import RawVerdictJustification
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock
@@ -50,6 +51,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
     "evidence_context": ContextReply,
     "numeric_spec": RawNumericSpec,
     "verdict_justify": RawVerdictJustification,
+    "attribution_extract": RawAttributionReply,
 }
 
 

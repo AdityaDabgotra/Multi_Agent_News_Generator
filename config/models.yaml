@@ -50,6 +50,8 @@ roles:
     - {provider: local, model: "qwen3:4b", family: qwen}
   verdict_justify:
     - {provider: local, model: "qwen3:4b", family: qwen}
+  attribution_extract:
+    - {provider: local, model: "qwen3:4b", family: qwen}
 
 router:
   max_repairs: 2
