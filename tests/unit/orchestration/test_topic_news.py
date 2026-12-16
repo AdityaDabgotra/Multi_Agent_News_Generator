@@ -410,3 +410,37 @@ def test_source_lines_show_stance_and_where_the_claim_came_from() -> None:
     entry = _draft([_item("alpha", PAGE_ALPHA)]).ledger[0]
     (line,) = describe_sources(entry.claim, entry.evidence)
     assert line.startswith("alpha.example (where the claim came from): supports: ")
+
+
+def test_a_link_that_redirects_to_a_home_page_is_skipped() -> None:
+    class Search:
+        async def search(
+            self, query: str, *, max_results: int, date_to: object
+        ) -> list[SearchItem]:
+            return [
+                SearchItem(url=f"https://{n}.example/story", title=n, snippet="s", published_at=NOW)
+                for n in ("bank", "alpha")
+            ]
+
+    class Fetch:
+        async def fetch(self, url: str) -> FetchedDocument:
+            final = "https://bank.example/" if "bank" in url else url
+            snap, text = build_snapshot(
+                url=url,
+                final_url=final,
+                retrieved_at=NOW,
+                text=PAGE_ALPHA,
+                extraction_method="trafilatura",
+                extraction_quality=1.0,
+                tool="test",
+                title="t",
+                author=None,
+                published_at=NOW,
+            )
+            return FetchedDocument(snapshot=snap, text=text)
+
+    result = asyncio.run(
+        discover_topic_news("rate decision", search=Search(), fetch=Fetch(), max_pages=2)
+    )
+    assert [item.url for item in result.items] == ["https://alpha.example/story"]
+    assert result.skipped["home_page"] == 1

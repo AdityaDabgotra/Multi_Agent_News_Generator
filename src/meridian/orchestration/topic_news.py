@@ -234,6 +234,9 @@ async def discover_topic_news(
                 warnings.append(f"fetch skipped for {hit.url}: {exc.code}")
                 skipped_counts["fetch_failed"] = skipped_counts.get("fetch_failed", 0) + 1
                 continue
+            if _is_home_page(doc.snapshot.final_url):  # a deep link that redirected there
+                skipped_counts["home_page"] = skipped_counts.get("home_page", 0) + 1
+                continue
             if len(doc.text.strip()) < min_text_chars:
                 skipped_counts["too_little_text"] = skipped_counts.get("too_little_text", 0) + 1
                 continue
