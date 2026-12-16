@@ -1,0 +1,287 @@
+"""A12 Story Writer: constrained prose strictly grounded in the verified claim ledger."""
+
+from __future__ import annotations
+
+from typing import Literal
+from uuid import UUID
+
+from pydantic import ValidationError
+
+from meridian.agents.a12_writer.schemas import (
+    ArticleSentence,
+    GeneratedArticle,
+    LedgerEntry,
+    RawGeneratedArticle,
+    WriterInput,
+    WriterOutput,
+)
+from meridian.agents.base import AgentContext, AgentOutput, BaseAgent
+from meridian.models import Message, RouterError
+from meridian.prompting import data_text
+from meridian.schemas import Label, Usage
+
+WRITE_PROMPT = "write_news"
+
+_SUPPORTED_LABELS = frozenset(
+    {Label.STRONGLY_SUPPORTED, Label.SUPPORTED, Label.PARTIALLY_SUPPORTED}
+)
+
+
+def _supported_count(ledger: list[LedgerEntry]) -> int:
+    return sum(1 for entry in ledger if entry.verification.label in _SUPPORTED_LABELS)
+
+
+def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArticle:
+    sentences: list[ArticleSentence] = []
+    unknowns = list(dict.fromkeys(u.strip()[:500] for u in inp.unknowns if u.strip()))
+    headline_parts: list[str] = []
+
+    for entry in inp.ledger:
+        claim = entry.claim
+        ver = entry.verification
+        ev_ids = [
+            e.evidence_id
+            for e in entry.evidence
+            if e.evidence_id in ver.key_evidence_ids or e.evidence_id in ver.refuting_evidence_ids
+        ] or [e.evidence_id for e in entry.evidence[:2]]
+        label = ver.label
+
+        if label in (Label.STRONGLY_SUPPORTED, Label.SUPPORTED):
+            text = claim.text
+            kind: Literal["claim", "connective", "attribution", "uncertainty_note"] = "claim"
+            if not headline_parts:
+                headline_parts.append(claim.text.rstrip("."))
+        elif label is Label.PARTIALLY_SUPPORTED:
+            text = (
+                f"Available evidence partially supports that "
+                f"{claim.text[0].lower()}{claim.text[1:]}"
+            )
+            kind = "claim"
+            if not headline_parts:
+                headline_parts.append(f"Partial evidence on: {claim.text.rstrip('.')}")
+        elif label is Label.MIXED_EVIDENCE:
+            text = (
+                f"Verified sources provide mixed evidence regarding whether "
+                f"{claim.text.rstrip('.')}."
+            )
+            kind = "attribution"
+        elif label is Label.CONTRADICTED:
+            text = (
+                f"It was claimed that {claim.text.rstrip('.')}, "
+                "though verified evidence contradicts this."
+            )
+            kind = "attribution"
+        else:
+            text = (
+                f"Evidence remains {label.value.replace('_', ' ')} for the claim: "
+                f"{claim.text.rstrip('.')}."
+            )
+            kind = "uncertainty_note"
+            unknowns.append(f"{claim.text} ({label.value})")
+
+        for missing in ver.missing_information:
+            if missing not in unknowns:
+                unknowns.append(missing[:500])
+
+        sentences.append(
+            ArticleSentence(
+                index=len(sentences),
+                text=text,
+                kind=kind,
+                claim_ids=[claim.claim_id],
+                evidence_ids=ev_ids,
+            )
+        )
+
+    if not headline_parts:
+        headline = f"{inp.genre.replace('_', ' ').title()}: Verified Claim Summary"
+    else:
+        headline = headline_parts[0][:160]
+
+    return GeneratedArticle(
+        article_id=ctx.new_id(),
+        event_id=inp.event_id,
+        version=inp.version,
+        genre=inp.genre,
+        headline=headline,
+        sentences=sentences,
+        unknowns=list(dict.fromkeys(unknowns))[:20],
+        status="draft",
+        model_ids=[],
+        prompt_versions={"writer": "deterministic"},
+        created_at=ctx.clock.now(),
+    )
+
+
+def _normalize_llm_article(
+    raw: RawGeneratedArticle,
+    inp: WriterInput,
+    ctx: AgentContext,
+    model_id: str,
+) -> GeneratedArticle | None:
+    if not raw.headline.strip() or not raw.sentences:
+        return None
+    valid_claims = {e.claim.claim_id for e in inp.ledger}
+    valid_evidence = {ev.evidence_id for e in inp.ledger for ev in e.evidence}
+    sentences: list[ArticleSentence] = []
+    for raw_s in raw.sentences:
+        text = " ".join(raw_s.text.split())
+        if not text:
+            continue
+        c_ids: list[UUID] = []
+        for s in raw_s.claim_ids:
+            try:
+                uid = UUID(s)
+            except ValueError:
+                continue
+            if uid in valid_claims and uid not in c_ids:
+                c_ids.append(uid)
+        e_ids: list[UUID] = []
+        for s in raw_s.evidence_ids:
+            try:
+                uid = UUID(s)
+            except ValueError:
+                continue
+            if uid in valid_evidence and uid not in e_ids:
+                e_ids.append(uid)
+        if raw_s.kind == "claim" and not c_ids:
+            return None
+        sentences.append(
+            ArticleSentence(
+                index=len(sentences),
+                text=text,
+                kind=raw_s.kind,
+                claim_ids=c_ids,
+                evidence_ids=e_ids,
+            )
+        )
+    if not sentences:
+        return None
+    unknowns = list(
+        dict.fromkeys(
+            " ".join(u.split())[:500] for u in [*inp.unknowns, *raw.unknowns] if u.strip()
+        )
+    )[:20]
+    try:
+        return GeneratedArticle(
+            article_id=ctx.new_id(),
+            event_id=inp.event_id,
+            version=inp.version,
+            genre=inp.genre,
+            headline=" ".join(raw.headline.split())[:200],
+            sentences=sentences,
+            unknowns=unknowns,
+            status="draft",
+            model_ids=[model_id],
+            prompt_versions={"writer": "write_news@1"},
+            created_at=ctx.clock.now(),
+        )
+    except ValidationError:
+        return None
+
+
+class StoryWriterAgent(BaseAgent[WriterInput, WriterOutput]):
+    agent_id = "A12"
+    agent_version = "0.1.0"
+    quarantined = False
+
+    async def run(self, inp: WriterInput, ctx: AgentContext) -> AgentOutput[WriterOutput]:
+        supported = _supported_count(inp.ledger)
+        if not inp.ledger or supported < inp.min_supported_claims:
+            reason = (
+                f"insufficient_verified_material: {supported} supported claim(s), "
+                f"minimum {inp.min_supported_claims} required"
+            )
+            return AgentOutput(
+                output=WriterOutput(refused=True, refusal_reason=reason),
+                usage=Usage(),
+                summary=f"Refused to draft {inp.genre}: {reason[:400]}",
+            )
+
+        if inp.deterministic_only or not ctx.router.has_role(WRITE_PROMPT):
+            article = _deterministic_article(inp, ctx)
+            return AgentOutput(
+                output=WriterOutput(refused=False, article=article, writer_source="deterministic"),
+                usage=Usage(),
+                summary=(
+                    f"Drafted {inp.genre} with {len(article.sentences)} sentence(s) "
+                    "deterministically."
+                ),
+                output_refs={"article_ids": [article.article_id]},
+            )
+
+        ledger_rows = [
+            {
+                "claim_id": str(entry.claim.claim_id),
+                "label": entry.verification.label.value,
+                "impact": entry.claim.impact.value,
+                "text": data_text(entry.claim.text, limit=400),
+                "evidence": [
+                    {
+                        "id": str(ev.evidence_id),
+                        "publisher": data_text(ev.publisher, limit=60),
+                        "quote": data_text(ev.excerpt, limit=250),
+                    }
+                    for ev in entry.evidence[:4]
+                ],
+            }
+            for entry in inp.ledger[:20]
+        ]
+        rendered = ctx.prompts.render(
+            WRITE_PROMPT,
+            genre=inp.genre,
+            min_claims=inp.min_supported_claims,
+            ledger=ledger_rows,
+            unknowns=[data_text(u, limit=200) for u in inp.unknowns[:10]],
+            feedback=[data_text(f, limit=200) for f in inp.revision_feedback[:10]],
+        )
+        warnings: list[str] = []
+        usage = Usage()
+        try:
+            reply = await ctx.router.complete(
+                rendered.model_role,
+                [Message("system", rendered.system), Message("user", rendered.user)],
+                RawGeneratedArticle,
+                ctx.governor,
+                max_tokens=2000,
+            )
+            usage = reply.usage
+            if reply.repairs:
+                warnings.append(f"write_news needed {reply.repairs} repair attempt(s)")
+            norm_article = _normalize_llm_article(reply.value, inp, ctx, reply.model.model_id)
+            if norm_article is not None:
+                return AgentOutput(
+                    output=WriterOutput(
+                        refused=False,
+                        article=norm_article,
+                        writer_source="llm",
+                        writer_family=reply.model.family,
+                        warnings=warnings,
+                    ),
+                    usage=usage,
+                    summary=(
+                        f"Drafted {inp.genre} with {len(norm_article.sentences)} "
+                        "sentence(s) via LLM."
+                    ),
+                    warnings=warnings,
+                    output_refs={"article_ids": [norm_article.article_id]},
+                )
+            warnings.append(
+                "LLM draft failed ledger citation checks; fell back to deterministic draft"
+            )
+        except RouterError as exc:
+            warnings.append(f"write_news failed ({exc.code.value}); used deterministic draft")
+
+        fallback = _deterministic_article(inp, ctx)
+        return AgentOutput(
+            output=WriterOutput(
+                refused=False,
+                article=fallback,
+                writer_source="deterministic",
+                warnings=warnings,
+            ),
+            usage=usage,
+            summary=f"Drafted {inp.genre} with {len(fallback.sentences)} sentence(s) (fallback).",
+            warnings=warnings,
+            output_refs={"article_ids": [fallback.article_id]},
+        )

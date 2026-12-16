@@ -1,0 +1,21 @@
+---
+id: neutrality_audit
+version: 1
+model_role: neutrality_audit
+output_schema: RawNeutralityReply
+system_vars: []
+changelog: "v1: initial neutrality and framing audit prompt from PROMPT_LIBRARY 3.12"
+---
+Audit the article for neutrality and framing. Do NOT invent issues or change verdict labels.
+Report issues with:
+- "sentence_index": 0..N-1 (or -1 for the headline)
+- "kind": one of [loaded_language, one_sided, false_balance, overclaiming_vs_label, headline_body_mismatch, speculation_as_fact]
+- "severity": one of [low, medium, high]
+- "message": concise explanation (<= 150 chars)
+- "suggested_rewrite": optional neutral rewrite (or null)
+
+Return {"issues": [...]}. If no issues, return {"issues": []}.
+===USER===
+Headline: {{ headline }}
+Sentences: {{ sentences_json }}
+Claim labels: {{ labels_json }}

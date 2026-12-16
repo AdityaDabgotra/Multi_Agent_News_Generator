@@ -61,6 +61,9 @@ from meridian.agents.a10_verdict import (
     VerdictInput,
     VerdictSynthesizerAgent,
 )
+from meridian.agents.a12_writer import PROMPTS_DIR as WRITER_PROMPTS
+from meridian.agents.a13_neutrality import PROMPTS_DIR as NEUTRALITY_PROMPTS
+from meridian.agents.a14_citation_verifier import PROMPTS_DIR as CITATION_PROMPTS
 from meridian.core import (
     PROFILES,
     BudgetError,
@@ -112,7 +115,7 @@ _CHALLENGED_LABELS = frozenset(
 
 
 def default_prompt_registry() -> PromptRegistry:
-    """Build a PromptRegistry containing all investigation agent templates."""
+    """Build a PromptRegistry containing all investigation and editorial agent templates."""
     return PromptRegistry(
         PLANNER_PROMPTS,
         EXTRACT_PROMPTS,
@@ -121,6 +124,9 @@ def default_prompt_registry() -> PromptRegistry:
         PROVENANCE_PROMPTS,
         NUMERIC_PROMPTS,
         VERDICT_PROMPTS,
+        WRITER_PROMPTS,
+        NEUTRALITY_PROMPTS,
+        CITATION_PROMPTS,
     )
 
 

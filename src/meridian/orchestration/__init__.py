@@ -1,5 +1,10 @@
 """A01 Case Orchestrator and checkpointing."""
 
+from meridian.orchestration.editorial import (
+    EditorialResult,
+    ledger_from_checkpoint,
+    run_editorial_pipeline,
+)
 from meridian.orchestration.orchestrator import (
     CaseOrchestrator,
     InvestigationRequest,
@@ -28,6 +33,7 @@ __all__ = [
     "CaseOrchestrator",
     "CheckpointStore",
     "ClaimRunRecord",
+    "EditorialResult",
     "FileCheckpointStore",
     "InMemoryCheckpointStore",
     "InvestigationCheckpoint",
@@ -36,7 +42,9 @@ __all__ = [
     "StateTransition",
     "checkpoint_hash",
     "default_prompt_registry",
+    "ledger_from_checkpoint",
     "node_idempotency_key",
+    "run_editorial_pipeline",
     "should_run_numeric",
     "should_run_provenance",
     "transition_checkpoint",

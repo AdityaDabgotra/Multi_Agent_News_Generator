@@ -34,6 +34,12 @@ roles:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
   attribution_extract:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  write_news:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  neutrality_audit:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  citation_borderline:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
 
 router:
   max_repairs: 2

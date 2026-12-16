@@ -26,6 +26,9 @@ REPLIES: dict[str, dict[str, Any]] = {
         "missing_information": [],
     },
     "RawAttributionReply": {"attributions": []},
+    "RawGeneratedArticle": {"headline": "Headline", "sentences": [], "unknowns": []},
+    "RawNeutralityReply": {"issues": []},
+    "RawBorderlineReply": {"verdict": "supported", "differences": []},
 }
 
 

@@ -27,6 +27,9 @@ from meridian.agents.a05_evidence_analyst.schemas import ContextReply, StanceRep
 from meridian.agents.a06_provenance.schemas import RawAttributionReply
 from meridian.agents.a08_numeric.schemas import RawNumericSpec
 from meridian.agents.a10_verdict.schemas import RawVerdictJustification
+from meridian.agents.a12_writer.schemas import RawGeneratedArticle
+from meridian.agents.a13_neutrality.schemas import RawNeutralityReply
+from meridian.agents.a14_citation_verifier.schemas import RawBorderlineReply
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock
 from meridian.core.errors import ConfigError, MeridianError
 from meridian.models import Message, build_router, load_models_config
@@ -52,6 +55,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
     "numeric_spec": RawNumericSpec,
     "verdict_justify": RawVerdictJustification,
     "attribution_extract": RawAttributionReply,
+    "write_news": RawGeneratedArticle,
+    "neutrality_audit": RawNeutralityReply,
+    "citation_borderline": RawBorderlineReply,
 }
 
 

@@ -1,0 +1,15 @@
+---
+id: citation_borderline
+version: 1
+model_role: citation_borderline
+output_schema: RawBorderlineReply
+system_vars: []
+changelog: "v1: initial citation entailment borderline check from PROMPT_LIBRARY 3.13"
+---
+Does the evidence quote fully support the sentence? Consider numbers, names, dates, scope, and qualifiers.
+Return JSON matching:
+{"verdict": "supported" | "partially" | "not_supported", "differences": [str]}
+Only "supported" passes.
+===USER===
+Sentence: "{{ sentence }}"
+Evidence quote: "{{ quote }}"

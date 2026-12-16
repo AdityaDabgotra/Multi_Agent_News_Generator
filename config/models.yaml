@@ -52,6 +52,12 @@ roles:
     - {provider: local, model: "qwen3:4b", family: qwen}
   attribution_extract:
     - {provider: local, model: "qwen3:4b", family: qwen}
+  write_news:
+    - {provider: local, model: "qwen3:4b", family: qwen}
+  neutrality_audit:
+    - {provider: local, model: "qwen3:4b", family: qwen}
+  citation_borderline:
+    - {provider: local, model: "qwen3:4b", family: qwen}
 
 router:
   max_repairs: 2
