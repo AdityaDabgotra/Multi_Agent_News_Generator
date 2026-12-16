@@ -1,0 +1,34 @@
+version: "1.0"
+publishers:
+  - publisher_id: meridian_wire
+    name: Meridian General News Wire
+    desk: National & International News
+    beats: [economy, policy, general, breaking]
+    tone: neutral wire-service AP style
+    max_words: 180
+    submission_email: desk@meridian-wire.example
+    portal_url: https://meridian-wire.example/submit
+  - publisher_id: tech_pulse
+    name: TechPulse Daily
+    desk: Technology & Innovation
+    beats: [ai, technology, science, startups]
+    tone: crisp analytical tech journalism
+    max_words: 160
+    submission_email: pitches@techpulse.example
+    portal_url: https://techpulse.example/editorial-pitch
+  - publisher_id: policy_brief
+    name: Policy & Markets Review
+    desk: Economics & Public Policy
+    beats: [finance, central banks, regulation, trade]
+    tone: formal data-driven policy brief
+    max_words: 200
+    submission_email: editors@policybrief.example
+    portal_url: https://policybrief.example/contribute
+  - publisher_id: civic_ledger
+    name: Civic Fact-Check Syndicate
+    desk: Public Interest & Accountability
+    beats: [fact-check, governance, health, environment]
+    tone: transparent evidence-first reporting
+    max_words: 180
+    submission_email: syndicate@civicledger.example
+    portal_url: https://civicledger.example/pitch

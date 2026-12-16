@@ -1,16 +1,19 @@
 # ruff: noqa: E501
-"""A local web page for checking an article: paste a link or text, watch it run, read the report.
+"""A local web interface for Meridian:
+1. `/`       — Check an article or link for factual verification.
+2. `/studio` — Topic News Studio: scan the web on a topic, view full articles with author &
+               publish date, generate summaries, select sources to create polished news, and
+               pitch to target publishers / news portals.
 
     python -m meridian.cli.web --config config/models.gemini.yaml --provider tavily \\
         --tavily-topic news --cache data/webcache
-
-Then open the printed address. It is a demo for ONE user on this computer: it listens on 127.0.0.1
-only, runs one check at a time, and every check spends search credits and model quota.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
+import os
 import secrets
 import sys
 import threading
@@ -21,13 +24,42 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
+from meridian.agents.a04_research import FetchPort, SearchPort
+from meridian.agents.a12_writer import Genre
+from meridian.agents.a18_pitcher import PublisherProfile, default_publishers, load_publishers
 from meridian.cli import analyze_article
+from meridian.cli.replay import ReplayCache, ReplayFetch, ReplaySearch
+from meridian.cli.try_research import close_all, open_fetch, open_search
+from meridian.core import SystemClock
+from meridian.models import ModelRouter, build_router, load_models_config
+from meridian.orchestration import (
+    DiscoveredNewsItem,
+    PitchDeliveryOutcome,
+    TopicNewsPackage,
+    discover_topic_news,
+    generate_and_polish_news,
+    pitch_news_to_publishers,
+    summarize_discovered_item,
+)
 
 MAX_BODY_BYTES = 200_000
 MAX_DRAIN_BYTES = 1_048_576  # drain bounded rejected bodies so Windows clients read 403/413 cleanly
 # runs one check: (arguments of analyze_article, where to write progress) -> exit code
 Runner = Callable[[Sequence[str], TextIO], int]
+
+_BASE_STYLE = (
+    "<style>:root{color-scheme:light dark}"
+    "body{margin:0 auto;max-width:54rem;padding:1.5rem;font:16px/1.55 system-ui,sans-serif}"
+    "nav{display:flex;gap:1rem;margin-bottom:1rem;padding-bottom:.6rem;border-bottom:1px solid #8884}"
+    "input[type=url],input[type=text],textarea,select{width:100%;box-sizing:border-box;font:inherit;padding:.4rem}"
+    "button{font:inherit;padding:.4rem 1.1rem;cursor:pointer}"
+    "pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem}"
+    ".card{border:1px solid #8884;border-radius:8px;padding:1rem;margin:1rem 0}"
+    ".meta{font-size:.9rem;opacity:.85}"
+    ".bad{color:#c62828}.good{color:#2e7d32}</style>"
+)
 
 
 class Log:
@@ -59,11 +91,401 @@ class Job:
     report: Path | None = None
 
 
+class TopicStudio:
+    """Stateful single-user controller for Topic Discovery -> Summarize -> Synthesize -> Pitch."""
+
+    def __init__(
+        self,
+        folder: Path,
+        *,
+        config_path: str = "config/models.yaml",
+        tools_config: str = "config/tools.yaml",
+        publishers_path: str = "config/publishers.yaml",
+        provider: str | None = None,
+        tavily_topic: str | None = None,
+        cache_dir: str | None = None,
+        search: SearchPort | None = None,
+        fetch: FetchPort | None = None,
+        router: ModelRouter | None = None,
+        deterministic_only: bool = False,
+    ) -> None:
+        self.folder = folder
+        self.config_path = config_path
+        self.tools_config = tools_config
+        self.publishers_path = publishers_path
+        self.provider = provider
+        self.tavily_topic = tavily_topic
+        self.cache_dir = cache_dir
+        self._injected_search = search
+        self._injected_fetch = fetch
+        self._injected_router = router
+        self.deterministic_only = deterministic_only
+        self._lock = threading.Lock()
+
+        self.topic: str = ""
+        self.discovered: list[DiscoveredNewsItem] = []
+        self.discovery_warnings: list[str] = []
+        self.package: TopicNewsPackage | None = None
+        self.pitches: list[PitchDeliveryOutcome] = []
+        self.status_message: str | None = None
+
+    def publishers(self) -> dict[str, PublisherProfile]:
+        path = Path(self.publishers_path)
+        if path.exists():
+            return load_publishers(path)
+        return default_publishers()
+
+    def _make_router(self) -> tuple[ModelRouter, Any | None]:
+        if self._injected_router is not None:
+            return self._injected_router, None
+        cfg = load_models_config(self.config_path)
+        bundle = build_router(cfg, environ=os.environ)
+        return bundle.router, bundle
+
+    async def _with_ports(self, fn: Callable[[SearchPort, FetchPort], Any]) -> Any:
+        clock = SystemClock()
+        closers: list[Any] = []
+        args = argparse.Namespace(
+            tools_config=self.tools_config,
+            provider=self.provider,
+            tavily_topic=self.tavily_topic,
+            store_dir=None,
+            no_robots=False,
+        )
+        try:
+            search = self._injected_search or open_search(args, os.environ, None, closers)
+            fetch = self._injected_fetch or await open_fetch(args, clock, closers)
+            if self.cache_dir and (self._injected_search is None or self._injected_fetch is None):
+                cache = ReplayCache(Path(self.cache_dir))
+                if self._injected_fetch is None:
+                    fetch = ReplayFetch(fetch, cache)
+                if self._injected_search is None:
+                    search = ReplaySearch(
+                        search, cache, self.provider or "configured", self.tavily_topic or "general"
+                    )
+            return await fn(search, fetch)
+        finally:
+            await close_all(closers)
+
+    def discover(self, topic: str, max_pages: int = 4) -> str | None:
+        cleaned = " ".join(topic.split())
+        if len(cleaned) < 3:
+            return "Enter a topic of at least 3 characters."
+        if not 1 <= max_pages <= 10:
+            return "Choose 1 to 10 articles."
+
+        async def go() -> Any:
+            return await self._with_ports(
+                lambda s, f: discover_topic_news(cleaned, search=s, fetch=f, max_pages=max_pages)
+            )
+
+        with self._lock:
+            result = asyncio.run(go())
+            self.topic = result.topic
+            self.discovered = list(result.items)
+            self.discovery_warnings = list(result.warnings)
+            self.package = None
+            self.pitches = []
+            self.status_message = (
+                f"Found {len(self.discovered)} article(s) on {self.topic!r}."
+                if self.discovered
+                else f"No articles extracted for {self.topic!r}."
+            )
+        return None
+
+    def summarize(self, article_id_str: str) -> str | None:
+        try:
+            target_id = UUID(article_id_str)
+        except ValueError:
+            return "Invalid article id."
+
+        with self._lock:
+            idx = next(
+                (i for i, item in enumerate(self.discovered) if item.article_id == target_id), None
+            )
+            if idx is None:
+                return "Article not found in current discovery results."
+            item = self.discovered[idx]
+            router, bundle = self._make_router()
+
+            async def go() -> DiscoveredNewsItem:
+                try:
+                    return await summarize_discovered_item(
+                        item, router, deterministic_only=self.deterministic_only
+                    )
+                finally:
+                    if bundle is not None:
+                        await bundle.aclose()
+
+            updated = asyncio.run(go())
+            self.discovered[idx] = updated
+            self.status_message = f"Generated summary for: {updated.title}"
+        return None
+
+    def generate(self, selected_ids: Sequence[str], genre: str, angle: str) -> str | None:
+        if not selected_ids:
+            return "Select at least one discovered news article."
+        wanted: set[UUID] = set()
+        for raw in selected_ids:
+            try:
+                wanted.add(UUID(raw))
+            except ValueError:
+                return "Invalid article selection."
+        if genre not in ("news", "profile", "commentary", "explainer", "verification_report"):
+            return "Unsupported genre."
+        typed_genre: Genre = genre  # type: ignore[assignment]
+
+        with self._lock:
+            chosen = [item for item in self.discovered if item.article_id in wanted]
+            if not chosen:
+                return "Selected articles were not found."
+            router, bundle = self._make_router()
+
+            async def go() -> TopicNewsPackage:
+                try:
+                    return await generate_and_polish_news(
+                        self.topic or chosen[0].title,
+                        chosen,
+                        router,
+                        genre=typed_genre,
+                        angle=angle,
+                        deterministic_only=self.deterministic_only,
+                    )
+                finally:
+                    if bundle is not None:
+                        await bundle.aclose()
+
+            pkg = asyncio.run(go())
+            self.package = pkg
+            self.pitches = []
+            if pkg.editorial.refused or pkg.editorial.gate is None:
+                self.status_message = f"Draft refused: {pkg.editorial.refusal_reason}"
+            else:
+                art = pkg.editorial.gate.article
+                self.status_message = (
+                    f"Generated & polished {art.genre} ({pkg.editorial.revisions} revision(s), "
+                    f"gate={pkg.editorial.gate.decision})."
+                )
+        return None
+
+    def pitch(
+        self,
+        publisher_ids: Sequence[str],
+        editor_note: str,
+        custom_name: str = "",
+        custom_email: str = "",
+        custom_portal: str = "",
+    ) -> str | None:
+        with self._lock:
+            if self.package is None or self.package.editorial.gate is None:
+                return "Generate a polished news article before pitching."
+            article = self.package.editorial.gate.article
+            catalog = self.publishers()
+            targets: list[PublisherProfile] = [
+                catalog[pid] for pid in publisher_ids if pid in catalog
+            ]
+            if custom_name.strip():
+                targets.append(
+                    PublisherProfile(
+                        publisher_id="custom_portal",
+                        name=" ".join(custom_name.split())[:120],
+                        desk="Editorial Submissions",
+                        beats=("general",),
+                        tone="clear journalistic pitch",
+                        max_words=180,
+                        submission_email=custom_email.strip() or None,
+                        portal_url=custom_portal.strip() or None,
+                    )
+                )
+            if not targets:
+                return "Select at least one publisher or enter a custom portal."
+            router, bundle = self._make_router()
+            source_urls = [
+                item.url
+                for item in self.discovered
+                if item.article_id in set(self.package.selected_article_ids)
+            ]
+
+            async def go() -> list[PitchDeliveryOutcome]:
+                try:
+                    return await pitch_news_to_publishers(
+                        article,
+                        targets,
+                        router,
+                        editor_note=editor_note,
+                        source_urls=source_urls,
+                        pitch_dir=self.folder / "pitches",
+                        deterministic_only=self.deterministic_only,
+                    )
+                finally:
+                    if bundle is not None:
+                        await bundle.aclose()
+
+            self.pitches = asyncio.run(go())
+            self.status_message = (
+                f"Prepared {len(self.pitches)} pitch(es) in {self.folder / 'pitches'}."
+            )
+        return None
+
+    def page(self, token: str, problem: str | None = None) -> str:
+        with self._lock:
+            topic = self.topic
+            discovered = list(self.discovered)
+            warnings = list(self.discovery_warnings)
+            package = self.package
+            pitches = list(self.pitches)
+            status_msg = self.status_message
+            catalog = self.publishers()
+
+        parts = [
+            '<nav><a href="/">Article Fact-Check</a> <a href="/studio"><strong>Topic News Studio</strong></a></nav>',
+            "<h1>Topic News Studio</h1>",
+            "<p>Enter a topic to scan news across the web, read full articles with author &amp; publish date, generate summaries, synthesize a polished article, and pitch it to publishers.</p>",
+        ]
+        if problem:
+            parts.append(f'<p class="bad">{escape(problem)}</p>')
+        if status_msg:
+            parts.append(f'<p class="good">{escape(status_msg)}</p>')
+        for w in warnings:
+            parts.append(f'<p class="meta">Warning: {escape(w)}</p>')
+
+        parts.append(
+            '<div class="card"><h2>1. Scan Internet for Topic News</h2>'
+            '<form method="post" action="/studio/discover">'
+            f'<input type="hidden" name="token" value="{token}">'
+            f'<p><label>Topic<br><input type="text" name="topic" value="{escape(topic)}" placeholder="e.g. central bank interest rate decision"></label></p>'
+            '<p><label>Max articles <input type="number" name="max_pages" value="4" min="1" max="10"></label></p>'
+            "<p><button>Scan Internet for News</button></p></form></div>"
+        )
+
+        if discovered:
+            parts.append('<div class="card"><h2>2. Discovered News Articles</h2>')
+            for item in discovered:
+                pub_date = (
+                    item.published_at.date().isoformat() if item.published_at else "Unknown date"
+                )
+                author = item.author or "Unknown author"
+                parts.append(
+                    '<div class="card">'
+                    f"<h3>{escape(item.title)}</h3>"
+                    f'<p class="meta"><strong>Author:</strong> {escape(author)} | '
+                    f"<strong>Published:</strong> {escape(pub_date)} | "
+                    f"<strong>Publisher:</strong> {escape(item.publisher)} | "
+                    f"<strong>URL:</strong> {escape(item.url)}</p>"
+                )
+                if item.summary:
+                    parts.append(f"<p><strong>Summary:</strong> {escape(item.summary)}</p>")
+                    if item.key_points:
+                        bullets = "".join(f"<li>{escape(pt)}</li>" for pt in item.key_points)
+                        parts.append(f"<ul>{bullets}</ul>")
+                parts.append(
+                    '<form method="post" action="/studio/summarize">'
+                    f'<input type="hidden" name="token" value="{token}">'
+                    f'<input type="hidden" name="article_id" value="{item.article_id}">'
+                    "<button>Generate Summary</button></form>"
+                    f"<details><summary>Read full article ({len(item.full_text)} chars)</summary>"
+                    f"<pre>{escape(item.full_text)}</pre></details></div>"
+                )
+
+            parts.append(
+                "<h2>3. Select Sources &amp; Generate Polished News</h2>"
+                '<form method="post" action="/studio/generate">'
+                f'<input type="hidden" name="token" value="{token}">'
+            )
+            for item in discovered:
+                pub_date = (
+                    item.published_at.date().isoformat() if item.published_at else "Unknown date"
+                )
+                parts.append(
+                    f'<p><label><input type="checkbox" name="selected" value="{item.article_id}" checked> '
+                    f"{escape(item.title)} ({escape(item.publisher)}, {escape(pub_date)})</label></p>"
+                )
+            parts.append(
+                '<p><label>Genre <select name="genre">'
+                '<option value="news">news</option>'
+                '<option value="explainer">explainer</option>'
+                '<option value="profile">profile</option>'
+                '<option value="commentary">commentary</option>'
+                '<option value="verification_report">verification_report</option>'
+                "</select></label></p>"
+                '<p><label>Optional angle / focus<br><input type="text" name="angle" placeholder="e.g. consumer and market impact"></label></p>'
+                "<p><button>Generate &amp; Polish News</button></p></form></div>"
+            )
+
+        if package is not None and package.editorial.gate is not None:
+            gate = package.editorial.gate
+            art = gate.article
+            parts.append(
+                '<div class="card"><h2>4. Final Polished News Article</h2>'
+                f'<p class="meta"><strong>Status:</strong> {escape(art.status)} | '
+                f"<strong>Gate:</strong> {escape(gate.decision)} | "
+                f"<strong>Polish revisions:</strong> {package.editorial.revisions}</p>"
+                f"<h3>{escape(art.headline)}</h3>"
+            )
+            for s in art.sentences:
+                parts.append(f"<p>{escape(s.text)}</p>")
+            if art.unknowns:
+                parts.append("<h4>Disclosures &amp; Unknowns</h4><ul>")
+                for u in art.unknowns:
+                    parts.append(f"<li>{escape(u)}</li>")
+                parts.append("</ul>")
+
+            parts.append(
+                "<h2>5. Pitch to Publishers / News Portals</h2>"
+                '<form method="post" action="/studio/pitch">'
+                f'<input type="hidden" name="token" value="{token}">'
+            )
+            for pid, prof in catalog.items():
+                parts.append(
+                    f'<p><label><input type="checkbox" name="publisher_ids" value="{escape(pid)}"> '
+                    f"{escape(prof.name)} — {escape(prof.desk)} ({escape(prof.submission_email or prof.portal_url or '')})</label></p>"
+                )
+            parts.append(
+                '<p><label>Custom publisher / portal name (optional)<br><input type="text" name="custom_name" placeholder="e.g. Global News Desk"></label></p>'
+                '<p><label>Custom contact email (optional)<br><input type="text" name="custom_email" placeholder="editor@portal.example"></label></p>'
+                '<p><label>Custom portal URL (optional)<br><input type="url" name="custom_portal" placeholder="https://portal.example/submit"></label></p>'
+                '<p><label>Editor note<br><input type="text" name="editor_note" placeholder="Why this fits your desk"></label></p>'
+                "<p><button>Pitch to Selected Publishers</button></p></form></div>"
+            )
+
+        if pitches:
+            parts.append('<div class="card"><h2>6. Generated Publisher Pitches</h2>')
+            for out_item in pitches:
+                p = out_item.pitch
+                parts.append(
+                    '<div class="card">'
+                    f"<h3>{escape(p.publisher_name)} ({escape(p.desk)})</h3>"
+                    f'<p class="meta"><strong>Status:</strong> {escape(out_item.status)} | '
+                    f"<strong>Subject:</strong> {escape(p.subject_line)} | "
+                    f"<strong>Words:</strong> {p.word_count}</p>"
+                    f"<p><strong>Hook:</strong> {escape(p.hook)}</p>"
+                    f"<pre>{escape(p.pitch_body)}</pre>"
+                    f'<p class="meta">Saved packet: {escape(out_item.packet_path or "in-memory")}</p>'
+                    "</div>"
+                )
+            parts.append("</div>")
+
+        return (
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f"<title>Meridian Topic News Studio</title>{_BASE_STYLE}</head>"
+            f"<body>{''.join(parts)}</body></html>"
+        )
+
+
 class App:
-    def __init__(self, base_argv: Sequence[str], folder: Path, runner: Runner) -> None:
+    def __init__(
+        self,
+        base_argv: Sequence[str],
+        folder: Path,
+        runner: Runner,
+        *,
+        studio: TopicStudio | None = None,
+    ) -> None:
         self.base_argv = list(base_argv)
         self.folder = folder
         self.runner = runner
+        self.studio = studio or TopicStudio(folder)
         self.token = secrets.token_urlsafe(24)  # only our own page may start a check
         self.job: Job | None = None
         self.thread: threading.Thread | None = None
@@ -109,7 +531,10 @@ class App:
     def page(self, problem: str | None = None) -> str:
         job = self.job
         running = job is not None and not job.done
-        body = ["<h1>Check an article</h1>"]
+        body = [
+            '<nav><a href="/"><strong>Article Fact-Check</strong></a> <a href="/studio">Topic News Studio</a></nav>',
+            "<h1>Check an article</h1>",
+        ]
         if problem:
             body.append(f'<p class="bad">{escape(problem)}</p>')
         if not running:
@@ -134,11 +559,7 @@ class App:
         return (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width, initial-scale=1">{refresh}'
-            "<title>Claim check</title><style>:root{color-scheme:light dark}"
-            "body{margin:0 auto;max-width:46rem;padding:1.5rem;font:16px/1.55 system-ui,sans-serif}"
-            "input[type=url],textarea{width:100%;box-sizing:border-box;font:inherit;padding:.4rem}"
-            "button{font:inherit;padding:.4rem 1.2rem}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem}"
-            f".bad{{color:#c62828}}</style></head><body>{''.join(body)}</body></html>"
+            f"<title>Claim check</title>{_BASE_STYLE}</head><body>{''.join(body)}</body></html>"
         )
 
 
@@ -183,51 +604,99 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
             self.wfile.write(data)
             self.wfile.flush()
 
+        def _redirect(self, location: str) -> None:
+            self.send_response(303)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self) -> None:
             path = urlsplit(self.path).path
             if not self._local():
                 self._send(403, "Forbidden", close=True)
             elif path == "/":
                 self._send(200, app.page())
+            elif path == "/studio":
+                self._send(200, app.studio.page(app.token))
             elif path == "/report" and app.job and app.job.report:
                 self._send(200, app.job.report.read_text(encoding="utf-8"))
             else:
                 self._send(404, "Not found")
 
         def do_POST(self) -> None:
+            path = urlsplit(self.path).path
+            allowed_posts = (
+                "/check",
+                "/studio/discover",
+                "/studio/summarize",
+                "/studio/generate",
+                "/studio/pitch",
+            )
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 length = -1
-            if not self._local() or urlsplit(self.path).path != "/check":
+            if not self._local() or path not in allowed_posts:
                 self._drain(length)
                 self._send(403, "Forbidden", close=True)
                 return
             if not 0 < length <= MAX_BODY_BYTES:
                 self._drain(length)
-                self._send(
-                    413,
-                    app.page("The text is too long (or the form was empty)."),
-                    close=True,
+                body = (
+                    app.studio.page(app.token, "The request was empty or too large.")
+                    if path.startswith("/studio")
+                    else app.page("The text is too long (or the form was empty).")
                 )
+                self._send(413, body, close=True)
                 return
             form = parse_qs(self.rfile.read(length).decode("utf-8", errors="replace"))
             value = {key: values[0] for key, values in form.items()}
             if not secrets.compare_digest(value.get("token", ""), app.token):
                 self._send(403, "Forbidden")
                 return
-            try:
-                claims = int(value.get("max_claims", "3"))
-            except ValueError:
-                claims = 0
-            problem = app.start(value.get("url", ""), value.get("text", ""), claims)
-            if problem:
-                self._send(400, app.page(problem))
+
+            if path == "/check":
+                try:
+                    claims = int(value.get("max_claims", "3"))
+                except ValueError:
+                    claims = 0
+                problem = app.start(value.get("url", ""), value.get("text", ""), claims)
+                if problem:
+                    self._send(400, app.page(problem))
+                    return
+                self._redirect("/")
                 return
-            self.send_response(303)
-            self.send_header("Location", "/")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+
+            try:
+                if path == "/studio/discover":
+                    try:
+                        max_pages = int(value.get("max_pages", "4"))
+                    except ValueError:
+                        max_pages = 0
+                    problem = app.studio.discover(value.get("topic", ""), max_pages)
+                elif path == "/studio/summarize":
+                    problem = app.studio.summarize(value.get("article_id", ""))
+                elif path == "/studio/generate":
+                    problem = app.studio.generate(
+                        form.get("selected", []),
+                        value.get("genre", "news"),
+                        value.get("angle", ""),
+                    )
+                else:
+                    problem = app.studio.pitch(
+                        form.get("publisher_ids", []),
+                        value.get("editor_note", ""),
+                        value.get("custom_name", ""),
+                        value.get("custom_email", ""),
+                        value.get("custom_portal", ""),
+                    )
+            except Exception as exc:
+                problem = f"Studio action failed: {type(exc).__name__}: {exc}"
+
+            if problem:
+                self._send(400, app.studio.page(app.token, problem))
+                return
+            self._redirect("/studio")
 
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
@@ -239,8 +708,10 @@ def _run_analysis(argv: Sequence[str], out: TextIO) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="web", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--port", type=int, default=8000)
-    p.add_argument("--reports", default="data/reports", help="where reports are saved")
+    p.add_argument("--reports", default="data/reports", help="where reports and pitches are saved")
     p.add_argument("--config", default="config/models.yaml")
+    p.add_argument("--tools-config", default="config/tools.yaml")
+    p.add_argument("--publishers", default="config/publishers.yaml")
     p.add_argument("--provider", choices=["searxng", "tavily", "fixture"])
     p.add_argument("--tavily-topic", choices=["general", "news"])
     p.add_argument("--cache", help="folder that saves searches and pages and reuses them")
@@ -253,13 +724,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     ):
         if value:
             base.append(f"--{flag}={value}")
-    app = App(base, Path(args.reports), _run_analysis)
+    folder = Path(args.reports)
+    studio = TopicStudio(
+        folder,
+        config_path=args.config,
+        tools_config=args.tools_config,
+        publishers_path=args.publishers,
+        provider=args.provider,
+        tavily_topic=args.tavily_topic,
+        cache_dir=args.cache,
+    )
+    app = App(base, folder, _run_analysis, studio=studio)
     try:
         server = make_server(app, args.port)
     except OSError as exc:
         print(f"Cannot use port {args.port}: {exc}. Try --port 8001.", file=sys.stderr)
         return 2
-    print(f"Open http://127.0.0.1:{args.port}  (Ctrl+C to stop)")
+    print(f"Open http://127.0.0.1:{args.port}  (Studio: http://127.0.0.1:{args.port}/studio)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -1,0 +1,27 @@
+---
+id: pitch_news
+version: 1
+model_role: pitch_news
+output_schema: RawPitch
+system_vars: [publisher_name, desk, tone, max_words]
+changelog: "v1: tailored editorial pitch prompt for news portals and publishers"
+---
+Write a tailored editorial pitch for {{ publisher_name }} ({{ desk }}).
+Target tone: {{ tone }}. Keep pitch_body under {{ max_words }} words.
+
+Rules:
+1. Ground every factual assertion in the verified article headline and sentences below. Do NOT invent new facts, quotes, or URLs.
+2. Never include raw URLs inside pitch_body unless listed in the article sources.
+3. Output JSON matching:
+   - "subject_line": concise editorial email subject (<= 140 chars).
+   - "hook": 1-2 sentence opening hook tailored to {{ desk }}.
+   - "why_now": 1 sentence explaining timeliness and reader relevance.
+   - "pitch_body": complete pitch letter under {{ max_words }} words.
+   - "key_facts": 2 to 5 short verified bullet points from the article.
+===USER===
+Article headline (data): {{ headline }}
+Genre: {{ genre }}. Article status: {{ status }}.
+Verified article points:
+{% for line in sentences %}- {{ line }}
+{% endfor %}
+{% if editor_note %}Author angle / editor note: {{ editor_note }}{% endif %}

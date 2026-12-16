@@ -29,6 +29,14 @@ REPLIES: dict[str, dict[str, Any]] = {
     "RawGeneratedArticle": {"headline": "Headline", "sentences": [], "unknowns": []},
     "RawNeutralityReply": {"issues": []},
     "RawBorderlineReply": {"verdict": "supported", "differences": []},
+    "RawArticleSummary": {"summary": "Summary.", "key_points": []},
+    "RawPitch": {
+        "subject_line": "Pitch",
+        "hook": "Hook.",
+        "why_now": "Timely.",
+        "pitch_body": "Body.",
+        "key_facts": [],
+    },
 }
 
 

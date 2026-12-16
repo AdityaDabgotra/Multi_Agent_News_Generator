@@ -114,6 +114,7 @@ QUARANTINED_AGENT_DIRS = (
     "a04_reader",
     "a05_evidence_analyst",
     "a06_provenance",
+    "a17_summarizer",
 )
 
 
@@ -133,12 +134,14 @@ def test_every_agent_that_reads_page_text_is_declared_quarantined() -> None:
     from meridian.agents.a04_reader import PassageReaderAgent
     from meridian.agents.a05_evidence_analyst import EvidenceAnalystAgent
     from meridian.agents.a06_provenance import ProvenanceAnalystAgent
+    from meridian.agents.a17_summarizer import NewsSummarizerAgent
 
     for agent in (
         ClaimExtractorAgent,
         PassageReaderAgent,
         EvidenceAnalystAgent,
         ProvenanceAnalystAgent,
+        NewsSummarizerAgent,
     ):
         assert agent.quarantined is True
 

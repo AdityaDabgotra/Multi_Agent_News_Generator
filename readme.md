@@ -80,13 +80,19 @@ python -m meridian.cli.analyze_article --article story.txt --max-claims 2 --prov
 
 Add `--report data/report.html` for a readable page of the results. Needs Ollama (or a hosted `--config`), and `TAVILY_API_KEY` unless `--list-only`. One verdict per claim, none for the whole article. `--challenge auto|always|off` controls the search for counter-evidence (default: only when a claim would be upheld). Labels are uncalibrated drafts.
 
-## Web page (demo)
+## Topic-to-News Workflow & Web Studio
+
+Scan the web for existing news on a topic (with full article text, author, and publish date), generate article summaries (`A17`), select sources to draft and polish an evidence-cited news article (`A03` + lineage + `A12`–`A15`), and pitch it to target publishers or news portals (`A18`):
 
 ```powershell
+# CLI (discover -> summarize -> select -> polish -> pitch)
+python -m meridian.cli.topic_news --topic "central bank rate decision" --provider tavily --tavily-topic news --summarize --select 1,2 --pitch meridian_wire,tech_pulse
+
+# Local Web Studio (/ for article verification, /studio for Topic News Studio)
 python -m meridian.cli.web --config config/models.gemini.yaml --provider tavily --tavily-topic news --cache data/webcache
 ```
 
-Open http://127.0.0.1:8000, paste a link or the text, and read the report. One user, one check at a time, this computer only.
+Open http://127.0.0.1:8000 for article fact-checking, or http://127.0.0.1:8000/studio for the interactive Topic News Studio. One user, this computer only.
 
 ## Use a hosted model (optional)
 

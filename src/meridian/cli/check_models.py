@@ -30,6 +30,8 @@ from meridian.agents.a10_verdict.schemas import RawVerdictJustification
 from meridian.agents.a12_writer.schemas import RawGeneratedArticle
 from meridian.agents.a13_neutrality.schemas import RawNeutralityReply
 from meridian.agents.a14_citation_verifier.schemas import RawBorderlineReply
+from meridian.agents.a17_summarizer.schemas import RawArticleSummary
+from meridian.agents.a18_pitcher.schemas import RawPitch
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock
 from meridian.core.errors import ConfigError, MeridianError
 from meridian.models import Message, build_router, load_models_config
@@ -58,6 +60,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
     "write_news": RawGeneratedArticle,
     "neutrality_audit": RawNeutralityReply,
     "citation_borderline": RawBorderlineReply,
+    "summarize_article": RawArticleSummary,
+    "pitch_news": RawPitch,
 }
 
 

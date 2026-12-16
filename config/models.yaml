@@ -58,6 +58,10 @@ roles:
     - {provider: local, model: "qwen3:4b", family: qwen}
   citation_borderline:
     - {provider: local, model: "qwen3:4b", family: qwen}
+  summarize_article:
+    - {provider: local, model: "qwen3:4b", family: qwen}
+  pitch_news:
+    - {provider: local, model: "qwen3:4b", family: qwen}
 
 router:
   max_repairs: 2

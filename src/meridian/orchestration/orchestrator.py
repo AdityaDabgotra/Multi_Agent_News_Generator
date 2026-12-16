@@ -64,6 +64,8 @@ from meridian.agents.a10_verdict import (
 from meridian.agents.a12_writer import PROMPTS_DIR as WRITER_PROMPTS
 from meridian.agents.a13_neutrality import PROMPTS_DIR as NEUTRALITY_PROMPTS
 from meridian.agents.a14_citation_verifier import PROMPTS_DIR as CITATION_PROMPTS
+from meridian.agents.a17_summarizer import PROMPTS_DIR as SUMMARIZER_PROMPTS
+from meridian.agents.a18_pitcher import PROMPTS_DIR as PITCH_PROMPTS
 from meridian.core import (
     PROFILES,
     BudgetError,
@@ -127,6 +129,8 @@ def default_prompt_registry() -> PromptRegistry:
         WRITER_PROMPTS,
         NEUTRALITY_PROMPTS,
         CITATION_PROMPTS,
+        SUMMARIZER_PROMPTS,
+        PITCH_PROMPTS,
     )
 
 

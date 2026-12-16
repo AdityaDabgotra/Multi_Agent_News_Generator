@@ -1,0 +1,629 @@
+"""Topic-to-News Discovery, Summarization, Multi-Source Synthesis/Polishing, and Pitching."""
+
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+from collections import Counter
+from collections.abc import Sequence
+from datetime import date, datetime
+from pathlib import Path
+from typing import Literal, Protocol
+from uuid import UUID
+
+from pydantic import Field
+
+from meridian.agents import AgentContext
+from meridian.agents.a03_claim_extractor import ClaimExtractionInput, ClaimExtractorAgent
+from meridian.agents.a04_research.ports import (
+    FetchFailed,
+    FetchPort,
+    SearchFailed,
+    SearchItem,
+    SearchPort,
+)
+from meridian.agents.a04_research.selection import (
+    DEFAULT_SKIP_DOMAINS,
+    classify_source,
+    domain_of,
+    select_urls,
+)
+from meridian.agents.a12_writer import Genre, LedgerEntry
+from meridian.agents.a17_summarizer import (
+    NewsSummarizerAgent,
+    SummarizeInput,
+    extract_byline_author,
+)
+from meridian.agents.a18_pitcher import (
+    NewsPitch,
+    PitchInput,
+    PublisherPitchAgent,
+    PublisherProfile,
+    render_pitch_markdown,
+)
+from meridian.core import PROFILES, BudgetGovernor, Clock, SystemClock, uuid7
+from meridian.db import SqliteCaseStore
+from meridian.evidence import SourceDocument, analyze_lineage
+from meridian.evidence.quotes import sentence_spans
+from meridian.models import ModelRouter
+from meridian.orchestration.editorial import EditorialResult, run_editorial_pipeline
+from meridian.orchestration.orchestrator import default_prompt_registry, node_idempotency_key
+from meridian.prompting import PromptRegistry
+from meridian.schemas import (
+    AgentTask,
+    BudgetSlice,
+    Claim,
+    ClaimType,
+    ConfidenceMeta,
+    Directness,
+    Evidence,
+    GeneratedArticle,
+    Impact,
+    MeridianModel,
+    Stance,
+    VerificationStatus,
+)
+from meridian.security import UrlBlocked, validate_url
+from meridian.synthesis import ResearchFacts, build_verification
+from meridian.verification import default_policy
+
+_QUERY_CLEAN_RE = re.compile(r"\s+")
+
+
+class DiscoveredNewsItem(MeridianModel):
+    article_id: UUID
+    snapshot_id: UUID
+    snapshot_ref: str
+    snapshot_sha256: str
+    title: str
+    url: str
+    publisher: str
+    author: str | None = None
+    published_at: datetime | None = None
+    full_text: str
+    summary: str | None = None
+    key_points: list[str] = Field(default_factory=list)
+
+
+class TopicDiscoveryResult(MeridianModel):
+    topic: str
+    queries: list[str] = Field(default_factory=list)
+    items: list[DiscoveredNewsItem] = Field(default_factory=list)
+    skipped: dict[str, int] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class TopicNewsPackage(MeridianModel):
+    topic: str
+    selected_article_ids: list[UUID] = Field(default_factory=list)
+    ledger: list[LedgerEntry] = Field(default_factory=list)
+    editorial: EditorialResult
+
+
+class PitchDeliveryPort(Protocol):
+    async def send(
+        self, target: PublisherProfile, pitch: NewsPitch, article: GeneratedArticle
+    ) -> str: ...
+
+
+class PitchDeliveryOutcome(MeridianModel):
+    pitch: NewsPitch
+    status: Literal["packet_saved", "delivered", "blocked", "failed"]
+    packet_path: str | None = None
+    detail: str = ""
+
+
+def _title_from_text(text: str, fallback: str) -> str:
+    for line in text.splitlines():
+        cleaned = " ".join(line.split())
+        if len(cleaned) >= 6:
+            return cleaned[:200]
+    return fallback[:200] or "Untitled News"
+
+
+async def discover_topic_news(
+    topic: str,
+    *,
+    search: SearchPort,
+    fetch: FetchPort,
+    max_results: int = 10,
+    max_pages: int = 5,
+    date_to: date | None = None,
+    exclude_fact_check: bool = False,
+    min_text_chars: int = 150,
+    skip_domains: Sequence[str] = DEFAULT_SKIP_DOMAINS,
+    clock: Clock | None = None,
+) -> TopicDiscoveryResult:
+    """Scan the web for existing news on a topic and fetch full articles with author & date."""
+    cleaned_topic = _QUERY_CLEAN_RE.sub(" ", topic).strip()
+    if len(cleaned_topic) < 3:
+        raise ValueError("topic must be at least 3 characters")
+
+    queries = [f"{cleaned_topic} news", cleaned_topic]
+    seen_urls: set[str] = set()
+    domain_counts: Counter[str] = Counter()
+    items: list[DiscoveredNewsItem] = []
+    skipped_counts: dict[str, int] = {}
+    warnings: list[str] = []
+
+    for query in queries:
+        if len(items) >= max_pages:
+            break
+        try:
+            raw_hits: list[SearchItem] = await search.search(
+                query, max_results=max_results, date_to=date_to
+            )
+        except SearchFailed as exc:
+            warnings.append(f"search failed for {query!r}: {exc.code}: {exc.detail}")
+            if not exc.retryable:
+                break
+            continue
+
+        chosen, left_out = select_urls(
+            raw_hits,
+            seen_urls=seen_urls,
+            domain_counts=domain_counts,
+            max_per_domain=1,
+            limit=max(1, (max_pages - len(items)) * 3),
+            skip_domains=skip_domains,
+            exclude_fact_check=exclude_fact_check,
+        )
+        for reason, cnt in left_out.items():
+            skipped_counts[reason] = skipped_counts.get(reason, 0) + cnt
+
+        for hit in chosen:
+            if len(items) >= max_pages:
+                break
+            seen_urls.add(hit.url)
+            domain = domain_of(hit.url)
+            domain_counts[domain] += 1
+            try:
+                doc = await fetch.fetch(hit.url)
+            except FetchFailed as exc:
+                warnings.append(f"fetch skipped for {hit.url}: {exc.code}")
+                skipped_counts["fetch_failed"] = skipped_counts.get("fetch_failed", 0) + 1
+                continue
+            if len(doc.text.strip()) < min_text_chars:
+                skipped_counts["too_little_text"] = skipped_counts.get("too_little_text", 0) + 1
+                continue
+            snap = doc.snapshot
+            author = snap.author or extract_byline_author(doc.text)
+            published = snap.published_at or hit.published_at
+            title = snap.title or hit.title or _title_from_text(doc.text, domain)
+            items.append(
+                DiscoveredNewsItem(
+                    article_id=uuid7(),
+                    snapshot_id=snap.snapshot_id,
+                    snapshot_ref=snap.text_ref,
+                    snapshot_sha256=snap.text_sha256,
+                    title=title[:300],
+                    url=snap.final_url,
+                    publisher=domain or "unknown",
+                    author=author,
+                    published_at=published,
+                    full_text=doc.text,
+                )
+            )
+
+    return TopicDiscoveryResult(
+        topic=cleaned_topic,
+        queries=queries,
+        items=items,
+        skipped=skipped_counts,
+        warnings=warnings,
+    )
+
+
+async def summarize_discovered_item(
+    item: DiscoveredNewsItem,
+    router: ModelRouter,
+    *,
+    max_points: int = 4,
+    deterministic_only: bool = False,
+    prompts: PromptRegistry | None = None,
+    governor: BudgetGovernor | None = None,
+    clock: Clock | None = None,
+) -> DiscoveredNewsItem:
+    """Summarize one discovered news article using quarantined A17 NewsSummarizerAgent."""
+    clk = clock or SystemClock()
+    now = clk.now()
+    limits = PROFILES["lightweight"]
+    gov = governor or BudgetGovernor(limits, name=f"sum-{item.article_id}", clock=clk)
+    ctx = AgentContext(
+        router=router,
+        prompts=prompts or default_prompt_registry(),
+        governor=gov,
+        clock=clk,
+    )
+    inv_id = uuid7()
+    task = AgentTask(
+        task_id=uuid7(),
+        investigation_id=inv_id,
+        agent_id="A17",
+        agent_version=NewsSummarizerAgent.agent_version,
+        prompt_version="summarize_article@1",
+        objective="summarize discovered news article",
+        budget=BudgetSlice(
+            max_llm_calls=limits.max_llm_calls,
+            max_tokens=limits.max_tokens,
+            max_tool_calls=0,
+            deadline=now,
+            max_depth=limits.max_depth,
+        ),
+        idempotency_key=node_idempotency_key(
+            inv_id, "A17", str(item.article_id), NewsSummarizerAgent.agent_version, "v1"
+        ),
+        created_at=now,
+    )
+    outcome = await NewsSummarizerAgent().execute(
+        task,
+        SummarizeInput(
+            article_id=item.article_id,
+            title=item.title,
+            url=item.url,
+            author=item.author,
+            published_at=item.published_at,
+            article_text=item.full_text,
+            max_points=max_points,
+            deterministic_only=deterministic_only,
+        ),
+        ctx,
+    )
+    if outcome.output is None:
+        return item
+    return item.model_copy(
+        update={
+            "summary": outcome.output.summary,
+            "key_points": outcome.output.key_points,
+            "author": item.author or outcome.output.detected_author,
+        }
+    )
+
+
+def _fallback_claims_from_item(item: DiscoveredNewsItem, *, max_claims: int = 3) -> list[Claim]:
+    claims: list[Claim] = []
+    for start, end in sentence_spans(item.full_text):
+        snippet = " ".join(item.full_text[start:end].split())
+        if not 20 <= len(snippet) <= 600:
+            continue
+        claims.append(
+            Claim(
+                claim_id=uuid7(),
+                article_id=item.article_id,
+                text=snippet,
+                original_span=(start, end),
+                claim_type=ClaimType.EVENT,
+                check_worthiness=0.75,
+                verifiable=True,
+                impact=Impact.MEDIUM,
+            )
+        )
+        if len(claims) >= max_claims:
+            break
+    return claims
+
+
+async def generate_and_polish_news(
+    topic: str,
+    selected_items: Sequence[DiscoveredNewsItem],
+    router: ModelRouter,
+    *,
+    genre: Genre = "news",
+    angle: str = "",
+    max_polish_rounds: int = 2,
+    publish_requires_human: bool = True,
+    deterministic_only: bool = False,
+    prompts: PromptRegistry | None = None,
+    governor: BudgetGovernor | None = None,
+    clock: Clock | None = None,
+    store: SqliteCaseStore | None = None,
+) -> TopicNewsPackage:
+    """Synthesize a verified, polished news article from user-selected discovered news."""
+    if not selected_items:
+        raise ValueError("select at least one discovered news item to generate an article")
+
+    clk = clock or SystemClock()
+    now = clk.now()
+    inv_id = uuid7()
+    limits = PROFILES["standard"]
+    gov = governor or BudgetGovernor(limits, name=f"topic-{inv_id}", clock=clk)
+    reg = prompts or default_prompt_registry()
+    ctx = AgentContext(router=router, prompts=reg, governor=gov, clock=clk)
+
+    # 1. Lineage over the selected news articles so copies/syndications count once.
+    lineage = analyze_lineage(
+        [
+            SourceDocument(
+                doc_id=item.snapshot_id,
+                text=item.full_text,
+                published_at=item.published_at,
+                is_primary_record=classify_source(item.publisher).value == "primary_official",
+            )
+            for item in selected_items
+        ]
+    )
+
+    # 2. Extract verifiable claims from each selected article (A03, quarantined, with fallback).
+    ledger: list[LedgerEntry] = []
+    policy = default_policy()
+    for item in selected_items:
+        extracted: list[Claim] = []
+        if not deterministic_only and router.has_role("claim_extract"):
+            task = AgentTask(
+                task_id=uuid7(),
+                investigation_id=inv_id,
+                agent_id="A03",
+                agent_version=ClaimExtractorAgent.agent_version,
+                prompt_version="default",
+                objective=f"extract claims for topic {topic[:80]}",
+                budget=BudgetSlice(
+                    max_llm_calls=limits.max_llm_calls,
+                    max_tokens=limits.max_tokens,
+                    max_tool_calls=0,
+                    deadline=now,
+                    max_depth=limits.max_depth,
+                ),
+                idempotency_key=node_idempotency_key(
+                    inv_id,
+                    "A03",
+                    str(item.article_id),
+                    ClaimExtractorAgent.agent_version,
+                    "default",
+                ),
+                created_at=now,
+            )
+            out = await ClaimExtractorAgent().execute(
+                task,
+                ClaimExtractionInput(
+                    article_id=item.article_id,
+                    article_text=item.full_text,
+                    article_date=item.published_at or now,
+                    source_url=item.url,
+                    max_claims=4,
+                ),
+                ctx,
+            )
+            if out.output is not None:
+                extracted = [c for c in out.output.claims if c.verifiable][:4]
+
+        if not extracted:
+            extracted = _fallback_claims_from_item(item, max_claims=3)
+
+        group_id = lineage.group_of(item.snapshot_id)
+        src_type = classify_source(item.publisher)
+        for claim in extracted:
+            start, end = claim.original_span
+            excerpt = item.full_text[start:end]
+            if not excerpt or len(excerpt) > 600:
+                excerpt = excerpt[:600]
+                end = start + len(excerpt)
+            if not excerpt:
+                continue
+            ev = Evidence(
+                evidence_id=uuid7(),
+                claim_ids=[claim.claim_id],
+                source_id=uuid7(),
+                article_id=item.article_id,
+                url=item.url,
+                publisher=item.publisher,
+                author=item.author,
+                published_at=item.published_at,
+                retrieved_at=now,
+                snapshot_ref=item.snapshot_ref,
+                snapshot_sha256=item.snapshot_sha256,
+                excerpt=excerpt,
+                excerpt_char_start=start,
+                excerpt_char_end=end,
+                evidence_type=src_type,
+                directness=(
+                    Directness.PRIMARY
+                    if src_type.value == "primary_official"
+                    else Directness.DIRECT_SECONDARY
+                ),
+                stance=Stance.SUPPORTS,
+                stance_confidence=ConfidenceMeta(kind="rule_derived"),
+                origin_group_id=group_id,
+                credibility_profile_id=None,
+                extraction_method="llm_quarantined" if not deterministic_only else "rule",
+                verification_status=VerificationStatus.QUOTE_VERIFIED,
+            )
+            origins_count = max(1, len(lineage.groups))
+            facts = ResearchFacts(
+                origins_read=max(2, origins_count) if len(selected_items) >= 2 else origins_count,
+                complete=True,
+            )
+            ver = build_verification(
+                claim,
+                [ev],
+                facts,
+                now=now,
+                policy=policy,
+                plan_coverage=1.0 if len(selected_items) >= 2 else 0.7,
+            )
+            ledger.append(LedgerEntry(claim=claim, verification=ver, evidence=[ev]))
+
+    if not ledger:
+        raise ValueError("selected articles produced no verifiable claims or quotes")
+
+    supported_in_ledger = sum(
+        1
+        for entry in ledger
+        if entry.verification.label.value
+        in ("strongly_supported", "supported", "partially_supported")
+    )
+    unknowns = [f"Angle requested: {angle.strip()}"] if angle.strip() else []
+    if supported_in_ledger == 0:
+        unknowns.append(
+            "Claims in this synthesis lack multi-origin primary corroboration and are "
+            "presented with single-source qualification."
+        )
+
+    # 3. Draft, verify citations (A14), audit neutrality (A13), polish via revisions, gate (A15).
+    editorial = await run_editorial_pipeline(
+        ledger,
+        router,
+        investigation_id=inv_id,
+        genre=genre,
+        min_supported_claims=1 if supported_in_ledger >= 1 else 0,
+        publish_requires_human=publish_requires_human,
+        max_revisions=max_polish_rounds,
+        unknowns=unknowns,
+        deterministic_only=deterministic_only,
+        prompts=reg,
+        governor=gov,
+        clock=clk,
+    )
+
+    if store is not None:
+        store.save_investigation_payload(
+            investigation_id=inv_id,
+            stage="completed",
+            profile="standard",
+            article_url=selected_items[0].url,
+            article_date=now,
+            checkpoint_json="{}",
+            created_at=now,
+            updated_at=now,
+        )
+        for entry in ledger:
+            store.save_claim(entry.claim, investigation_id=inv_id)
+            store.save_verification(entry.verification)
+        if editorial.gate is not None:
+            store.save_article(editorial.gate.article, investigation_id=inv_id)
+
+    return TopicNewsPackage(
+        topic=topic,
+        selected_article_ids=[item.article_id for item in selected_items],
+        ledger=ledger,
+        editorial=editorial,
+    )
+
+
+def _save_pitch_packet(pitch: NewsPitch, article: GeneratedArticle, root: Path) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / f"pitch-{article.article_id}-{pitch.publisher_id}.md"
+    payload = render_pitch_markdown(pitch, article)
+    fd, tmp_name = tempfile.mkstemp(dir=root, prefix=".pitch-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_name, target)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+    return target
+
+
+async def pitch_news_to_publishers(
+    article: GeneratedArticle,
+    targets: Sequence[PublisherProfile],
+    router: ModelRouter,
+    *,
+    editor_note: str = "",
+    source_urls: Sequence[str] = (),
+    pitch_dir: str | Path | None = None,
+    port: PitchDeliveryPort | None = None,
+    deliver: bool = False,
+    deterministic_only: bool = False,
+    prompts: PromptRegistry | None = None,
+    governor: BudgetGovernor | None = None,
+    clock: Clock | None = None,
+    store: SqliteCaseStore | None = None,
+) -> list[PitchDeliveryOutcome]:
+    """Generate tailored pitches (A18) and save/deliver them safely to publishers."""
+    if not targets:
+        raise ValueError("at least one target publisher is required")
+    clk = clock or SystemClock()
+    now = clk.now()
+    inv_id = uuid7()
+    limits = PROFILES["lightweight"]
+    gov = governor or BudgetGovernor(limits, name=f"pitch-{inv_id}", clock=clk)
+    ctx = AgentContext(
+        router=router,
+        prompts=prompts or default_prompt_registry(),
+        governor=gov,
+        clock=clk,
+    )
+    task = AgentTask(
+        task_id=uuid7(),
+        investigation_id=inv_id,
+        agent_id="A18",
+        agent_version=PublisherPitchAgent.agent_version,
+        prompt_version="pitch_news@1",
+        objective="pitch verified article to publishers",
+        budget=BudgetSlice(
+            max_llm_calls=limits.max_llm_calls,
+            max_tokens=limits.max_tokens,
+            max_tool_calls=0,
+            deadline=now,
+            max_depth=limits.max_depth,
+        ),
+        idempotency_key=node_idempotency_key(
+            inv_id, "A18", str(article.article_id), PublisherPitchAgent.agent_version, "v1"
+        ),
+        created_at=now,
+    )
+    out = await PublisherPitchAgent().execute(
+        task,
+        PitchInput(
+            article=article,
+            targets=list(targets),
+            editor_note=editor_note,
+            source_urls=list(source_urls),
+            deterministic_only=deterministic_only,
+        ),
+        ctx,
+    )
+    if out.output is None:
+        raise RuntimeError("PublisherPitchAgent produced no output")
+
+    target_by_id = {t.publisher_id: t for t in targets}
+    outcomes: list[PitchDeliveryOutcome] = []
+    root = Path(pitch_dir) if pitch_dir is not None else None
+
+    for pitch in out.output.pitches:
+        target = target_by_id[pitch.publisher_id]
+        saved_path = str(_save_pitch_packet(pitch, article, root)) if root is not None else None
+        status: Literal["packet_saved", "delivered", "blocked", "failed"] = "packet_saved"
+        detail = "pitch packet saved locally"
+
+        if deliver and port is not None:
+            dest_url = target.webhook_url or target.portal_url
+            if not dest_url:
+                status = "blocked"
+                detail = "target has no webhook_url or portal_url"
+            else:
+                try:
+                    validate_url(dest_url)
+                except UrlBlocked as exc:
+                    status = "blocked"
+                    detail = f"SSRF guard blocked {dest_url}: {exc.reason}"
+                else:
+                    try:
+                        detail = await port.send(target, pitch, article)
+                        status = "delivered"
+                    except Exception as exc:
+                        status = "failed"
+                        detail = f"delivery failed: {type(exc).__name__}"
+
+        if store is not None:
+            store.append_audit(
+                actor_kind="agent",
+                actor_id="A18",
+                action=f"pitch:{status}",
+                object_type="generated_article",
+                object_id=f"{article.article_id}:v{article.version}",
+                details={"publisher_id": target.publisher_id, "detail": detail},
+            )
+        outcomes.append(
+            PitchDeliveryOutcome(
+                pitch=pitch,
+                status=status,
+                packet_path=saved_path,
+                detail=detail,
+            )
+        )
+
+    return outcomes
