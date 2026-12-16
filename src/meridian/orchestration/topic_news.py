@@ -16,6 +16,7 @@ from pydantic import Field
 
 from meridian.agents import AgentContext
 from meridian.agents.a03_claim_extractor import ClaimExtractionInput, ClaimExtractorAgent
+from meridian.agents.a04_reader.agent import relevance
 from meridian.agents.a04_research.ports import (
     FetchFailed,
     FetchPort,
@@ -28,6 +29,11 @@ from meridian.agents.a04_research.selection import (
     classify_source,
     domain_of,
     select_urls,
+)
+from meridian.agents.a05_evidence_analyst import (
+    EvidenceAnalysisInput,
+    EvidenceAnalystAgent,
+    PassageRef,
 )
 from meridian.agents.a12_writer import Genre, LedgerEntry
 from meridian.agents.a17_summarizer import (
@@ -42,7 +48,14 @@ from meridian.agents.a18_pitcher import (
     PublisherProfile,
     render_pitch_markdown,
 )
-from meridian.core import PROFILES, BudgetGovernor, Clock, SystemClock, uuid7
+from meridian.core import (
+    PROFILES,
+    BudgetGovernor,
+    BudgetLimits,
+    Clock,
+    SystemClock,
+    uuid7,
+)
 from meridian.db import SqliteCaseStore
 from meridian.evidence import SourceDocument, analyze_lineage
 from meridian.evidence.quotes import sentence_spans
@@ -61,6 +74,7 @@ from meridian.schemas import (
     GeneratedArticle,
     Impact,
     MeridianModel,
+    Snapshot,
     Stance,
     VerificationStatus,
 )
@@ -69,6 +83,10 @@ from meridian.synthesis import ResearchFacts, build_verification
 from meridian.verification import default_policy
 
 _QUERY_CLEAN_RE = re.compile(r"\s+")
+
+MIN_PASSAGE_RELEVANCE = 0.25  # share of the claim's words; a cheap pre-filter, not a judgement
+PASSAGES_PER_SOURCE = 2
+MAX_PASSAGES_PER_DRAFT = 40  # bounds model calls; claims beyond it are marked incomplete
 
 
 class DiscoveredNewsItem(MeridianModel):
@@ -83,6 +101,7 @@ class DiscoveredNewsItem(MeridianModel):
     published_at: datetime | None = None
     full_text: str
     summary: str | None = None
+    snapshot: Snapshot | None = None  # needed to check other articles' claims against this one
     key_points: list[str] = Field(default_factory=list)
 
 
@@ -99,6 +118,7 @@ class TopicNewsPackage(MeridianModel):
     selected_article_ids: list[UUID] = Field(default_factory=list)
     ledger: list[LedgerEntry] = Field(default_factory=list)
     editorial: EditorialResult
+    warnings: list[str] = Field(default_factory=list)
 
 
 class PitchDeliveryPort(Protocol):
@@ -197,6 +217,7 @@ async def discover_topic_news(
                     snapshot_id=snap.snapshot_id,
                     snapshot_ref=snap.text_ref,
                     snapshot_sha256=snap.text_sha256,
+                    snapshot=snap,
                     title=title[:300],
                     url=snap.final_url,
                     publisher=domain or "unknown",
@@ -304,6 +325,73 @@ def _fallback_claims_from_item(item: DiscoveredNewsItem, *, max_claims: int = 3)
     return claims
 
 
+def _candidate_passages(claim: Claim, text: str) -> list[PassageRef]:
+    """The sentences of ``text`` that share the most words with the claim."""
+    scored: list[tuple[float, int, int]] = []
+    for start, end in sentence_spans(text):
+        if not 20 <= end - start <= 600:
+            continue
+        score = relevance(text[start:end], claim.text)
+        if score >= MIN_PASSAGE_RELEVANCE:
+            scored.append((score, start, end))
+    scored.sort(key=lambda row: (-row[0], row[1]))
+    return [PassageRef(start=s, end=e) for _, s, e in scored[:PASSAGES_PER_SOURCE]]
+
+
+async def _judge_source(
+    claim: Claim,
+    item: DiscoveredNewsItem,
+    snapshot: Snapshot,
+    passages: list[PassageRef],
+    ctx: AgentContext,
+    *,
+    investigation_id: UUID,
+    limits: BudgetLimits,
+    now: datetime,
+) -> list[Evidence] | None:
+    """What one other article says about a claim (quarantined A05). ``None``: not checked."""
+    task = AgentTask(
+        task_id=uuid7(),
+        investigation_id=investigation_id,
+        agent_id="A05",
+        agent_version=EvidenceAnalystAgent.agent_version,
+        prompt_version="default",
+        objective="check a claim against another selected article",
+        budget=BudgetSlice(
+            max_llm_calls=limits.max_llm_calls,
+            max_tokens=limits.max_tokens,
+            max_tool_calls=0,
+            deadline=now,
+            max_depth=limits.max_depth,
+        ),
+        idempotency_key=node_idempotency_key(
+            investigation_id,
+            "A05",
+            f"{claim.claim_id}:{item.article_id}",
+            EvidenceAnalystAgent.agent_version,
+            "default",
+        ),
+        created_at=now,
+    )
+    outcome = await EvidenceAnalystAgent().execute(
+        task,
+        EvidenceAnalysisInput(
+            claim=claim,
+            snapshot=snapshot,
+            text=item.full_text,
+            passages=passages,
+            source_id=uuid7(),
+            publisher=item.publisher,
+            source_type=classify_source(item.publisher),
+            article_id=item.article_id,
+        ),
+        ctx,
+    )
+    if outcome.output is None:
+        return None
+    return list(outcome.output.evidence)
+
+
 async def generate_and_polish_news(
     topic: str,
     selected_items: Sequence[DiscoveredNewsItem],
@@ -326,7 +414,7 @@ async def generate_and_polish_news(
     clk = clock or SystemClock()
     now = clk.now()
     inv_id = uuid7()
-    limits = PROFILES["standard"]
+    limits = PROFILES["breaking"]  # several articles x claims x passages
     gov = governor or BudgetGovernor(limits, name=f"topic-{inv_id}", clock=clk)
     reg = prompts or default_prompt_registry()
     ctx = AgentContext(router=router, prompts=reg, governor=gov, clock=clk)
@@ -347,6 +435,15 @@ async def generate_and_polish_news(
     # 2. Extract verifiable claims from each selected article (A03, quarantined, with fallback).
     ledger: list[LedgerEntry] = []
     policy = default_policy()
+    warnings: list[str] = []
+    can_compare = (
+        not deterministic_only
+        and router.has_role("evidence_stance")
+        and router.has_role("evidence_context")
+    )
+    if len(selected_items) > 1 and not can_compare:
+        warnings.append("articles were not checked against each other (no evidence model)")
+    passages_used = 0
     for item in selected_items:
         extracted: list[Claim] = []
         if not deterministic_only and router.has_role("claim_extract"):
@@ -428,20 +525,49 @@ async def generate_and_polish_news(
                 extraction_method="llm_quarantined" if not deterministic_only else "rule",
                 verification_status=VerificationStatus.QUOTE_VERIFIED,
             )
-            origins_count = max(1, len(lineage.groups))
+            evidence = [ev]
+            # The claim's own article is one reporting origin. Corroboration or refutation can
+            # only come from OTHER origins: copies of the same report are never re-counted.
+            origins_read = {group_id}
+            complete = True
+            for other in selected_items:
+                other_group = lineage.group_of(other.snapshot_id)
+                if not can_compare or other_group == group_id or other.snapshot is None:
+                    continue
+                passages = _candidate_passages(claim, other.full_text)
+                if not passages:
+                    origins_read.add(other_group)
+                    continue
+                if passages_used + len(passages) > MAX_PASSAGES_PER_DRAFT:
+                    complete = False
+                    continue
+                passages_used += len(passages)
+                found = await _judge_source(
+                    claim,
+                    other,
+                    other.snapshot,
+                    passages,
+                    ctx,
+                    investigation_id=inv_id,
+                    limits=limits,
+                    now=now,
+                )
+                if found is None:
+                    complete = False
+                    warnings.append(f"could not check a claim against {other.publisher}")
+                    continue
+                origins_read.add(other_group)
+                evidence.extend(
+                    e.model_copy(update={"origin_group_id": other_group}) for e in found
+                )
+
             facts = ResearchFacts(
-                origins_read=max(2, origins_count) if len(selected_items) >= 2 else origins_count,
-                complete=True,
+                origins_read=len(origins_read),
+                complete=complete,
+                circular_origin_ids=frozenset(lineage.circular_group_ids),
             )
-            ver = build_verification(
-                claim,
-                [ev],
-                facts,
-                now=now,
-                policy=policy,
-                plan_coverage=1.0 if len(selected_items) >= 2 else 0.7,
-            )
-            ledger.append(LedgerEntry(claim=claim, verification=ver, evidence=[ev]))
+            ver = build_verification(claim, evidence, facts, now=now, policy=policy)
+            ledger.append(LedgerEntry(claim=claim, verification=ver, evidence=evidence))
 
     if not ledger:
         raise ValueError("selected articles produced no verifiable claims or quotes")
@@ -455,8 +581,8 @@ async def generate_and_polish_news(
     unknowns = [f"Angle requested: {angle.strip()}"] if angle.strip() else []
     if supported_in_ledger == 0:
         unknowns.append(
-            "Claims in this synthesis lack multi-origin primary corroboration and are "
-            "presented with single-source qualification."
+            "No claim in this draft was corroborated by independent sources; each is "
+            "attributed to the outlet that reported it."
         )
 
     # 3. Draft, verify citations (A14), audit neutrality (A13), polish via revisions, gate (A15).
@@ -497,6 +623,7 @@ async def generate_and_polish_news(
         selected_article_ids=[item.article_id for item in selected_items],
         ledger=ledger,
         editorial=editorial,
+        warnings=list(dict.fromkeys(warnings)),
     )
 
 

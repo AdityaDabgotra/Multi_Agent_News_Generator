@@ -18,7 +18,7 @@ from meridian.agents.a12_writer.schemas import (
 from meridian.agents.base import AgentContext, AgentOutput, BaseAgent
 from meridian.models import Message, RouterError
 from meridian.prompting import data_text
-from meridian.schemas import Label, Usage
+from meridian.schemas import Label, Stance, Usage
 
 WRITE_PROMPT = "write_news"
 
@@ -31,10 +31,21 @@ def _supported_count(ledger: list[LedgerEntry]) -> int:
     return sum(1 for entry in ledger if entry.verification.label in _SUPPORTED_LABELS)
 
 
+def _reporters(entry: LedgerEntry) -> str:
+    """Who reported an unconfirmed claim; empty if nobody did or some source disputes it."""
+    if entry.verification.label not in (Label.INSUFFICIENT_EVIDENCE, Label.UNVERIFIED):
+        return ""
+    if any(e.stance is Stance.REFUTES for e in entry.evidence):
+        return ""
+    names = dict.fromkeys(e.publisher for e in entry.evidence if e.stance is Stance.SUPPORTS)
+    return ", ".join(list(names)[:3])
+
+
 def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArticle:
     sentences: list[ArticleSentence] = []
     unknowns = list(dict.fromkeys(u.strip()[:500] for u in inp.unknowns if u.strip()))
     headline_parts: list[str] = []
+    unconfirmed = ""
 
     for entry in inp.ledger:
         claim = entry.claim
@@ -71,6 +82,14 @@ def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArti
                 "though verified evidence contradicts this."
             )
             kind = "attribution"
+        elif reporters := _reporters(entry):
+            text = (
+                f"According to {reporters}: {claim.text.rstrip('.')}. "
+                "This has not been independently confirmed."
+            )
+            kind = "attribution"
+            unconfirmed = unconfirmed or claim.text.rstrip(".")
+            unknowns.append(f"{claim.text} ({label.value})"[:500])
         else:
             text = (
                 f"Evidence remains {label.value.replace('_', ' ')} for the claim: "
@@ -93,8 +112,10 @@ def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArti
             )
         )
 
-    if not headline_parts:
-        headline = f"{inp.genre.replace('_', ' ').title()}: Verified Claim Summary"
+    if not headline_parts and unconfirmed:
+        headline = f"Reported, not yet confirmed: {unconfirmed}"[:160]
+    elif not headline_parts:
+        headline = f"{inp.genre.replace('_', ' ').title()}: Claim Summary"
     else:
         headline = headline_parts[0][:160]
 

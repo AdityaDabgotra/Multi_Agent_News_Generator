@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 14 and fix 10.4 | Written: 2026-12-12 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 24.1 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -545,6 +545,19 @@ Gold set v1 with `--cache`: 7 of 10 claims scored (5 correct, 2 abstained, 0 wro
 Model answers are not cached, so a full gold run costs roughly 200 model calls and the free limit allows about two a day.
 **Step 14:** `python -m meridian.cli.web [--config ... --provider ... --tavily-topic ... --cache ...]` serves a page on 127.0.0.1 (standard library only). One check at a time; a link or pasted text; progress log; the report. Protections: a one-time token in the form, a Host check against DNS tricks, a body limit, no scripts (Content-Security-Policy), escaped output, the link passed as `--url=...` so it cannot become an option; the fetch gateway still blocks private addresses. It is a single-user demo, not a deployable service (no login, no queue, no persistence beyond report files in `data/reports`).
 
+### 2.41 Steps 15 to 24, and fix 24.1 (read this before sections 10 to 12, which are older)
+
+Built after Step 14 (from the git history; not described in detail here): 15 YAML budget profiles and impact policy; 16/17 A02 planner wired into research; 18 A08 numeric verifier; 19 A10 verdict synthesizer; 20 A06 provenance analyst; 21 case orchestrator with checkpoints and resume; 22 editorial plane A12 to A15; 23 Platt calibration and SQLite case store; 24 Topic News Studio (A17 summarizer, A18 pitcher, `/studio`, `cli/topic_news.py`).
+
+**24.1 (2026-12-16), fix.** The studio counted each article as support for its own claims, set `origins_read` to at least 2 whenever two articles were selected, and set coverage by hand. Now:
+- A claim's own article is one origin. Sentences of the other selected articles that share words with the claim are judged by A05 (roles `evidence_stance`, `evidence_context`), at most 2 per article and 40 per draft. Copies (same origin group) are not judged.
+- Coverage is the number of origins really read; a failed or capped check marks the run incomplete. So one article alone gives `unverified`.
+- Unconfirmed claims are written as "According to <outlet>: ...", pitches no longer call drafts verified, and web and CLI list each claim's verdict and sources.
+- Studio drafting uses the `breaking` budget profile.
+
+Verified in the author's sandbox (Linux, Python 3.12): 1847 passed, ruff and mypy clean. **Not confirmed on the owner's machine; not run with a real model or live search.**
+Open: the word-overlap pre-filter (0.25) is a guess and misses paraphrases; no refutation search beyond the selected articles; the `pitch_news@1` prompt still says "verified"; A12 `write_news@1` output is checked for citations but not for attribution of single-source claims.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -985,7 +998,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1785 passed
+pytest                         # expect: 1847 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy

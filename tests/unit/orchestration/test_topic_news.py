@@ -12,12 +12,20 @@ import pytest
 
 from meridian.agents.a04_research import FetchedDocument, SearchItem
 from meridian.agents.a18_pitcher import PublisherProfile, default_publishers, load_publishers
-from meridian.core import FixedClock
+from meridian.core import FixedClock, uuid7
 from meridian.core.errors import ConfigError
 from meridian.db import SqliteCaseStore
 from meridian.evidence import build_snapshot
-from meridian.models import FakeAdapter, ModelRef, ModelRouter, RoleRoute
+from meridian.models import (
+    CompletionRequest,
+    FakeAdapter,
+    ModelRef,
+    ModelRouter,
+    RoleRoute,
+)
 from meridian.orchestration import (
+    DiscoveredNewsItem,
+    TopicNewsPackage,
     discover_topic_news,
     generate_and_polish_news,
     pitch_news_to_publishers,
@@ -102,8 +110,6 @@ def _router() -> ModelRouter:
     clock = FixedClock(NOW)
 
     def reply(req: object) -> str:
-        from meridian.models import CompletionRequest
-
         assert isinstance(req, CompletionRequest)
         sys_msg = req.messages[0].content.lower()
         if "summarize" in sys_msg:
@@ -266,3 +272,118 @@ def test_full_topic_discovery_summary_polish_and_pitch_workflow(tmp_path: Path) 
         assert len(store.list_audit()) >= 3
     finally:
         store.close()
+
+
+PAGE_GAMMA = (
+    "Lenders across the country reviewed their mortgage books after the announcement. "
+    "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points, a "
+    "statement from the institution confirmed. Borrowers were told to expect new offers."
+)
+
+
+def _item(name: str, text: str) -> DiscoveredNewsItem:
+    url = f"https://{name}.example/story"
+    snap, body = build_snapshot(
+        url=url,
+        final_url=url,
+        retrieved_at=NOW,
+        text=text,
+        extraction_method="trafilatura",
+        extraction_quality=1.0,
+        tool="test",
+        title=name,
+        author=None,
+        published_at=NOW,
+    )
+    return DiscoveredNewsItem(
+        article_id=uuid7(),
+        snapshot_id=snap.snapshot_id,
+        snapshot_ref=snap.text_ref,
+        snapshot_sha256=snap.text_sha256,
+        snapshot=snap,
+        title=name,
+        url=url,
+        publisher=f"{name}.example",
+        published_at=NOW,
+        full_text=body,
+    )
+
+
+def _draft(items: list[DiscoveredNewsItem]) -> TopicNewsPackage:
+    return asyncio.run(
+        generate_and_polish_news(
+            "rate", items, _router(), deterministic_only=True, clock=FixedClock(NOW)
+        )
+    )
+
+
+def test_an_article_never_confirms_its_own_claims() -> None:
+    package = _draft([_item("alpha", PAGE_ALPHA)])
+    for entry in package.ledger:
+        assert entry.verification.label.value == "unverified"
+        assert len(entry.evidence) == 1
+    gate = package.editorial.gate
+    assert gate is not None
+    assert gate.article.headline.startswith("Reported, not yet confirmed")
+    assert all(s.text.startswith("According to alpha.example") for s in gate.article.sentences)
+
+
+def test_copies_of_one_report_do_not_corroborate_it() -> None:
+    package = _draft([_item("alpha", PAGE_ALPHA), _item("mirror", PAGE_ALPHA)])
+    assert {e.verification.label.value for e in package.ledger} == {"unverified"}
+
+
+def test_other_sources_are_judged_and_counted_as_separate_origins() -> None:
+    claim_quote = "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points"
+
+    def reply(req: object) -> str:
+        assert isinstance(req, CompletionRequest)
+        system = req.messages[0].content.lower()
+        user = req.messages[-1].content
+        if '"claims"' in system or "extract" in system and "claims" in system:
+            quote = claim_quote + " on Wednesday." if "Wednesday" in user else claim_quote
+            return json.dumps(
+                {
+                    "claims": [
+                        {
+                            "text": claim_quote + ".",
+                            "original_quote": quote,
+                            "claim_type": "event",
+                            "check_worthiness": 0.9,
+                            "verifiable": True,
+                        }
+                    ]
+                }
+            )
+        return json.dumps(
+            {
+                "stance": "supports",
+                "quote": claim_quote,
+                "directness": "direct_secondary",
+                "changes_meaning": False,
+                "addresses_claim": True,
+                "revised_stance": "supports",
+                "facts": [{"fact": "rate raised by 25 basis points", "status": "found"}],
+            }
+        )
+
+    names = ("claim_extract", "evidence_stance", "evidence_context")
+    clock = FixedClock(NOW)
+    router = ModelRouter(
+        {"p": FakeAdapter([reply] * 30)},
+        {n: RoleRoute(n, (ModelRef("p", "m1", "fam_a"),)) for n in names},
+        clock=clock,
+        rng=random.Random(0),
+    )
+    package = asyncio.run(
+        generate_and_polish_news(
+            "rate",
+            [_item("alpha", PAGE_ALPHA), _item("gamma", PAGE_GAMMA)],
+            router,
+            clock=clock,
+        )
+    )
+    first = package.ledger[0]
+    assert {e.publisher for e in first.evidence} == {"alpha.example", "gamma.example"}
+    assert len({e.origin_group_id for e in first.evidence}) == 2
+    assert first.verification.label.value == "supported"

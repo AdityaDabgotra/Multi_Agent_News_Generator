@@ -164,6 +164,12 @@ async def _run(
         _print(out, f"Headline: {article.headline}\n")
         for s in article.sentences:
             _print(out, f"  {s.text}")
+        _print(out, "\nClaim verdicts:")
+        for entry in package.ledger:
+            sources = ", ".join(dict.fromkeys(e.publisher for e in entry.evidence))
+            _print(out, f"  [{entry.verification.label.value}] {entry.claim.text} ({sources})")
+        for warning in package.warnings:
+            _print(out, f"  warning: {warning}")
         if article.unknowns:
             _print(out, "\nDisclosures / Unknowns:")
             for u in article.unknowns:

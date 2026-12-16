@@ -424,6 +424,17 @@ class TopicStudio:
             )
             for s in art.sentences:
                 parts.append(f"<p>{escape(s.text)}</p>")
+            parts.append("<h4>Claim verdicts</h4><ul>")
+            for entry in package.ledger:
+                sources = ", ".join(dict.fromkeys(e.publisher for e in entry.evidence))
+                parts.append(
+                    f"<li><strong>{escape(entry.verification.label.value)}</strong> "
+                    f"{escape(entry.claim.text)} "
+                    f'<span class="meta">({escape(sources)})</span></li>'
+                )
+            parts.append("</ul>")
+            for warning in package.warnings:
+                parts.append(f'<p class="meta">Warning: {escape(warning)}</p>')
             if art.unknowns:
                 parts.append("<h4>Disclosures &amp; Unknowns</h4><ul>")
                 for u in art.unknowns:

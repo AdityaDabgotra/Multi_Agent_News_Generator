@@ -1,4 +1,4 @@
-"""A18 Publisher Pitch Agent (privileged: pitches verified articles to target publishers)."""
+"""A18 Publisher Pitch Agent (privileged: pitches cited articles to target publishers)."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def render_pitch_markdown(pitch: NewsPitch, article: GeneratedArticle) -> str:
         "## Pitch",
         pitch.pitch_body,
         "",
-        "## Verified Key Facts",
+        "## Key Points",
     ]
     lines.extend(f"- {fact}" for fact in pitch.key_facts)
     return "\n".join(lines) + "\n"
@@ -61,21 +61,20 @@ def _deterministic_pitch(
         facts = [s.text for s in article.sentences[:3]] or [article.headline]
     subject = f"Pitch [{target.desk}]: {article.headline}"[:200]
     hook = (
-        f"Offering an evidence-verified {article.genre} piece "
-        f"for {target.name}: {article.headline}."
+        f"Offering an source-cited {article.genre} piece for {target.name}: {article.headline}."
     )[:400]
     why_now = (
-        f"Every factual sentence is traceably verified against primary/secondary sources "
+        f"Every factual sentence cites its source; unconfirmed claims are marked as such "
         f"(editorial status: {article.status})."
     )[:400]
     note_line = f"\n\nAngle note: {editor_note.strip()}" if editor_note.strip() else ""
     body = (
         f"Hello {target.desk} editors,\n\n"
         f"{hook} {why_now}\n\n"
-        f"Key verified findings:\n"
+        f"Key points:\n"
         + "\n".join(f"- {f}" for f in facts)
         + note_line
-        + f"\n\nFull verified draft ({len(article.sentences)} cited sentences) "
+        + f"\n\nFull cited draft ({len(article.sentences)} cited sentences) "
         f"is ready for your {target.tone} desk."
     )
     words = len(body.split())

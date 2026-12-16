@@ -42,7 +42,7 @@ pip install -e ".[dev]"      # re-run this after pulling a new step (new depende
 ## Run the checks
 
 ```bash
-pytest                 # all tests (expected: 1785 passed)
+pytest                 # all tests (expected: 1847 passed)
 pytest --cov=meridian --cov-report=term-missing
 ruff check .           # lint
 ruff format --check .  # formatting
@@ -91,6 +91,8 @@ python -m meridian.cli.topic_news --topic "central bank rate decision" --provide
 # Local Web Studio (/ for article verification, /studio for Topic News Studio)
 python -m meridian.cli.web --config config/models.gemini.yaml --provider tavily --tavily-topic news --cache data/webcache
 ```
+
+In the studio, a claim is corroborated only by OTHER selected articles that are not copies of its source; with one article every claim is `unverified`. Without an evidence model (`--deterministic`) articles are not compared.
 
 Open http://127.0.0.1:8000 for article fact-checking, or http://127.0.0.1:8000/studio for the interactive Topic News Studio. One user, this computer only.
 
