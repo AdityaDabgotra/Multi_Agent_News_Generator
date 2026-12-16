@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 24.3 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 24.4 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -562,6 +562,8 @@ Open: the word-overlap pre-filter (0.25) is a guess and misses paraphrases; no r
 
 **24.3 (2026-12-16), fix.** The owner confirmed 1849 passed, but the live run still read rbi.org.in's home page: a search link redirected there. The address after redirects is now checked too. The owner wants a commit message with each step. Next: repeated claims about one fact (four for the same rate rise); "5.50% to 6.00%" is rightly `insufficient_evidence` because no second source was found stating 5.50%.
 
+**24.4 (2026-12-16), fix.** Owner confirmed 1850 passed and the home page gone. A tavily.com page was then read as news and its code sample became claims, because the studio fell back to raw sentences whenever extraction returned no claim. The fallback now applies only without a model reply, and tavily.com is skipped. Next: group claims that state the same fact. Word and number matching cannot do this safely ("raised" and "cut" share both), so it needs a model role with code checks on the figures.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -1002,7 +1004,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1850 passed
+pytest                         # expect: 1851 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy

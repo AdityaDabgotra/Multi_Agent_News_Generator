@@ -479,6 +479,7 @@ async def generate_and_polish_news(
     passages_used = 0
     for item in selected_items:
         extracted: list[Claim] = []
+        model_answered = False
         if not deterministic_only and router.has_role("claim_extract"):
             task = AgentTask(
                 task_id=uuid7(),
@@ -514,10 +515,19 @@ async def generate_and_polish_news(
                 ),
                 ctx,
             )
-            if out.output is not None:
+            if out.output is None:
+                warnings.append(
+                    f"claim extraction failed for {item.publisher}; used its first sentences"
+                )
+            else:
+                model_answered = True
                 extracted = [c for c in out.output.claims if c.verifiable][:4]
 
-        if not extracted:
+        # "The model found no claim" is an answer. Raw sentences are only a stand-in for
+        # when there is no model reply at all; otherwise menus and code become "claims".
+        if not extracted and model_answered:
+            warnings.append(f"no checkable claim found in {item.publisher}")
+        elif not extracted:
             extracted = _fallback_claims_from_item(item, max_claims=3)
 
         group_id = lineage.group_of(item.snapshot_id)

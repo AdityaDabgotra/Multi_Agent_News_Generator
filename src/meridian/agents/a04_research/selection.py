@@ -12,6 +12,7 @@ from meridian.schemas import SourceType
 
 # Pages that are mostly video, feeds or logins: extraction is poor and the text is not an article.
 DEFAULT_SKIP_DOMAINS = (
+    "tavily.com",  # the search provider's own pages, not reporting
     "youtube.com", "youtu.be", "facebook.com", "instagram.com", "tiktok.com", "x.com",
     "twitter.com", "reddit.com", "t.me", "linkedin.com",
 )  # fmt: skip

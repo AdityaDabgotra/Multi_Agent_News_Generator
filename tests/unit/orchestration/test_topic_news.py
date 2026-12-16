@@ -444,3 +444,42 @@ def test_a_link_that_redirects_to_a_home_page_is_skipped() -> None:
     )
     assert [item.url for item in result.items] == ["https://alpha.example/story"]
     assert result.skipped["home_page"] == 1
+
+
+def test_a_page_the_model_finds_no_claims_in_adds_none() -> None:
+    def reply(req: object) -> str:
+        assert isinstance(req, CompletionRequest)
+        if "mortgage books" in req.messages[-1].content:
+            return json.dumps({"claims": []})
+        quote = "Officials cited persistent services inflation of 3.4 percent"
+        return json.dumps(
+            {
+                "claims": [
+                    {
+                        "text": quote + ".",
+                        "original_quote": quote,
+                        "claim_type": "event",
+                        "check_worthiness": 0.9,
+                        "verifiable": True,
+                    }
+                ]
+            }
+        )
+
+    clock = FixedClock(NOW)
+    router = ModelRouter(
+        {"p": FakeAdapter([reply] * 30)},
+        {"claim_extract": RoleRoute("claim_extract", (ModelRef("p", "m1", "fam_a"),))},
+        clock=clock,
+        rng=random.Random(0),
+    )
+    package = asyncio.run(
+        generate_and_polish_news(
+            "rate",
+            [_item("alpha", PAGE_ALPHA), _item("gamma", PAGE_GAMMA)],
+            router,
+            clock=clock,
+        )
+    )
+    assert {e.publisher for entry in package.ledger for e in entry.evidence} == {"alpha.example"}
+    assert "no checkable claim found in gamma.example" in package.warnings

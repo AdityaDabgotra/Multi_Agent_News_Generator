@@ -36,7 +36,18 @@ def ollama(request: httpx.Request) -> httpx.Response:
             "key_points": ["Rate rose 25 bps."],
         }
     elif "factual claims" in sys_msg:
-        content = {"claims": []}
+        quote = "The Northern Reserve Bank raised its benchmark policy rate by 25 basis points"
+        content = {
+            "claims": [
+                {
+                    "text": quote + " today.",
+                    "original_quote": quote + " today.",
+                    "claim_type": "event",
+                    "check_worthiness": 0.9,
+                    "verifiable": True,
+                }
+            ]
+        }
     elif "write" in sys_msg:
         content = {"headline": "", "sentences": [], "unknowns": []}
     else:
