@@ -329,3 +329,26 @@ def test_analyze_article_with_plan_template_and_profile(tmp_path: Path) -> None:
     )
     assert code == 0, text
     assert "Summary (one verdict per claim" in text
+
+
+def test_analyze_article_persists_to_sqlite_and_writes_editorial_article(tmp_path: Path) -> None:
+    db_path = tmp_path / "meridian.db"
+    article_json = tmp_path / "editorial.json"
+    argv = [
+        "--article", article(tmp_path), "--max-claims", "1", "--challenge", "off",
+        "--db", str(db_path), "--write-article", "news", "--article-out", str(article_json),
+    ]  # fmt: skip
+    code, text = run(
+        tmp_path, argv, search=Search(("alpha.example", "beta.example")), fetch=Fetch()
+    )
+    assert code == 0, text
+    assert "Editorial gate:" in text and article_json.exists()
+    from meridian.db import SqliteCaseStore
+
+    store = SqliteCaseStore(db_path)
+    try:
+        invs = store.list_investigations()
+        assert len(invs) == 1 and invs[0].stage == "completed"
+        assert len(store.list_audit()) == 1
+    finally:
+        store.close()

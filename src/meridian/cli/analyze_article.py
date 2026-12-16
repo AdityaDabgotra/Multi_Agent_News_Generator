@@ -50,6 +50,7 @@ from meridian.agents.a04_research import (
 )
 from meridian.agents.a04_research.selection import DEFAULT_SKIP_DOMAINS, domain_of
 from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
+from meridian.agents.a12_writer import LedgerEntry
 from meridian.cli.replay import ReplayCache, ReplayFetch, ReplaySearch
 from meridian.cli.report_html import CheckedClaim, Quote, render_report
 from meridian.cli.try_research import (
@@ -72,7 +73,9 @@ from meridian.cli.try_research import (
 )
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, uuid7
 from meridian.core.errors import ConfigError, PolicyError
+from meridian.db import SqliteCaseStore
 from meridian.models import build_router, load_models_config
+from meridian.orchestration import default_prompt_registry, run_editorial_pipeline
 from meridian.prompting import PromptError, PromptRegistry
 from meridian.schemas import AgentTask, BudgetSlice, Claim, Stance
 from meridian.synthesis import select_claims
@@ -123,6 +126,14 @@ def _build_parser() -> argparse.ArgumentParser:
     add_plan_and_profile_arguments(p)
     p.add_argument("--policy", default="config/verification_policy.yaml")
     p.add_argument("--report", help="also write the results as a readable HTML file here")
+    p.add_argument(
+        "--write-article",
+        choices=["off", "news", "verification_report", "explainer"],
+        default="off",
+        help="draft and audit an article from the verified claim ledger (A12-A15)",
+    )
+    p.add_argument("--article-out", help="optional JSON output path for the drafted article & gate")
+    p.add_argument("--db", help="optional SQLite case-file path for persisting results")
     p.add_argument("--verbose", action="store_true", help="print every page and passage per claim")
     return p
 
@@ -421,86 +432,142 @@ async def _research_all(
         _print(out, f"\nThe article's own site ({own_site}) is not used as evidence.")
     rows: list[str] = []
     checked: list[CheckedClaim] = []
+    ledger: list[LedgerEntry] = []
     searches = fetches = calls = finished = 0
     stopped = False
-    root_governor = BudgetGovernor(limits, name="article", clock=clock) if args.profile else None
-    for number, claim in enumerate(claims, start=1):
-        if stopped:
-            rows.append(f"  {number}. not researched: {claim.text}")
-            checked.append(CheckedClaim(claim.text, note="Not researched: the run stopped early."))
-            continue
-        _print(out, f"\n=== Claim {number} of {len(claims)}: {claim.text}")
-        claim_gov = (
-            root_governor.child(f"claim-{number}", limits) if root_governor is not None else None
+    store = SqliteCaseStore(args.db, clock=clock) if args.db else None
+    inv_id = uuid7()
+    try:
+        root_governor = (
+            BudgetGovernor(limits, name="article", clock=clock) if args.profile else None
         )
-        claim_ctx = _context(bundle, limits, clock, governor=claim_gov)
-        claim_plan = await build_claim_plan(
-            args.plan, claim, claim_ctx, max_tool_calls=limits.max_tool_calls
+        for number, claim in enumerate(claims, start=1):
+            if stopped:
+                rows.append(f"  {number}. not researched: {claim.text}")
+                checked.append(
+                    CheckedClaim(claim.text, note="Not researched: the run stopped early.")
+                )
+                continue
+            _print(out, f"\n=== Claim {number} of {len(claims)}: {claim.text}")
+            claim_gov = (
+                root_governor.child(f"claim-{number}", limits)
+                if root_governor is not None
+                else None
+            )
+            claim_ctx = _context(bundle, limits, clock, governor=claim_gov)
+            claim_plan = await build_claim_plan(
+                args.plan, claim, claim_ctx, max_tool_calls=limits.max_tool_calls
+            )
+            inp = ResearchInput(
+                claim=claim, max_rounds=args.max_rounds, max_pages=args.max_pages,
+                min_decisive_origins=args.min_origins, date_to=date_to, skip_domains=skip,
+                exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
+                stance_prompt_version=args.stance_version, input_text=article.text,
+                challenge_rounds=args.challenge_rounds, challenge_pages=args.challenge_pages,
+                link_attribution=not args.no_attribution, plan=claim_plan,
+            )  # fmt: skip
+            claim_started = time.perf_counter()
+            outcome = await ResearchAgent(search, fetch, challenge_rule(args.challenge, claim, policy, article.date.date())).execute(
+                _task("A04", ResearchAgent.agent_version, "research claim", limits.max_llm_calls, clock.now()),
+                inp,
+                claim_ctx,
+            )  # fmt: skip
+            output = outcome.output
+            if output is None:
+                err = outcome.result.error
+                reason = f"{err.code.value}: {err.message}" if err else "unknown error"
+                _print(out, f"Research failed: {reason}")
+                rows.append(f"  {number}. research failed ({reason}): {claim.text}")
+                checked.append(CheckedClaim(claim.text, note=f"Research failed: {reason}"))
+                continue
+            finished += 1
+            searches += output.searches
+            fetches += output.fetches
+            calls += outcome.result.usage.llm_calls
+            if args.verbose:
+                _report(out, outcome.result, output, True, time.perf_counter() - claim_started)
+            else:
+                for w in outcome.result.warnings:
+                    _print(out, f"  warning: {w}")
+            _print(out, research_line(output))
+            _print_verdict(out, claim, output, policy, article.date.date(), plan=claim_plan)
+            result = verdict_for(claim, output, policy, article.date.date(), plan=claim_plan)
+            ledger.append(LedgerEntry(claim=claim, verification=result, evidence=output.evidence))
+            if store is not None:
+                store.save_verification(result)
+            checked.append(checked_claim(claim, output, result, article.date.date()))
+            rows.append(
+                f"  {number}. {result.label.value} (rule {result.rule_id}; origins for/against "
+                f"{output.supporting_origins}/{output.refuting_origins}): {claim.text}"
+            )
+            fatal = next(
+                (r for r in (output.stop_reason, output.challenge_stop) if r in FATAL_STOPS), None
+            )
+            stopped = fatal is not None
+            if stopped:
+                _print(out, f"Stopping here: {fatal} would repeat for the next claim.")
+        _print(out, "\n=== Summary (one verdict per claim, none for the article as a whole)")
+        for row in rows:
+            _print(out, row)
+        _print(
+            out,
+            f"Searches: {searches}; pages fetched: {fetches}; research model calls: {calls}; total time: {time.perf_counter() - started:.0f}s.",
         )
-        inp = ResearchInput(
-            claim=claim, max_rounds=args.max_rounds, max_pages=args.max_pages,
-            min_decisive_origins=args.min_origins, date_to=date_to, skip_domains=skip,
-            exclude_fact_check=args.exclude_fact_check, check_context=not args.no_context_check,
-            stance_prompt_version=args.stance_version, input_text=article.text,
-            challenge_rounds=args.challenge_rounds, challenge_pages=args.challenge_pages,
-            link_attribution=not args.no_attribution, plan=claim_plan,
-        )  # fmt: skip
-        claim_started = time.perf_counter()
-        outcome = await ResearchAgent(search, fetch, challenge_rule(args.challenge, claim, policy, article.date.date())).execute(
-            _task("A04", ResearchAgent.agent_version, "research claim", limits.max_llm_calls, clock.now()),
-            inp,
-            claim_ctx,
-        )  # fmt: skip
-        output = outcome.output
-        if output is None:
-            err = outcome.result.error
-            reason = f"{err.code.value}: {err.message}" if err else "unknown error"
-            _print(out, f"Research failed: {reason}")
-            rows.append(f"  {number}. research failed ({reason}): {claim.text}")
-            checked.append(CheckedClaim(claim.text, note=f"Research failed: {reason}"))
-            continue
-        finished += 1
-        searches += output.searches
-        fetches += output.fetches
-        calls += outcome.result.usage.llm_calls
-        if args.verbose:
-            _report(out, outcome.result, output, True, time.perf_counter() - claim_started)
-        else:
-            for w in outcome.result.warnings:
-                _print(out, f"  warning: {w}")
-        _print(out, research_line(output))
-        _print_verdict(out, claim, output, policy, article.date.date(), plan=claim_plan)
-        result = verdict_for(claim, output, policy, article.date.date(), plan=claim_plan)
-        checked.append(checked_claim(claim, output, result, article.date.date()))
-        rows.append(
-            f"  {number}. {result.label.value} (rule {result.rule_id}; origins for/against "
-            f"{output.supporting_origins}/{output.refuting_origins}): {claim.text}"
-        )
-        fatal = next(
-            (r for r in (output.stop_reason, output.challenge_stop) if r in FATAL_STOPS), None
-        )
-        stopped = fatal is not None
-        if stopped:
-            _print(out, f"Stopping here: {fatal} would repeat for the next claim.")
-    _print(out, "\n=== Summary (one verdict per claim, none for the article as a whole)")
-    for row in rows:
-        _print(out, row)
-    _print(
-        out,
-        f"Searches: {searches}; pages fetched: {fetches}; research model calls: {calls}; total time: {time.perf_counter() - started:.0f}s.",
-    )
-    _print(out, "Labels are UNCALIBRATED drafts from untested defaults.")
-    if args.report:
-        page = render_report(article.url or args.article, article.date.date(), checked, skipped)
-        try:
-            target = Path(args.report)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(page, encoding="utf-8")
-        except OSError as exc:
-            _print(out, f"Could not write the report: {type(exc).__name__}: {exc}")
-            return 1
-        _print(out, f"Report written to {target}")
-    return 0 if finished else 1
+        _print(out, "Labels are UNCALIBRATED drafts from untested defaults.")
+        if store is not None:
+            now_dt = clock.now()
+            store.save_investigation_payload(
+                investigation_id=inv_id,
+                stage="completed" if finished else "failed",
+                profile=args.profile or "standard",
+                article_url=article.url,
+                article_date=article.date,
+                checkpoint_json="{}",
+                created_at=now_dt,
+                updated_at=now_dt,
+            )
+            for c in claims:
+                store.save_claim(c, investigation_id=inv_id)
+        if args.write_article != "off" and ledger:
+            ed = await run_editorial_pipeline(
+                ledger,
+                bundle.router,
+                investigation_id=inv_id,
+                genre=args.write_article,
+                min_supported_claims=1,
+                deterministic_only=not bundle.router.has_role("write_news"),
+                prompts=default_prompt_registry(),
+                clock=clock,
+            )
+            if ed.refused:
+                _print(out, f"\nEditorial draft refused: {ed.refusal_reason}")
+            elif ed.gate is not None:
+                _print(
+                    out,
+                    f"\nEditorial gate: {ed.gate.decision} (status {ed.gate.article.status}) — "
+                    f"{ed.gate.article.headline}",
+                )
+                if store is not None:
+                    store.save_article(ed.gate.article, investigation_id=inv_id)
+                if args.article_out:
+                    out_file = Path(args.article_out)
+                    out_file.parent.mkdir(parents=True, exist_ok=True)
+                    out_file.write_text(ed.gate.model_dump_json(indent=2), encoding="utf-8")
+                    _print(out, f"Editorial output written to {out_file}")
+        if args.report:
+            page = render_report(article.url or args.article, article.date.date(), checked, skipped)
+            try:
+                target = Path(args.report)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(page, encoding="utf-8")
+            except OSError as exc:
+                _print(out, f"Could not write the report: {type(exc).__name__}: {exc}")
+                return 1
+            _print(out, f"Report written to {target}")
+        return 0 if finished else 1
+    finally:
+        if store is not None:
+            store.close()
 
 
 def main(

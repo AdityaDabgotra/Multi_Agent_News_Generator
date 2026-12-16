@@ -26,6 +26,7 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "meridian"
 ALLOWED: dict[str, set[str]] = {
     "schemas": {"schemas"},
     "core": {"core"},
+    "db": {"db", "schemas", "core"},
     "verification": {"verification", "schemas", "core"},
     "evidence": {"evidence", "schemas", "core"},
     "synthesis": {"synthesis", "evidence", "verification", "schemas", "core"},
@@ -47,6 +48,7 @@ ALLOWED: dict[str, set[str]] = {
     "orchestration": {
         "orchestration",
         "agents",
+        "db",
         "ingestion",
         "tools",
         "security",
@@ -295,6 +297,7 @@ def test_nothing_below_orchestration_imports_it() -> None:
     for layer in (
         "schemas",
         "core",
+        "db",
         "evidence",
         "verification",
         "tools",
