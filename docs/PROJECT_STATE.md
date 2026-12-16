@@ -95,7 +95,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 18** A08 Numeric & Statistical Verifier (`agents/a08_numeric/`, AST `sandbox.py`, `config/tolerance_policy.yaml`, `numeric_spec@1`, deterministic fallback) | **Done and verified (9 new/CLI tests + 28 architecture tests passed, ruff & mypy clean)** |
 | **Step 19** A10 Verdict Synthesizer (`agents/a10_verdict/`, `verdict_justify@1`, strict `validate_justification` + deterministic fallback) | **Done and verified (6 new/CLI tests + 28 architecture tests passed, ruff & mypy clean)** |
 | **Step 20** A06 Provenance Analyst (`agents/a06_provenance/`, quarantined `attribution_extract@1`, verbatim-verified LLM attributions + lineage grouping) | **Done and verified (5 new/CLI tests + 29 architecture tests passed, ruff & mypy clean)** |
-| Step 21 onward | In progress |
+| **Step 21** A01 Case Orchestrator (`orchestration/`, validated state transitions with hashes, `FileCheckpointStore`, hierarchical budgets, idempotency & resume, conditional A06/A08/A07 activation) | **Done and verified (4 orchestrator tests + 31 architecture tests passed, ruff & mypy clean)** |
+| Step 22 onward | In progress |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 

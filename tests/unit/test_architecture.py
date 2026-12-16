@@ -44,6 +44,20 @@ ALLOWED: dict[str, set[str]] = {
         "schemas",
         "core",
     },  # fmt: skip
+    "orchestration": {
+        "orchestration",
+        "agents",
+        "ingestion",
+        "tools",
+        "security",
+        "models",
+        "prompting",
+        "evidence",
+        "verification",
+        "synthesis",
+        "schemas",
+        "core",
+    },  # fmt: skip
 }
 
 
@@ -275,3 +289,21 @@ def test_nothing_below_ingestion_imports_it() -> None:
     for layer in ("schemas", "core", "evidence", "verification", "tools", "security", "agents"):
         for py_file in (SRC / layer).rglob("*.py"):
             assert "meridian.ingestion" not in py_file.read_text(encoding="utf-8"), py_file
+
+
+def test_nothing_below_orchestration_imports_it() -> None:
+    for layer in (
+        "schemas",
+        "core",
+        "evidence",
+        "verification",
+        "tools",
+        "security",
+        "models",
+        "prompting",
+        "synthesis",
+        "ingestion",
+        "agents",
+    ):
+        for py_file in (SRC / layer).rglob("*.py"):
+            assert "meridian.orchestration" not in py_file.read_text(encoding="utf-8"), py_file
