@@ -21,6 +21,10 @@ REPLIES: dict[str, dict[str, Any]] = {
     "StanceReply": {"stance": "context"},
     "ContextReply": {"changes_meaning": False, "revised_stance": "context"},
     "RawNumericSpec": {"quantity": "rate", "value": 1.0, "formula": "x"},
+    "RawVerdictJustification": {
+        "justification": "Supported by verified sources.",
+        "missing_information": [],
+    },
 }
 
 

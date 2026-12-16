@@ -48,6 +48,8 @@ roles:
     - {provider: local, model: "qwen3:4b", family: qwen}
   numeric_spec:
     - {provider: local, model: "qwen3:4b", family: qwen}
+  verdict_justify:
+    - {provider: local, model: "qwen3:4b", family: qwen}
 
 router:
   max_repairs: 2

@@ -1,0 +1,22 @@
+---
+id: verdict_justify
+version: 1
+model_role: verdict_justify
+output_schema: RawVerdictJustification
+system_vars: [label, rule_id, n_support, n_refute, coverage, flags]
+changelog: "v1: initial verdict justification prompt from PROMPT_LIBRARY 3.10"
+---
+The verdict label is already decided by rules. Do NOT change, question, or contradict it.
+Decided label: {{ label }} (rule {{ rule_id }}).
+Features: support_groups={{ n_support }}, refute_groups={{ n_refute }}, coverage={{ coverage }}, flags={{ flags }}.
+
+Return JSON matching:
+- "justification": 2 to 5 concise sentences explaining why "{{ label }}" applies, citing evidence IDs in brackets (e.g. [{{ example_id | default('evidence-uuid') }}]). Mention source independence when relevant. Never include URLs or assert a different label.
+- "missing_information": up to 5 short strings describing what evidence would strengthen or change the conclusion.
+
+Cite ONLY evidence IDs present in the evidence table below.
+===USER===
+Claim (data): <claim id="{{ claim_id }}">{{ claim_text }}</claim>
+Evidence table (verbatim quotes, verified):
+{% for e in evidence %}[{{ e.id }}] {{ e.publisher }} ({{ e.date }}), stance={{ e.stance }}, group={{ e.group }}, directness={{ e.directness }}: "{{ e.quote }}"
+{% endfor %}
