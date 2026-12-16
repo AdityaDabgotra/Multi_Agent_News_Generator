@@ -38,6 +38,7 @@ from meridian.orchestration import (
     DiscoveredNewsItem,
     PitchDeliveryOutcome,
     TopicNewsPackage,
+    describe_sources,
     discover_topic_news,
     generate_and_polish_news,
     pitch_news_to_publishers,
@@ -426,11 +427,14 @@ class TopicStudio:
                 parts.append(f"<p>{escape(s.text)}</p>")
             parts.append("<h4>Claim verdicts</h4><ul>")
             for entry in package.ledger:
-                sources = ", ".join(dict.fromkeys(e.publisher for e in entry.evidence))
+                sources = "".join(
+                    f"<li>{escape(line)}</li>"
+                    for line in describe_sources(entry.claim, entry.evidence)
+                )
                 parts.append(
                     f"<li><strong>{escape(entry.verification.label.value)}</strong> "
                     f"{escape(entry.claim.text)} "
-                    f'<span class="meta">({escape(sources)})</span></li>'
+                    f'<ul class="meta">{sources}</ul></li>'
                 )
             parts.append("</ul>")
             for warning in package.warnings:

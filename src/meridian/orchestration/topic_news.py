@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from datetime import date, datetime
 from pathlib import Path
 from typing import Literal, Protocol
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import Field
@@ -134,6 +135,29 @@ class PitchDeliveryOutcome(MeridianModel):
     detail: str = ""
 
 
+_HOME_PAGE_NAMES = frozenset({"", "home", "index", "default"})
+
+
+def _is_home_page(url: str) -> bool:
+    """A site's front page or its index file: a list of links and tickers, not one article."""
+    parts = urlsplit(url)
+    path = parts.path.strip("/").casefold()
+    name = path.rsplit(".", 1)[0] if path.endswith((".html", ".htm", ".php", ".aspx")) else path
+    return not parts.query and name in _HOME_PAGE_NAMES
+
+
+def describe_sources(claim: Claim, evidence: Sequence[Evidence]) -> list[str]:
+    """One line per passage: who said it, how it bears on the claim, and the words used."""
+    lines: list[str] = []
+    for item in evidence:
+        quote = " ".join(item.excerpt.split())
+        if len(quote) > 140:
+            quote = quote[:137] + "..."
+        own = " (where the claim came from)" if item.article_id == claim.article_id else ""
+        lines.append(f"{item.publisher}{own}: {item.stance.value}: {quote}")
+    return lines
+
+
 def _title_from_text(text: str, fallback: str) -> str:
     for line in text.splitlines():
         cleaned = " ".join(line.split())
@@ -180,8 +204,14 @@ async def discover_topic_news(
                 break
             continue
 
+        articles = [hit for hit in raw_hits if not _is_home_page(hit.url)]
+        if len(articles) < len(raw_hits):
+            skipped_counts["home_page"] = (
+                skipped_counts.get("home_page", 0) + len(raw_hits) - len(articles)
+            )
+
         chosen, left_out = select_urls(
-            raw_hits,
+            articles,
             seen_urls=seen_urls,
             domain_counts=domain_counts,
             max_per_domain=1,

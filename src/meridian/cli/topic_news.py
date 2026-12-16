@@ -22,6 +22,7 @@ from meridian.core.errors import ConfigError, MeridianError
 from meridian.db import SqliteCaseStore
 from meridian.models import build_router, load_models_config
 from meridian.orchestration import (
+    describe_sources,
     discover_topic_news,
     generate_and_polish_news,
     pitch_news_to_publishers,
@@ -166,8 +167,9 @@ async def _run(
             _print(out, f"  {s.text}")
         _print(out, "\nClaim verdicts:")
         for entry in package.ledger:
-            sources = ", ".join(dict.fromkeys(e.publisher for e in entry.evidence))
-            _print(out, f"  [{entry.verification.label.value}] {entry.claim.text} ({sources})")
+            _print(out, f"  [{entry.verification.label.value}] {entry.claim.text}")
+            for line in describe_sources(entry.claim, entry.evidence):
+                _print(out, f"      - {line}")
         for warning in package.warnings:
             _print(out, f"  warning: {warning}")
         if article.unknowns:

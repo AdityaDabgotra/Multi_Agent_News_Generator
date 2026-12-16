@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 24.1 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 24.2 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -558,6 +558,8 @@ Built after Step 14 (from the git history; not described in detail here): 15 YAM
 Verified in the author's sandbox (Linux, Python 3.12): 1847 passed, ruff and mypy clean. **Not confirmed on the owner's machine; not run with a real model or live search.**
 Open: the word-overlap pre-filter (0.25) is a guess and misses paraphrases; no refutation search beyond the selected articles; the `pitch_news@1` prompt still says "verified"; A12 `write_news@1` output is checked for citations but not for attribution of single-source claims.
 
+**24.2, fix after the owner's first live studio run (2026-12-16).** 24.1 was confirmed on their machine (1847 passed, ruff and mypy clean). Live Gemini and Tavily run, topic "RBI repo rate decision": the rbi.org.in home page was read as an article (rate and index tickers became claims), and verdicts listed sources without their stance. Now site home pages are skipped and each source line shows stance and quote. Open from that run: the same fact appears as three claims with different verdicts; a bank's blog and its product advert were treated as news.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -998,7 +1000,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1847 passed
+pytest                         # expect: 1849 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy

@@ -26,6 +26,7 @@ from meridian.models import (
 from meridian.orchestration import (
     DiscoveredNewsItem,
     TopicNewsPackage,
+    describe_sources,
     discover_topic_news,
     generate_and_polish_news,
     pitch_news_to_publishers,
@@ -387,3 +388,25 @@ def test_other_sources_are_judged_and_counted_as_separate_origins() -> None:
     assert {e.publisher for e in first.evidence} == {"alpha.example", "gamma.example"}
     assert len({e.origin_group_id for e in first.evidence}) == 2
     assert first.verification.label.value == "supported"
+
+
+def test_a_site_home_page_is_not_taken_as_a_news_article() -> None:
+    class Search:
+        async def search(
+            self, query: str, *, max_results: int, date_to: object
+        ) -> list[SearchItem]:
+            urls = ["https://bank.example/", "https://bank.example/Home.aspx"]
+            urls.append("https://alpha.example/rate-hike")
+            return [SearchItem(url=u, title="t", snippet="s", published_at=NOW) for u in urls]
+
+    result = asyncio.run(
+        discover_topic_news("rate decision", search=Search(), fetch=FakeFetch(), max_pages=3)
+    )
+    assert [item.url for item in result.items] == ["https://alpha.example/rate-hike"]
+    assert result.skipped["home_page"] >= 2
+
+
+def test_source_lines_show_stance_and_where_the_claim_came_from() -> None:
+    entry = _draft([_item("alpha", PAGE_ALPHA)]).ledger[0]
+    (line,) = describe_sources(entry.claim, entry.evidence)
+    assert line.startswith("alpha.example (where the claim came from): supports: ")
