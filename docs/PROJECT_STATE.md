@@ -93,7 +93,8 @@ The owner is a student developer working on a 16 GB RAM laptop with no GPU, buil
 | **Step 16** A02 Investigation & Claim Planner (`agents/a02_planner/`, `plan_claim@1`, `plan_investigation@1`, deterministic template fallbacks, `coverage_from_plan`) | **Done and verified (ruff & mypy clean)** |
 | **Step 17** plan-driven research (`ResearchInput.plan`, `answered_questions`, plan-based `build_verification` coverage) & CLI `--plan`/`--profile` wiring | **Done and verified (86 sync + 113 async targeted tests passed, ruff & mypy clean)** |
 | **Step 18** A08 Numeric & Statistical Verifier (`agents/a08_numeric/`, AST `sandbox.py`, `config/tolerance_policy.yaml`, `numeric_spec@1`, deterministic fallback) | **Done and verified (9 new/CLI tests + 28 architecture tests passed, ruff & mypy clean)** |
-| Step 19 onward | In progress |
+| **Step 19** A10 Verdict Synthesizer (`agents/a10_verdict/`, `verdict_justify@1`, strict `validate_justification` + deterministic fallback) | **Done and verified (6 new/CLI tests + 28 architecture tests passed, ruff & mypy clean)** |
+| Step 20 onward | In progress |
 
 ### 2.1 Live runs, findings and Steps 4.1 and 4.2
 
