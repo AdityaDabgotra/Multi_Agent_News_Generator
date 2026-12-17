@@ -26,6 +26,13 @@ _DOWN = re.compile(
     re.I,
 )
 _NOT = re.compile(r"\b(no|not|never|unchanged|denied|denies)\b|n't\b", re.I)
+# A second statement tacked on ("... and retained its stance"). The model grouped such a
+# claim with a plain one on a real run, which silently dropped the second fact.
+_SECOND_CLAUSE = re.compile(
+    r"\b(?:and|but|while)\s+(?:also\s+)?(?:\w+ed|kept|held|left|said)\b"
+    r"|,\s+(?:retaining|keeping|maintaining|leaving|holding|signalling|signaling)\b",
+    re.I,
+)
 _MONTH = re.compile(
     r"\b(January|February|March|April|May|June|July|August|September|October|November|December)\b"
 )
@@ -37,10 +44,10 @@ def _date_parts(text: str) -> set[str]:
 
 
 def may_merge(a: Claim, b: Claim) -> bool:
-    """Same figures, same direction and negation, and no conflicting date."""
+    """Same figures, direction, negation and clause shape, and no conflicting date."""
     if set(extract_numbers(strip_dates(a.text))) != set(extract_numbers(strip_dates(b.text))):
         return False
-    for pattern in (_UP, _DOWN, _NOT):
+    for pattern in (_UP, _DOWN, _NOT, _SECOND_CLAUSE):
         if bool(pattern.search(a.text)) != bool(pattern.search(b.text)):
             return False
     first, second = _date_parts(a.text), _date_parts(b.text)
