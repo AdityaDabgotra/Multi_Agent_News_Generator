@@ -71,12 +71,14 @@ class ClaimGrouperAgent(BaseAgent[GroupInput, GroupOutput]):
         else:
             usage = reply.usage
             used: set[int] = set()
+            proposed = 0
             for group in reply.value.groups:
                 members = [
                     n for n in dict.fromkeys(group) if 0 < n <= len(inp.claims) and n not in used
                 ]
                 if len(members) < 2:
                     continue
+                proposed += 1
                 # Keep the shortest wording: the fewest extra details left to corroborate.
                 keep_at = min(members, key=lambda n: (len(inp.claims[n - 1].text.split()), n))
                 keep = inp.claims[keep_at - 1]
@@ -86,6 +88,16 @@ class ClaimGrouperAgent(BaseAgent[GroupInput, GroupOutput]):
                     if n != keep_at and may_merge(keep, other):
                         merged[other.claim_id] = keep.claim_id
                         used.add(n)
+                    elif n != keep_at:
+                        warnings.append(
+                            f'kept separate, figures or wording conflict: "{other.text}" '
+                            f'and "{keep.text}"'
+                        )
+            # Always said, so that "nothing merged" can be told apart from "never checked".
+            warnings.append(
+                f"duplicate check: {len(inp.claims)} claims, model proposed {proposed} "
+                f"group(s), merged {len(merged)}"
+            )
         return AgentOutput(
             output=GroupOutput(merged_into=merged),
             usage=usage,

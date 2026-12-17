@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 24.5 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 24.6 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -565,6 +565,8 @@ Open: the word-overlap pre-filter (0.25) is a guess and misses paraphrases; no r
 **24.4 (2026-12-16), fix.** Owner confirmed 1850 passed and the home page gone. A tavily.com page was then read as news and its code sample became claims, because the studio fell back to raw sentences whenever extraction returned no claim. The fallback now applies only without a model reply, and tavily.com is skipped. Next: group claims that state the same fact. Word and number matching cannot do this safely ("raised" and "cut" share both), so it needs a model role with code checks on the figures.
 
 **24.5 (2026-12-16), duplicate claims.** New quarantined agent A19 (`claim_group` role, prompt `group_claims@1`) proposes groups of claims stating one fact; code (`may_merge`) allows a merge only with the same figures, direction, negation and compatible date. The shortest wording is kept; dropped claims are listed as warnings and add no evidence. Without the role nothing is merged. The guard covers figures and common verbs only, so read the merge warnings. Not yet run with a real model.
+
+**24.6 (2026-12-16).** Owner confirmed 1858 passed and `check_models` accepting all roles. The live run merged nothing although two claims repeated the rate rise, and printed no reason. `group_claims@2` says which differences do not matter; the run now always reports claims, proposed groups and merges, and refused merges. Still to confirm with the real model.
 
 ## 3. Architecture in brief (from the blueprint)
 

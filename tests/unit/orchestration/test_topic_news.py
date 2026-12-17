@@ -556,3 +556,4 @@ def test_a_fact_stated_by_two_articles_is_verified_once() -> None:
     )
     assert len(package.ledger) == 1
     assert any(w.startswith("merged duplicate") for w in package.warnings)
+    assert "duplicate check: 2 claims, model proposed 1 group(s), merged 1" in package.warnings

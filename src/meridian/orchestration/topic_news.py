@@ -441,7 +441,7 @@ async def _drop_duplicates(
         investigation_id=investigation_id,
         agent_id="A19",
         agent_version=ClaimGrouperAgent.agent_version,
-        prompt_version="group_claims@1",
+        prompt_version="group_claims@2",
         objective="merge claims that state the same fact",
         budget=BudgetSlice(
             max_llm_calls=limits.max_llm_calls,
@@ -451,7 +451,7 @@ async def _drop_duplicates(
             max_depth=limits.max_depth,
         ),
         idempotency_key=node_idempotency_key(
-            investigation_id, "A19", "claims", ClaimGrouperAgent.agent_version, "v1"
+            investigation_id, "A19", "claims", ClaimGrouperAgent.agent_version, "v2"
         ),
         created_at=now,
     )
