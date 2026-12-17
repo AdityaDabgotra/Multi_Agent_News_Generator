@@ -43,6 +43,12 @@ def _date_parts(text: str) -> set[str]:
     return numbers | set(_MONTH.findall(text))
 
 
+def shares_topic_word(topic: str, claim: str) -> bool:
+    """A claim using one of the topic's own words is never dropped as off topic."""
+    words = {w for w in re.findall(r"[a-z0-9]{3,}", topic.casefold())}
+    return bool(words & set(re.findall(r"[a-z0-9]{3,}", claim.casefold())))
+
+
 def may_merge(a: Claim, b: Claim) -> bool:
     """Same figures, direction, negation and clause shape, and no conflicting date."""
     if set(extract_numbers(strip_dates(a.text))) != set(extract_numbers(strip_dates(b.text))):
@@ -61,10 +67,11 @@ class ClaimGrouperAgent(BaseAgent[GroupInput, GroupOutput]):
 
     async def run(self, inp: GroupInput, ctx: AgentContext) -> AgentOutput[GroupOutput]:
         listing = "\n".join(f"{i}. {data_text(c.text)}" for i, c in enumerate(inp.claims, 1))
-        rendered = ctx.prompts.render(GROUP_PROMPT, claims=listing)
+        rendered = ctx.prompts.render(GROUP_PROMPT, claims=listing, topic=data_text(inp.topic))
         merged: dict[UUID, UUID] = {}
         warnings: list[str] = []
         usage = Usage()
+        off_topic: list[UUID] = []
         try:
             reply = await ctx.router.complete(
                 rendered.model_role,
@@ -79,6 +86,16 @@ class ClaimGrouperAgent(BaseAgent[GroupInput, GroupOutput]):
             usage = reply.usage
             used: set[int] = set()
             proposed = 0
+            for n in dict.fromkeys(reply.value.off_topic):
+                if not inp.topic or not 0 < n <= len(inp.claims):
+                    continue
+                claim = inp.claims[n - 1]
+                if not shares_topic_word(inp.topic, claim.text):
+                    off_topic.append(claim.claim_id)
+                    used.add(n)
+            if len(off_topic) == len(inp.claims):  # an empty draft helps nobody
+                off_topic, used = [], set()
+                warnings.append("model called every claim off topic; none were dropped")
             for group in reply.value.groups:
                 members = [
                     n for n in dict.fromkeys(group) if 0 < n <= len(inp.claims) and n not in used
@@ -106,9 +123,9 @@ class ClaimGrouperAgent(BaseAgent[GroupInput, GroupOutput]):
                 f"group(s), merged {len(merged)}"
             )
         return AgentOutput(
-            output=GroupOutput(merged_into=merged),
+            output=GroupOutput(merged_into=merged, off_topic=off_topic),
             usage=usage,
             summary=f"Merged {len(merged)} duplicate claim(s).",
             warnings=warnings,
-            output_refs={"claim_ids": list(merged)},
+            output_refs={"claim_ids": [*merged, *off_topic]},
         )

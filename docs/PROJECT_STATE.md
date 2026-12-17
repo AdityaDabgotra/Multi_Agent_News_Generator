@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 24.7 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 24.8 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -570,6 +570,8 @@ Open: the word-overlap pre-filter (0.25) is a guess and misses paraphrases; no r
 
 **24.7 (2026-12-16).** Real run on 24.6: 11 claims, one group, 2 merged. One merge was wrong: "... and retained its stance" went into the plain rate claim. `may_merge` now keeps a claim with a second clause apart. This is a word pattern, so other added facts can still slip through; read the merge warnings. Open: off-topic claims (a bank's product advert), and A03 extracting compound claims.
 
+**24.8 (2026-12-16), off-topic claims.** Owner confirmed 24.7 on a real run (one true merge, the compound claim kept apart). The same A19 call now also lists claims unrelated to the topic (`group_claims@3`). Code never drops a claim sharing a word with the topic, nor all claims; each drop is a warning. So an advert that uses a topic word stays. Not yet run with a real model.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -1010,7 +1012,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1861 passed
+pytest                         # expect: 1864 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy

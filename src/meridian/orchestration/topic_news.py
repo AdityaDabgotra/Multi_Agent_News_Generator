@@ -431,6 +431,7 @@ async def _drop_duplicates(
     claims: list[Claim],
     ctx: AgentContext,
     *,
+    topic: str,
     investigation_id: UUID,
     limits: BudgetLimits,
     now: datetime,
@@ -441,7 +442,7 @@ async def _drop_duplicates(
         investigation_id=investigation_id,
         agent_id="A19",
         agent_version=ClaimGrouperAgent.agent_version,
-        prompt_version="group_claims@2",
+        prompt_version="group_claims@3",
         objective="merge claims that state the same fact",
         budget=BudgetSlice(
             max_llm_calls=limits.max_llm_calls,
@@ -451,19 +452,23 @@ async def _drop_duplicates(
             max_depth=limits.max_depth,
         ),
         idempotency_key=node_idempotency_key(
-            investigation_id, "A19", "claims", ClaimGrouperAgent.agent_version, "v2"
+            investigation_id, "A19", "claims", ClaimGrouperAgent.agent_version, "v3"
         ),
         created_at=now,
     )
     everything = {claim.claim_id for claim in claims}
-    outcome = await ClaimGrouperAgent().execute(task, GroupInput(claims=claims[:40]), ctx)
+    outcome = await ClaimGrouperAgent().execute(
+        task, GroupInput(claims=claims[:40], topic=topic[:300]), ctx
+    )
     if outcome.output is None:
         return everything, ["duplicate claims were not merged"]
     text = {claim.claim_id: claim.text for claim in claims}
     merged = outcome.output.merged_into
     notes = [f'merged duplicate "{text[a]}" into "{text[b]}"' for a, b in merged.items()]
     result = outcome.result
-    return everything - merged.keys(), [*result.warnings, *notes]
+    off_topic = outcome.output.off_topic
+    notes += [f'left out as off topic "{text[c]}"' for c in off_topic]
+    return everything - merged.keys() - set(off_topic), [*result.warnings, *notes]
 
 
 async def generate_and_polish_news(
@@ -574,10 +579,15 @@ async def generate_and_polish_news(
 
         drafted.extend((item, claim) for claim in extracted)
 
-    # 2b. One fact, one claim: otherwise the same event gets several, differing verdicts.
+    # 2b. One fact, one claim; adverts and unrelated items are left out.
     if len(drafted) > 1 and not deterministic_only and router.has_role(GROUP_ROLE):
         kept, notes = await _drop_duplicates(
-            [claim for _, claim in drafted], ctx, investigation_id=inv_id, limits=limits, now=now
+            [claim for _, claim in drafted],
+            ctx,
+            topic=topic,
+            investigation_id=inv_id,
+            limits=limits,
+            now=now,
         )
         drafted = [(item, claim) for item, claim in drafted if claim.claim_id in kept]
         warnings.extend(notes)

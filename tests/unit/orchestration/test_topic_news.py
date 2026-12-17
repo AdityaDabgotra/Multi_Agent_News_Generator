@@ -560,3 +560,53 @@ def test_a_fact_stated_by_two_articles_is_verified_once() -> None:
     assert len(package.ledger) == 1
     assert any(w.startswith("merged duplicate") for w in package.warnings)
     assert "duplicate check: 2 claims, model proposed 1 group(s), merged 1" in package.warnings
+
+
+@pytest.mark.parametrize(
+    ("off_topic", "left"),
+    [([2], 1), ([1], 2), ([1, 2], 1)],  # advert goes; a claim on the topic never does
+)
+def test_off_topic_claims_are_left_out_but_topic_claims_stay(
+    off_topic: list[int], left: int
+) -> None:
+    def reply(req: object) -> str:
+        assert isinstance(req, CompletionRequest)
+        if "numbered claims" in req.messages[0].content:
+            return json.dumps({"groups": [], "off_topic": off_topic})
+        advert = "mortgage books" in req.messages[-1].content
+        quote = (
+            "Borrowers were told to expect new offers"
+            if advert
+            else "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points"
+        )
+        return json.dumps(
+            {
+                "claims": [
+                    {
+                        "text": quote + ".",
+                        "original_quote": quote,
+                        "claim_type": "event",
+                        "check_worthiness": 0.9,
+                        "verifiable": True,
+                    }
+                ]
+            }
+        )
+
+    clock = FixedClock(NOW)
+    names = ("claim_extract", "claim_group")
+    router = ModelRouter(
+        {"p": FakeAdapter([reply] * 30)},
+        {n: RoleRoute(n, (ModelRef("p", "m1", "fam_a"),)) for n in names},
+        clock=clock,
+        rng=random.Random(0),
+    )
+    package = asyncio.run(
+        generate_and_polish_news(
+            "interest rate",
+            [_item("alpha", PAGE_ALPHA), _item("gamma", PAGE_GAMMA)],
+            router,
+            clock=clock,
+        )
+    )
+    assert len(package.ledger) == left
