@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from meridian.agents.a04_research import FetchedDocument, SearchItem
+from meridian.agents.a12_writer.agent import with_reported_claims
 from meridian.agents.a18_pitcher import PublisherProfile, default_publishers, load_publishers
 from meridian.agents.a19_claim_grouper import may_merge
 from meridian.core import FixedClock, uuid7
@@ -610,3 +611,18 @@ def test_off_topic_claims_are_left_out_but_topic_claims_stay(
         )
     )
     assert len(package.ledger) == left
+
+
+def test_single_source_claims_a_model_draft_skips_are_added_with_their_source() -> None:
+    package = _draft([_item("alpha", PAGE_ALPHA)])
+    assert package.editorial.gate is not None
+    full = package.editorial.gate.article
+    vague = full.sentences[0].model_copy(
+        update={"kind": "uncertainty_note", "text": "Other details lack evidence.", "claim_ids": []}
+    )
+    draft = full.model_copy(update={"sentences": [vague]})
+    result = with_reported_claims(draft, package.ledger)
+    assert len(result.sentences) == len(package.ledger)
+    assert all(s.text.startswith("According to alpha.example: ") for s in result.sentences)
+    assert [s.index for s in result.sentences] == list(range(len(result.sentences)))
+    assert with_reported_claims(result, package.ledger) == result  # nothing is added twice

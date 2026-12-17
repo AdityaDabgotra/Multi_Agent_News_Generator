@@ -16,6 +16,7 @@ from meridian.agents.a12_writer.schemas import (
     WriterOutput,
 )
 from meridian.agents.base import AgentContext, AgentOutput, BaseAgent
+from meridian.evidence.numbers import ungrounded_numbers
 from meridian.models import Message, RouterError
 from meridian.prompting import data_text
 from meridian.schemas import Label, Stance, Usage
@@ -39,6 +40,51 @@ def _reporters(entry: LedgerEntry) -> str:
         return ""
     names = dict.fromkeys(e.publisher for e in entry.evidence if e.stance is Stance.SUPPORTS)
     return ", ".join(list(names)[:3])
+
+
+def _attributed(reporters: str, claim: str) -> str:
+    return (
+        f"According to {reporters}: {claim.rstrip('.')}. This has not been independently confirmed."
+    )
+
+
+def with_reported_claims(article: GeneratedArticle, ledger: list[LedgerEntry]) -> GeneratedArticle:
+    """Add the single-source claims a model draft skipped or only alluded to.
+
+    Code writes these sentences, so each names its source and keeps the claim's figures. A
+    model note that merely says such claims are unconfirmed is replaced by them.
+    """
+    stated = [s for s in article.sentences if s.kind in ("claim", "attribution")]
+    missing = [
+        (entry, reporters)
+        for entry in ledger
+        if (reporters := _reporters(entry))
+        and not any(
+            entry.claim.claim_id in s.claim_ids and not ungrounded_numbers(entry.claim.text, s.text)
+            for s in stated
+        )
+    ]
+    if not missing:
+        return article
+    added = {entry.claim.claim_id for entry, _ in missing}
+    sentences = [
+        s
+        for s in article.sentences
+        if not (s.kind == "uncertainty_note" and set(s.claim_ids) <= added)
+    ]
+    sentences += [
+        ArticleSentence(
+            index=0,
+            text=_attributed(reporters, entry.claim.text),
+            kind="attribution",
+            claim_ids=[entry.claim.claim_id],
+            evidence_ids=[e.evidence_id for e in entry.evidence if e.stance is Stance.SUPPORTS][:2],
+        )
+        for entry, reporters in missing
+    ]
+    return article.model_copy(
+        update={"sentences": [s.model_copy(update={"index": i}) for i, s in enumerate(sentences)]}
+    )
 
 
 def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArticle:
@@ -83,10 +129,7 @@ def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArti
             )
             kind = "attribution"
         elif reporters := _reporters(entry):
-            text = (
-                f"According to {reporters}: {claim.text.rstrip('.')}. "
-                "This has not been independently confirmed."
-            )
+            text = _attributed(reporters, claim.text)
             kind = "attribution"
             unconfirmed = unconfirmed or claim.text.rstrip(".")
             unknowns.append(f"{claim.text} ({label.value})"[:500])
@@ -271,6 +314,7 @@ class StoryWriterAgent(BaseAgent[WriterInput, WriterOutput]):
                 warnings.append(f"write_news needed {reply.repairs} repair attempt(s)")
             norm_article = _normalize_llm_article(reply.value, inp, ctx, reply.model.model_id)
             if norm_article is not None:
+                norm_article = with_reported_claims(norm_article, inp.ledger)
                 return AgentOutput(
                     output=WriterOutput(
                         refused=False,
