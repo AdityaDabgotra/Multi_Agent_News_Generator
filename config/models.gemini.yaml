@@ -40,6 +40,8 @@ roles:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
   citation_borderline:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  claim_group:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
   summarize_article:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
   pitch_news:

@@ -49,6 +49,8 @@ from meridian.agents.a18_pitcher import (
     PublisherProfile,
     render_pitch_markdown,
 )
+from meridian.agents.a19_claim_grouper import ClaimGrouperAgent, GroupInput
+from meridian.agents.a19_claim_grouper.agent import GROUP_ROLE
 from meridian.core import (
     PROFILES,
     BudgetGovernor,
@@ -425,6 +427,45 @@ async def _judge_source(
     return list(outcome.output.evidence)
 
 
+async def _drop_duplicates(
+    claims: list[Claim],
+    ctx: AgentContext,
+    *,
+    investigation_id: UUID,
+    limits: BudgetLimits,
+    now: datetime,
+) -> tuple[set[UUID], list[str]]:
+    """IDs of the claims to verify, and a note for each claim merged away (A19)."""
+    task = AgentTask(
+        task_id=uuid7(),
+        investigation_id=investigation_id,
+        agent_id="A19",
+        agent_version=ClaimGrouperAgent.agent_version,
+        prompt_version="group_claims@1",
+        objective="merge claims that state the same fact",
+        budget=BudgetSlice(
+            max_llm_calls=limits.max_llm_calls,
+            max_tokens=limits.max_tokens,
+            max_tool_calls=0,
+            deadline=now,
+            max_depth=limits.max_depth,
+        ),
+        idempotency_key=node_idempotency_key(
+            investigation_id, "A19", "claims", ClaimGrouperAgent.agent_version, "v1"
+        ),
+        created_at=now,
+    )
+    everything = {claim.claim_id for claim in claims}
+    outcome = await ClaimGrouperAgent().execute(task, GroupInput(claims=claims[:40]), ctx)
+    if outcome.output is None:
+        return everything, ["duplicate claims were not merged"]
+    text = {claim.claim_id: claim.text for claim in claims}
+    merged = outcome.output.merged_into
+    notes = [f'merged duplicate "{text[a]}" into "{text[b]}"' for a, b in merged.items()]
+    result = outcome.result
+    return everything - merged.keys(), [*result.warnings, *notes]
+
+
 async def generate_and_polish_news(
     topic: str,
     selected_items: Sequence[DiscoveredNewsItem],
@@ -477,6 +518,7 @@ async def generate_and_polish_news(
     if len(selected_items) > 1 and not can_compare:
         warnings.append("articles were not checked against each other (no evidence model)")
     passages_used = 0
+    drafted: list[tuple[DiscoveredNewsItem, Claim]] = []
     for item in selected_items:
         extracted: list[Claim] = []
         model_answered = False
@@ -530,87 +572,95 @@ async def generate_and_polish_news(
         elif not extracted:
             extracted = _fallback_claims_from_item(item, max_claims=3)
 
+        drafted.extend((item, claim) for claim in extracted)
+
+    # 2b. One fact, one claim: otherwise the same event gets several, differing verdicts.
+    if len(drafted) > 1 and not deterministic_only and router.has_role(GROUP_ROLE):
+        kept, notes = await _drop_duplicates(
+            [claim for _, claim in drafted], ctx, investigation_id=inv_id, limits=limits, now=now
+        )
+        drafted = [(item, claim) for item, claim in drafted if claim.claim_id in kept]
+        warnings.extend(notes)
+
+    for item, claim in drafted:
         group_id = lineage.group_of(item.snapshot_id)
         src_type = classify_source(item.publisher)
-        for claim in extracted:
-            start, end = claim.original_span
-            excerpt = item.full_text[start:end]
-            if not excerpt or len(excerpt) > 600:
-                excerpt = excerpt[:600]
-                end = start + len(excerpt)
-            if not excerpt:
+        start, end = claim.original_span
+        excerpt = item.full_text[start:end]
+        if not excerpt or len(excerpt) > 600:
+            excerpt = excerpt[:600]
+            end = start + len(excerpt)
+        if not excerpt:
+            continue
+        ev = Evidence(
+            evidence_id=uuid7(),
+            claim_ids=[claim.claim_id],
+            source_id=uuid7(),
+            article_id=item.article_id,
+            url=item.url,
+            publisher=item.publisher,
+            author=item.author,
+            published_at=item.published_at,
+            retrieved_at=now,
+            snapshot_ref=item.snapshot_ref,
+            snapshot_sha256=item.snapshot_sha256,
+            excerpt=excerpt,
+            excerpt_char_start=start,
+            excerpt_char_end=end,
+            evidence_type=src_type,
+            directness=(
+                Directness.PRIMARY
+                if src_type.value == "primary_official"
+                else Directness.DIRECT_SECONDARY
+            ),
+            stance=Stance.SUPPORTS,
+            stance_confidence=ConfidenceMeta(kind="rule_derived"),
+            origin_group_id=group_id,
+            credibility_profile_id=None,
+            extraction_method="llm_quarantined" if not deterministic_only else "rule",
+            verification_status=VerificationStatus.QUOTE_VERIFIED,
+        )
+        evidence = [ev]
+        # The claim's own article is one reporting origin. Corroboration or refutation can
+        # only come from OTHER origins: copies of the same report are never re-counted.
+        origins_read = {group_id}
+        complete = True
+        for other in selected_items:
+            other_group = lineage.group_of(other.snapshot_id)
+            if not can_compare or other_group == group_id or other.snapshot is None:
                 continue
-            ev = Evidence(
-                evidence_id=uuid7(),
-                claim_ids=[claim.claim_id],
-                source_id=uuid7(),
-                article_id=item.article_id,
-                url=item.url,
-                publisher=item.publisher,
-                author=item.author,
-                published_at=item.published_at,
-                retrieved_at=now,
-                snapshot_ref=item.snapshot_ref,
-                snapshot_sha256=item.snapshot_sha256,
-                excerpt=excerpt,
-                excerpt_char_start=start,
-                excerpt_char_end=end,
-                evidence_type=src_type,
-                directness=(
-                    Directness.PRIMARY
-                    if src_type.value == "primary_official"
-                    else Directness.DIRECT_SECONDARY
-                ),
-                stance=Stance.SUPPORTS,
-                stance_confidence=ConfidenceMeta(kind="rule_derived"),
-                origin_group_id=group_id,
-                credibility_profile_id=None,
-                extraction_method="llm_quarantined" if not deterministic_only else "rule",
-                verification_status=VerificationStatus.QUOTE_VERIFIED,
-            )
-            evidence = [ev]
-            # The claim's own article is one reporting origin. Corroboration or refutation can
-            # only come from OTHER origins: copies of the same report are never re-counted.
-            origins_read = {group_id}
-            complete = True
-            for other in selected_items:
-                other_group = lineage.group_of(other.snapshot_id)
-                if not can_compare or other_group == group_id or other.snapshot is None:
-                    continue
-                passages = _candidate_passages(claim, other.full_text)
-                if not passages:
-                    origins_read.add(other_group)
-                    continue
-                if passages_used + len(passages) > MAX_PASSAGES_PER_DRAFT:
-                    complete = False
-                    continue
-                passages_used += len(passages)
-                found = await _judge_source(
-                    claim,
-                    other,
-                    other.snapshot,
-                    passages,
-                    ctx,
-                    investigation_id=inv_id,
-                    limits=limits,
-                    now=now,
-                )
-                if found is None:
-                    complete = False
-                    warnings.append(f"could not check a claim against {other.publisher}")
-                    continue
+            passages = _candidate_passages(claim, other.full_text)
+            if not passages:
                 origins_read.add(other_group)
-                evidence.extend(
-                    e.model_copy(update={"origin_group_id": other_group}) for e in found
-                )
-
-            facts = ResearchFacts(
-                origins_read=len(origins_read),
-                complete=complete,
-                circular_origin_ids=frozenset(lineage.circular_group_ids),
+                continue
+            if passages_used + len(passages) > MAX_PASSAGES_PER_DRAFT:
+                complete = False
+                continue
+            passages_used += len(passages)
+            found = await _judge_source(
+                claim,
+                other,
+                other.snapshot,
+                passages,
+                ctx,
+                investigation_id=inv_id,
+                limits=limits,
+                now=now,
             )
-            ver = build_verification(claim, evidence, facts, now=now, policy=policy)
-            ledger.append(LedgerEntry(claim=claim, verification=ver, evidence=evidence))
+            if found is None:
+                complete = False
+                warnings.append(f"could not check a claim against {other.publisher}")
+                continue
+            origins_read.add(other_group)
+            evidence.extend(e.model_copy(update={"origin_group_id": other_group}) for e in found)
+
+        facts = ResearchFacts(
+            origins_read=len(origins_read),
+            complete=complete,
+            circular_origin_ids=frozenset(lineage.circular_group_ids),
+        )
+        ver = build_verification(claim, evidence, facts, now=now, policy=policy)
+        ledger.append(LedgerEntry(claim=claim, verification=ver, evidence=evidence))
 
     if not ledger:
         raise ValueError("selected articles produced no verifiable claims or quotes")

@@ -12,6 +12,7 @@ import pytest
 
 from meridian.agents.a04_research import FetchedDocument, SearchItem
 from meridian.agents.a18_pitcher import PublisherProfile, default_publishers, load_publishers
+from meridian.agents.a19_claim_grouper import may_merge
 from meridian.core import FixedClock, uuid7
 from meridian.core.errors import ConfigError
 from meridian.db import SqliteCaseStore
@@ -32,6 +33,7 @@ from meridian.orchestration import (
     pitch_news_to_publishers,
     summarize_discovered_item,
 )
+from meridian.schemas import Claim, ClaimType, Impact
 
 NOW = datetime(2026, 12, 16, 14, 0, tzinfo=UTC)
 PUBLISHERS_YAML = Path(__file__).parents[3] / "config" / "publishers.yaml"
@@ -483,3 +485,74 @@ def test_a_page_the_model_finds_no_claims_in_adds_none() -> None:
     )
     assert {e.publisher for entry in package.ledger for e in entry.evidence} == {"alpha.example"}
     assert "no checkable claim found in gamma.example" in package.warnings
+
+
+def _claim(text: str) -> Claim:
+    return Claim(
+        claim_id=uuid7(),
+        article_id=uuid7(),
+        text=text,
+        original_span=(0, len(text)),
+        claim_type=ClaimType.EVENT,
+        check_worthiness=0.5,
+        impact=Impact.MEDIUM,
+        verifiable=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        ("The bank raised the rate by 50 points to 6.00% on December 4, 2026.", True),
+        ("The bank cut the rate by 50 points to 6% on December 4.", False),
+        ("The bank raised the rate by 50 points from 5.50% to 6%.", False),
+        ("The bank did not raise the rate by 50 points to 6%.", False),
+        ("The bank raised the rate by 50 points to 6% on December 5.", False),
+    ],
+)
+def test_only_claims_with_the_same_figures_and_direction_may_merge(
+    other: str, expected: bool
+) -> None:
+    first = _claim("The bank raised the rate by 50 points to 6% on December 4.")
+    assert may_merge(first, _claim(other)) is expected
+
+
+def test_a_fact_stated_by_two_articles_is_verified_once() -> None:
+    def reply(req: object) -> str:
+        assert isinstance(req, CompletionRequest)
+        if "numbered claims" in req.messages[0].content:
+            return json.dumps({"groups": [[1, 2]]})
+        quote = "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points"
+        more = ", a statement confirmed." if "mortgage books" in req.messages[-1].content else "."
+        return json.dumps(
+            {
+                "claims": [
+                    {
+                        "text": quote + more,
+                        "original_quote": quote,
+                        "claim_type": "event",
+                        "check_worthiness": 0.9,
+                        "verifiable": True,
+                    }
+                ]
+            }
+        )
+
+    clock = FixedClock(NOW)
+    names = ("claim_extract", "claim_group")
+    router = ModelRouter(
+        {"p": FakeAdapter([reply] * 30)},
+        {n: RoleRoute(n, (ModelRef("p", "m1", "fam_a"),)) for n in names},
+        clock=clock,
+        rng=random.Random(0),
+    )
+    package = asyncio.run(
+        generate_and_polish_news(
+            "rate",
+            [_item("alpha", PAGE_ALPHA), _item("gamma", PAGE_GAMMA)],
+            router,
+            clock=clock,
+        )
+    )
+    assert len(package.ledger) == 1
+    assert any(w.startswith("merged duplicate") for w in package.warnings)

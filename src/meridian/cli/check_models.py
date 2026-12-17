@@ -32,6 +32,7 @@ from meridian.agents.a13_neutrality.schemas import RawNeutralityReply
 from meridian.agents.a14_citation_verifier.schemas import RawBorderlineReply
 from meridian.agents.a17_summarizer.schemas import RawArticleSummary
 from meridian.agents.a18_pitcher.schemas import RawPitch
+from meridian.agents.a19_claim_grouper.schemas import RawClaimGroups
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock
 from meridian.core.errors import ConfigError, MeridianError
 from meridian.models import Message, build_router, load_models_config
@@ -61,6 +62,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
     "neutrality_audit": RawNeutralityReply,
     "citation_borderline": RawBorderlineReply,
     "summarize_article": RawArticleSummary,
+    "claim_group": RawClaimGroups,
     "pitch_news": RawPitch,
 }
 

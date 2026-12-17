@@ -115,6 +115,7 @@ QUARANTINED_AGENT_DIRS = (
     "a05_evidence_analyst",
     "a06_provenance",
     "a17_summarizer",
+    "a19_claim_grouper",
 )
 
 
