@@ -383,8 +383,8 @@ async def _judge_source(
     investigation_id: UUID,
     limits: BudgetLimits,
     now: datetime,
-) -> list[Evidence] | None:
-    """What one other article says about a claim (quarantined A05). ``None``: not checked."""
+) -> list[Evidence] | str:
+    """What one other article says about a claim (A05), or why it could not be checked."""
     task = AgentTask(
         task_id=uuid7(),
         investigation_id=investigation_id,
@@ -423,7 +423,10 @@ async def _judge_source(
         ctx,
     )
     if outcome.output is None:
-        return None
+        error = outcome.result.error
+        return error.code.value if error else "no result"
+    if not outcome.output.evidence and outcome.output.counts.get("model_output_invalid"):
+        return "model_output_invalid"  # an unreadable reply is not "read and found nothing"
     return list(outcome.output.evidence)
 
 
@@ -657,9 +660,9 @@ async def generate_and_polish_news(
                 limits=limits,
                 now=now,
             )
-            if found is None:
+            if isinstance(found, str):
                 complete = False
-                warnings.append(f"could not check a claim against {other.publisher}")
+                warnings.append(f"could not check a claim against {other.publisher} ({found})")
                 continue
             origins_read.add(other_group)
             evidence.extend(e.model_copy(update={"origin_group_id": other_group}) for e in found)
@@ -726,7 +729,7 @@ async def generate_and_polish_news(
         selected_article_ids=[item.article_id for item in selected_items],
         ledger=ledger,
         editorial=editorial,
-        warnings=list(dict.fromkeys(warnings)),
+        warnings=list(dict.fromkeys([*warnings, *editorial.warnings])),
     )
 
 

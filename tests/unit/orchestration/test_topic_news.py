@@ -626,3 +626,46 @@ def test_single_source_claims_a_model_draft_skips_are_added_with_their_source() 
     assert all(s.text.startswith("According to alpha.example: ") for s in result.sentences)
     assert [s.index for s in result.sentences] == list(range(len(result.sentences)))
     assert with_reported_claims(result, package.ledger) == result  # nothing is added twice
+
+
+def test_a_failed_source_check_says_why_and_the_draft_does_not_overstate() -> None:
+    quote = "The Northern Reserve Bank raised its benchmark interest rate by 25 basis points"
+    claims = {
+        "claims": [
+            {
+                "text": quote + ".",
+                "original_quote": quote,
+                "claim_type": "event",
+                "check_worthiness": 0.9,
+                "verifiable": True,
+            }
+        ]
+    }
+    clock = FixedClock(NOW)
+    providers = {
+        "good": FakeAdapter([lambda _: json.dumps(claims)] * 10),
+        "bad": FakeAdapter([lambda _: "not json"] * 60),
+    }
+    routes = {
+        name: RoleRoute(name, (ModelRef(provider, "m1", "fam_a"),))
+        for name, provider in (
+            ("claim_extract", "good"),
+            ("evidence_stance", "bad"),
+            ("evidence_context", "bad"),
+        )
+    }
+    router = ModelRouter(providers, routes, clock=clock, rng=random.Random(0))
+    package = asyncio.run(
+        generate_and_polish_news(
+            "rate",
+            [_item("alpha", PAGE_ALPHA), _item("gamma", PAGE_GAMMA)],
+            router,
+            clock=clock,
+        )
+    )
+    assert any(
+        w.startswith("could not check a claim against gamma.example (") for w in package.warnings
+    )
+    assert package.editorial.gate is not None
+    texts = [s.text for s in package.editorial.gate.article.sentences]
+    assert any(t.endswith("This could not be fully checked.") for t in texts)

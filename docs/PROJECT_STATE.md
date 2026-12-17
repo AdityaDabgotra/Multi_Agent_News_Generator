@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 24.9 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 24.10 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -574,6 +574,8 @@ Open: the word-overlap pre-filter (0.25) is a guess and misses paraphrases; no r
 
 **24.9 (2026-12-16), single-source claims in the article.** Owner confirmed 24.8 on a real run. The model draft left out every single-source claim. `with_reported_claims` (A12) now appends each one, attributed, and drops the model's vague note about them. It applies to every model-written draft, not only the studio. Open: two article sentences can still overlap ("retained its stance" repeats the rate rise); the headline is still the model's. Not yet run with a real model.
 
+**24.10 (2026-12-16), a degraded run must say so.** On the 24.9 real run two source checks and the model writer failed, with no reason printed. Studio warnings now carry the failure code and the editorial warnings. The fallback draft puts supported claims first, cuts the headline at a word, and writes "could not be fully checked" for `unverified` claims. Open: A05 marked a claim with two statements as supported by passages that state only one of them.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -1014,7 +1016,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1865 passed
+pytest                         # expect: 1866 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy

@@ -42,10 +42,30 @@ def _reporters(entry: LedgerEntry) -> str:
     return ", ".join(list(names)[:3])
 
 
-def _attributed(reporters: str, claim: str) -> str:
-    return (
-        f"According to {reporters}: {claim.rstrip('.')}. This has not been independently confirmed."
+def _attributed(reporters: str, entry: LedgerEntry) -> str:
+    # "unverified" means we could not look properly; do not imply that we looked and found nothing.
+    note = (
+        "This could not be fully checked."
+        if entry.verification.label is Label.UNVERIFIED
+        else "This has not been independently confirmed."
     )
+    return f"According to {reporters}: {entry.claim.text.rstrip('.')}. {note}"
+
+
+# Best supported first, so the fallback draft and its headline lead with what was confirmed.
+_LEAD_ORDER = (Label.STRONGLY_SUPPORTED, Label.SUPPORTED, Label.PARTIALLY_SUPPORTED)
+
+
+def _lead_rank(entry: LedgerEntry) -> int:
+    label = entry.verification.label
+    return _LEAD_ORDER.index(label) if label in _LEAD_ORDER else len(_LEAD_ORDER)
+
+
+def _headline(text: str) -> str:
+    """Cut at a word, never in the middle of one or of a phrase's last word."""
+    if len(text) <= 120:
+        return text
+    return text[:117].rsplit(" ", 1)[0].rstrip(",;:") + "..."
 
 
 def with_reported_claims(article: GeneratedArticle, ledger: list[LedgerEntry]) -> GeneratedArticle:
@@ -75,7 +95,7 @@ def with_reported_claims(article: GeneratedArticle, ledger: list[LedgerEntry]) -
     sentences += [
         ArticleSentence(
             index=0,
-            text=_attributed(reporters, entry.claim.text),
+            text=_attributed(reporters, entry),
             kind="attribution",
             claim_ids=[entry.claim.claim_id],
             evidence_ids=[e.evidence_id for e in entry.evidence if e.stance is Stance.SUPPORTS][:2],
@@ -93,7 +113,7 @@ def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArti
     headline_parts: list[str] = []
     unconfirmed = ""
 
-    for entry in inp.ledger:
+    for entry in sorted(inp.ledger, key=_lead_rank):
         claim = entry.claim
         ver = entry.verification
         ev_ids = [
@@ -129,7 +149,7 @@ def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArti
             )
             kind = "attribution"
         elif reporters := _reporters(entry):
-            text = _attributed(reporters, claim.text)
+            text = _attributed(reporters, entry)
             kind = "attribution"
             unconfirmed = unconfirmed or claim.text.rstrip(".")
             unknowns.append(f"{claim.text} ({label.value})"[:500])
@@ -156,11 +176,11 @@ def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArti
         )
 
     if not headline_parts and unconfirmed:
-        headline = f"Reported, not yet confirmed: {unconfirmed}"[:160]
+        headline = _headline(f"Reported, not yet confirmed: {unconfirmed}")
     elif not headline_parts:
         headline = f"{inp.genre.replace('_', ' ').title()}: Claim Summary"
     else:
-        headline = headline_parts[0][:160]
+        headline = _headline(headline_parts[0])
 
     return GeneratedArticle(
         article_id=ctx.new_id(),
