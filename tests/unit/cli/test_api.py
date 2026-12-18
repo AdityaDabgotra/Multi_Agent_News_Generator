@@ -1,0 +1,155 @@
+"""The JSON API for the Next.js app, over a real socket. SYNTHETIC data."""
+
+import threading
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from meridian.agents.a04_research import FetchedDocument, SearchItem
+from meridian.cli.api import Api, make_api_server
+from meridian.cli.web import App, TopicStudio
+from meridian.evidence import build_snapshot
+from meridian.models import FakeAdapter, ModelRouter
+
+KEY = "k" * 40
+NOW = datetime(2026, 12, 16, 14, 0, tzinfo=UTC)
+TEXT = (
+    "By Jordan Lee\n\n"
+    "The city utility launched a 120 megawatt solar microgrid on Wednesday. "
+    "Local hospitals and transit lines will receive priority clean power."
+)
+
+
+class Search:
+    async def search(self, query: str, *, max_results: int, date_to: object) -> list[SearchItem]:
+        return [
+            SearchItem(
+                url="https://news.example/topic",
+                title="City Solar Grid Launches",
+                snippet="Solar.",
+                published_at=NOW,
+            )
+        ]
+
+
+class Fetch:
+    async def fetch(self, url: str) -> FetchedDocument:
+        snap, norm = build_snapshot(
+            url=url,
+            final_url=url,
+            retrieved_at=NOW,
+            text=TEXT,
+            extraction_method="trafilatura",
+            extraction_quality=1.0,
+            tool="test",
+            title="City Solar Grid Launches",
+            published_at=NOW,
+        )
+        return FetchedDocument(snapshot=snap, text=norm)
+
+
+def make(folder: Path) -> tuple[TopicStudio, App]:
+    studio = TopicStudio(
+        folder,
+        search=Search(),
+        fetch=Fetch(),
+        router=ModelRouter({"p": FakeAdapter([])}, {}),
+        deterministic_only=True,
+    )
+    return studio, App(["--config=c.yaml"], folder, lambda argv, out: 0, studio=studio)
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Iterator[httpx.Client]:
+    server = make_api_server(Api(KEY, tmp_path, make), 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    with httpx.Client(base_url=url, trust_env=False) as client:
+        yield client
+    server.shutdown()
+    server.server_close()
+
+
+def who(email: str = "a@example.com", key: str = KEY) -> dict[str, str]:
+    return {"X-Meridian-Key": key, "X-Meridian-User": email}
+
+
+def wait_done(client: httpx.Client, headers: dict[str, str]) -> dict[str, Any]:
+    for _ in range(100):
+        state: dict[str, Any] = client.get("/api/state", headers=headers).json()
+        if state["task"] is None or state["task"]["state"] != "running":
+            return state
+        time.sleep(0.05)
+    raise AssertionError("the task did not finish")
+
+
+def test_a_short_key_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        Api("short", tmp_path, make)
+
+
+def test_only_the_next_app_with_the_right_key_gets_in(site: httpx.Client) -> None:
+    assert site.get("/api/state").status_code == 401
+    assert site.get("/api/state", headers=who(key="x" * 40)).status_code == 401
+    assert site.get("/api/state", headers={"X-Meridian-Key": KEY}).status_code == 400
+    assert site.get("/api/state", headers=who()).status_code == 200
+    wrong_host = {**who(), "Host": "evil.example"}
+    assert site.get("/api/state", headers=wrong_host).status_code == 403
+
+
+def test_the_studio_runs_end_to_end_and_each_person_has_their_own(site: httpx.Client) -> None:
+    me = who()
+    first = site.post("/api/discover", json={"topic": "City solar", "maxPages": 2}, headers=me)
+    assert first.status_code == 202
+    state = wait_done(site, me)
+    assert state["task"]["state"] == "done"
+    (article,) = state["articles"]
+    assert article["author"] == "Jordan Lee" and article["publisher"] == "news.example"
+    text = site.get("/api/article", params={"id": article["id"]}, headers=me).json()["text"]
+    assert "120 megawatt" in text
+
+    site.post("/api/summarize", json={"id": article["id"]}, headers=me)
+    assert wait_done(site, me)["articles"][0]["summary"]
+
+    site.post(
+        "/api/generate",
+        json={"selected": [article["id"]], "genre": "news", "angle": ""},
+        headers=me,
+    )
+    package = wait_done(site, me)["package"]
+    assert package["refused"] is False and package["headline"]
+    assert package["ledger"][0]["sources"][0]["origin"] is True
+
+    publishers = site.get("/api/publishers", headers=me).json()
+    site.post(
+        "/api/pitch",
+        json={"publisherIds": [publishers[0]["id"]], "note": "Regional story."},
+        headers=me,
+    )
+    pitches = wait_done(site, me)["pitches"]
+    assert pitches and pitches[0]["body"]
+
+    other = wait_done(site, who("b@example.com"))
+    assert other["articles"] == [] and other["package"] is None
+
+
+def test_bad_requests_start_nothing(site: httpx.Client) -> None:
+    me = who()
+    assert site.post("/api/generate", json={"selected": "x"}, headers=me).status_code == 400
+    assert (
+        site.post("/api/generate", json={"selected": [], "genre": "poem"}, headers=me).status_code
+        == 400
+    )
+    assert (
+        site.post("/api/discover", json={"topic": "x", "maxPages": "3"}, headers=me).status_code
+        == 400
+    )
+    assert site.post("/api/discover", content=b"not json", headers=me).status_code == 400
+    site.post("/api/discover", json={"topic": "x"}, headers=me)  # too short: reported as an error
+    assert wait_done(site, me)["task"]["error"]
+    assert site.get("/api/nothing", headers=me).status_code == 404

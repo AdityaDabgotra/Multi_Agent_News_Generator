@@ -80,6 +80,11 @@ python -m meridian.cli.analyze_article --article story.txt --max-claims 2 --prov
 
 Add `--report data/report.html` for a readable page of the results. Needs Ollama (or a hosted `--config`), and `TAVILY_API_KEY` unless `--list-only`. One verdict per claim, none for the whole article. `--challenge auto|always|off` controls the search for counter-evidence (default: only when a claim would be upheld). Labels are uncalibrated drafts.
 
+## Web app (Next.js, Google sign-in)
+
+A polished signed-in interface lives in `web/`. See `web/README.md` for the Google OAuth setup and
+the two commands that run it (`python -m meridian.cli.api` and `npm run dev`).
+
 ## Topic-to-News Workflow & Web Studio
 
 Scan the web for existing news on a topic (with full article text, author, and publish date), generate article summaries (`A17`), select sources to draft and polish an evidence-cited news article (`A03` + lineage + `A12`–`A15`), and pitch it to target publishers or news portals (`A18`):

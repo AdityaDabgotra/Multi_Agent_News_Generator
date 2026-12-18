@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 24.11 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 25 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -578,6 +578,14 @@ Open: the word-overlap pre-filter (0.25) is a guess and misses paraphrases; no r
 
 **24.11 (2026-12-16).** On the 24.10 real run source checks, the writer and the neutrality audit failed with `provider_down`, and inflation and GDP claims were dropped as off topic. Failure warnings now include the provider's message; `group_claims@4` limits off topic to adverts, navigation and different subjects. Open: one model per role and a breaker that opens after 5 failures mean one bad stretch degrades the whole draft; decide on waiting or a fallback model once the message is known.
 
+### 2.42 Step 25: Next.js web app with Google sign-in (2026-12-18)
+
+Owner found the stdlib page (`cli/web.py`) too plain and asked for a polished Next.js frontend with NextAuth and Google OAuth. The old page still works and is unchanged.
+- `src/meridian/cli/api.py`: stdlib JSON API on 127.0.0.1:8001. Needs header `X-Meridian-Key` (env `MERIDIAN_API_KEY`, 32+ chars, compared in constant time), `X-Meridian-User` (email), and a local Host header. One `TopicStudio` and fact-check `App` per person (folder named by a hash of the email). Studio actions run as background tasks (`running`/`done`/`error`); one at a time per person; state is polled. Tests: `tests/unit/cli/test_api.py`.
+- `web/`: Next.js 15 (App Router), React 19, TypeScript, Tailwind 3, next-auth 4 (Google, JWT sessions, 7 days). The browser only calls `/api/backend/*`, a route handler that checks the session and an allowlist of paths and methods, refuses a cross-site POST, and forwards with the key. `ALLOWED_EMAILS` / `ALLOWED_DOMAIN` limit who may sign in.
+- Pages: landing, login, News Studio (5 steps: scan, choose sources, generate, article with claim verdicts, pitch), Fact-check (report in a sandboxed iframe). Light and dark themes.
+- Checked in the author's sandbox: python tests, `tsc`, `next lint`, `next build`, and over HTTP with a locally minted session cookie: signed-out redirects, session access through the proxy, allowlist, cross-site POST refused, Python API refusing a missing key. NOT checked: real Google sign-in (needs the owner's keys), a browser rendering, a real model run through the UI.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -1018,7 +1026,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1866 passed
+pytest                         # expect: 1870 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy
