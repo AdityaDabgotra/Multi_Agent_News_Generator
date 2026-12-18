@@ -424,7 +424,7 @@ async def _judge_source(
     )
     if outcome.output is None:
         error = outcome.result.error
-        return error.code.value if error else "no result"
+        return f"{error.code.value}: {error.message[:200]}" if error else "no result"
     if not outcome.output.evidence and outcome.output.counts.get("model_output_invalid"):
         return "model_output_invalid"  # an unreadable reply is not "read and found nothing"
     return list(outcome.output.evidence)
@@ -445,7 +445,7 @@ async def _drop_duplicates(
         investigation_id=investigation_id,
         agent_id="A19",
         agent_version=ClaimGrouperAgent.agent_version,
-        prompt_version="group_claims@3",
+        prompt_version="group_claims@4",
         objective="merge claims that state the same fact",
         budget=BudgetSlice(
             max_llm_calls=limits.max_llm_calls,
@@ -455,7 +455,7 @@ async def _drop_duplicates(
             max_depth=limits.max_depth,
         ),
         idempotency_key=node_idempotency_key(
-            investigation_id, "A19", "claims", ClaimGrouperAgent.agent_version, "v3"
+            investigation_id, "A19", "claims", ClaimGrouperAgent.agent_version, "v4"
         ),
         created_at=now,
     )

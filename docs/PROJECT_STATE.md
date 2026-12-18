@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 24.10 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 24.11 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -575,6 +575,8 @@ Open: the word-overlap pre-filter (0.25) is a guess and misses paraphrases; no r
 **24.9 (2026-12-16), single-source claims in the article.** Owner confirmed 24.8 on a real run. The model draft left out every single-source claim. `with_reported_claims` (A12) now appends each one, attributed, and drops the model's vague note about them. It applies to every model-written draft, not only the studio. Open: two article sentences can still overlap ("retained its stance" repeats the rate rise); the headline is still the model's. Not yet run with a real model.
 
 **24.10 (2026-12-16), a degraded run must say so.** On the 24.9 real run two source checks and the model writer failed, with no reason printed. Studio warnings now carry the failure code and the editorial warnings. The fallback draft puts supported claims first, cuts the headline at a word, and writes "could not be fully checked" for `unverified` claims. Open: A05 marked a claim with two statements as supported by passages that state only one of them.
+
+**24.11 (2026-12-16).** On the 24.10 real run source checks, the writer and the neutrality audit failed with `provider_down`, and inflation and GDP claims were dropped as off topic. Failure warnings now include the provider's message; `group_claims@4` limits off topic to adverts, navigation and different subjects. Open: one model per role and a breaker that opens after 5 failures mean one bad stretch degrades the whole draft; decide on waiting or a fallback model once the message is known.
 
 ## 3. Architecture in brief (from the blueprint)
 

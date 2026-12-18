@@ -355,7 +355,9 @@ class StoryWriterAgent(BaseAgent[WriterInput, WriterOutput]):
                 "LLM draft failed ledger citation checks; fell back to deterministic draft"
             )
         except RouterError as exc:
-            warnings.append(f"write_news failed ({exc.code.value}); used deterministic draft")
+            warnings.append(
+                f"write_news failed ({exc.code.value}: {str(exc)[:200]}); used deterministic draft"
+            )
 
         fallback = _deterministic_article(inp, ctx)
         return AgentOutput(
