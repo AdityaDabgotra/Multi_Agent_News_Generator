@@ -32,7 +32,7 @@ from meridian.agents.a18_pitcher import PublisherProfile, default_publishers, lo
 from meridian.cli import analyze_article
 from meridian.cli.replay import ReplayCache, ReplayFetch, ReplaySearch
 from meridian.cli.try_research import close_all, open_fetch, open_search
-from meridian.core import SystemClock
+from meridian.core import SystemClock, load_dotenv
 from meridian.models import ModelRouter, build_router, load_models_config
 from meridian.orchestration import (
     DiscoveredNewsItem,
@@ -721,6 +721,7 @@ def _run_analysis(argv: Sequence[str], out: TextIO) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     p = argparse.ArgumentParser(prog="web", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--reports", default="data/reports", help="where reports and pitches are saved")

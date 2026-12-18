@@ -23,6 +23,12 @@ from meridian.verification import VerificationPolicy, WeightedEvidence, default_
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _no_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A real .env in the working folder must never change what a test sees."""
+    monkeypatch.setenv("MERIDIAN_DISABLE_DOTENV", "1")
+
+
 @pytest.fixture
 def repo_root() -> Path:
     return REPO_ROOT

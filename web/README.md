@@ -40,12 +40,19 @@ model quota. Set one of them.
 
 ## 3. Run (two terminals)
 
+First, in the project root (not in `web/`), copy `.env.example` to `.env` and fill it in:
+
+```
+GEMINI_API_KEY=your gemini key
+TAVILY_API_KEY=your tavily key
+MERIDIAN_API_KEY=same value as in web/.env.local
+```
+
+The Python commands read this file by themselves, so nothing needs setting in the terminal.
+
 Terminal 1, the Python API, from the project root:
 
 ```powershell
-$env:GEMINI_API_KEY = "your gemini key"
-$env:TAVILY_API_KEY = "your tavily key"
-$env:MERIDIAN_API_KEY = "same value as in web/.env.local"
 python -m meridian.cli.api --config config/models.gemini.yaml --provider tavily --tavily-topic news --cache data/webcache
 ```
 

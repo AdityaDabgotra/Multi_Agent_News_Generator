@@ -39,7 +39,7 @@ from meridian.cli.try_research import (
     stop_reason_detail,
     verdict_for,
 )
-from meridian.core import SystemClock, uuid7
+from meridian.core import SystemClock, load_dotenv, uuid7
 from meridian.core.errors import ConfigError, PolicyError
 from meridian.models import build_router, load_models_config
 from meridian.prompting import PromptError
@@ -276,6 +276,7 @@ def main(
     search: SearchPort | None = None,
     fetch: FetchPort | None = None,
 ) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     stream = out if out is not None else sys.stdout
     if out is None and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")

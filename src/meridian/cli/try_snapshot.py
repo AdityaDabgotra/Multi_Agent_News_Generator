@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, TextIO
 from uuid import UUID
 
+from meridian.core import load_dotenv
 from meridian.core.clock import Clock, SystemClock
 from meridian.core.errors import ConfigError
 from meridian.evidence import (
@@ -314,6 +315,7 @@ def main(
     transport: Any = None,
     clock: Clock | None = None,
 ) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     out = out or sys.stdout
     clock = clock or SystemClock()
     args = build_parser().parse_args(argv)

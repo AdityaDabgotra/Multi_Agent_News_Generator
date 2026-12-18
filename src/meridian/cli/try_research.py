@@ -47,7 +47,14 @@ from meridian.agents.a04_research import (
     SearchPort,
 )
 from meridian.agents.a05_evidence_analyst import PROMPTS_DIR as ANALYST_PROMPTS
-from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, load_profiles, uuid7
+from meridian.core import (
+    BudgetGovernor,
+    BudgetLimits,
+    SystemClock,
+    load_dotenv,
+    load_profiles,
+    uuid7,
+)
 from meridian.core.errors import ConfigError, PolicyError
 from meridian.evidence import FileSnapshotStore, SnapshotError
 from meridian.evidence.temporal import temporal_flags, time_reference
@@ -659,6 +666,7 @@ def main(
     search: SearchPort | None = None,
     fetch: FetchPort | None = None,
 ) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     stream = out if out is not None else sys.stdout
     if out is None and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")

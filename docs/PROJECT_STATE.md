@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 25 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 25.1 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -586,6 +586,8 @@ Owner found the stdlib page (`cli/web.py`) too plain and asked for a polished Ne
 - Pages: landing, login, News Studio (5 steps: scan, choose sources, generate, article with claim verdicts, pitch), Fact-check (report in a sandboxed iframe). Light and dark themes.
 - Checked in the author's sandbox: python tests, `tsc`, `next lint`, `next build`, and over HTTP with a locally minted session cookie: signed-out redirects, session access through the proxy, allowlist, cross-site POST refused, Python API refusing a missing key. NOT checked: real Google sign-in (needs the owner's keys), a browser rendering, a real model run through the UI.
 
+**25.1 (2026-12-18).** Python reads keys from a `.env` file in the working folder (`core/envfile.py`, called first in every CLI `main`). A terminal variable wins; `MERIDIAN_ENV_FILE` names another file; the test suite sets `MERIDIAN_DISABLE_DOTENV` so a real `.env` cannot change tests. `.env.example` at the root; `.env` was already git-ignored.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -1026,7 +1028,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1870 passed
+pytest                         # expect: 1874 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy

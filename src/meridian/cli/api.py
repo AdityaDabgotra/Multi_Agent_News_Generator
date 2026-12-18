@@ -1,11 +1,12 @@
 """JSON API behind the Next.js app. Only that app may call it.
 
-    $env:MERIDIAN_API_KEY = "<32 or more random characters, the same value as in web/.env.local>"
     python -m meridian.cli.api --config config/models.gemini.yaml --provider tavily \\
         --tavily-topic news --cache data/webcache
 
-Next.js signs people in with Google. It then calls this server with the shared key and the
-signed-in person's email, so each person gets a separate studio, check and saved-files folder.
+Put MERIDIAN_API_KEY (32+ random characters, the same value as in web/.env.local) in the
+.env file in the project root. Next.js signs people in with Google. It then calls this server
+with the shared key and the signed-in person's email, so each person gets a separate studio,
+check and saved-files folder.
 Nothing here is meant to be opened from a browser, so keep it on this computer.
 """
 
@@ -28,6 +29,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from meridian.cli import analyze_article
 from meridian.cli.web import App, TopicStudio
+from meridian.core import load_dotenv
 from meridian.orchestration import TopicNewsPackage
 
 MAX_BODY_BYTES = 200_000
@@ -387,6 +389,7 @@ def _factory_from_args(args: argparse.Namespace) -> SessionFactory:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     p = argparse.ArgumentParser(prog="api", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--port", type=int, default=8001)
     p.add_argument("--reports", default="data/reports", help="where each person's files are saved")

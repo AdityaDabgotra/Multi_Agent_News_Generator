@@ -80,6 +80,13 @@ python -m meridian.cli.analyze_article --article story.txt --max-claims 2 --prov
 
 Add `--report data/report.html` for a readable page of the results. Needs Ollama (or a hosted `--config`), and `TAVILY_API_KEY` unless `--list-only`. One verdict per claim, none for the whole article. `--challenge auto|always|off` controls the search for counter-evidence (default: only when a claim would be upheld). Labels are uncalibrated drafts.
 
+## Keys in a `.env` file
+
+Copy `.env.example` to `.env` in the project root and fill in `GEMINI_API_KEY`, `TAVILY_API_KEY`
+(and `MERIDIAN_API_KEY` for the web app). Every `python -m meridian.cli...` command reads it
+automatically, so you no longer set `$env:...` in each terminal. A variable set in the terminal
+still wins over the file. `.env` is git-ignored.
+
 ## Web app (Next.js, Google sign-in)
 
 A polished signed-in interface lives in `web/`. See `web/README.md` for the Google OAuth setup and

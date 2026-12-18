@@ -30,7 +30,7 @@ from meridian.agents.a03_claim_extractor import (
     ClaimExtractionInput,
     ClaimExtractorAgent,
 )
-from meridian.core import PROFILES, BudgetError, BudgetGovernor, SystemClock, uuid7
+from meridian.core import PROFILES, BudgetError, BudgetGovernor, SystemClock, load_dotenv, uuid7
 from meridian.core.errors import ConfigError
 from meridian.models import (
     CompletionRequest,
@@ -385,6 +385,7 @@ def main(
     environ: Mapping[str, str] | None = None,
     out: TextIO | None = None,
 ) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     stream = out if out is not None else sys.stdout
     if out is None and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to a legacy codepage

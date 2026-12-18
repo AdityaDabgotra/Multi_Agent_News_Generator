@@ -33,7 +33,7 @@ from meridian.agents.a05_evidence_analyst import (
     EvidenceAnalystAgent,
     PassageRef,
 )
-from meridian.core import PROFILES, BudgetGovernor, SystemClock, uuid7
+from meridian.core import PROFILES, BudgetGovernor, SystemClock, load_dotenv, uuid7
 from meridian.core.errors import ConfigError
 from meridian.evidence import FileSnapshotStore, SnapshotError
 from meridian.ingestion import SnapshotsConfig, fetch_and_snapshot, load_snapshots_config
@@ -243,6 +243,7 @@ def main(
     environ: Mapping[str, str] | None = None,
     out: TextIO | None = None,
 ) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     stream = out if out is not None else sys.stdout
     if out is None and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")

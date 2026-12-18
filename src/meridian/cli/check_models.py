@@ -33,7 +33,7 @@ from meridian.agents.a14_citation_verifier.schemas import RawBorderlineReply
 from meridian.agents.a17_summarizer.schemas import RawArticleSummary
 from meridian.agents.a18_pitcher.schemas import RawPitch
 from meridian.agents.a19_claim_grouper.schemas import RawClaimGroups
-from meridian.core import BudgetGovernor, BudgetLimits, SystemClock
+from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, load_dotenv
 from meridian.core.errors import ConfigError, MeridianError
 from meridian.models import Message, build_router, load_models_config
 
@@ -98,6 +98,7 @@ def main(
     environ: Mapping[str, str] | None = None,
     out: TextIO | None = None,
 ) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     stream = out if out is not None else sys.stdout
     parser = argparse.ArgumentParser(prog="check_models", description=__doc__.split("\n")[0])
     parser.add_argument("--config", default="config/models.yaml")

@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
+from meridian.core import load_dotenv
 from meridian.core.errors import ConfigError
 from meridian.tools.fetch_gateway import (
     FetchConfig,
@@ -155,6 +156,7 @@ def main(
     resolver: Any = None,
     transport: Any = None,
 ) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     out = out or sys.stdout
     args = build_parser().parse_args(argv)
     if args.command == "selftest":

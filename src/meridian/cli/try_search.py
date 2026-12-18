@@ -24,6 +24,7 @@ from typing import Any, TextIO
 
 from pydantic import ValidationError
 
+from meridian.core import load_dotenv
 from meridian.core.clock import Clock
 from meridian.core.errors import ConfigError
 from meridian.tools.search import (
@@ -162,6 +163,7 @@ def main(
     transport: Any = None,
     clock: Clock | None = None,
 ) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     out = out or sys.stdout
     args = build_parser().parse_args(argv)
     try:

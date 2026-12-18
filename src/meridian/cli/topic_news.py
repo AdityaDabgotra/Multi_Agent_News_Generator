@@ -17,7 +17,7 @@ from meridian.agents.a04_research import FetchPort, SearchPort
 from meridian.agents.a18_pitcher import default_publishers, load_publishers
 from meridian.cli.replay import ReplayCache, ReplayFetch, ReplaySearch
 from meridian.cli.try_research import _print, close_all, open_fetch, open_search
-from meridian.core import SystemClock
+from meridian.core import SystemClock, load_dotenv
 from meridian.core.errors import ConfigError, MeridianError
 from meridian.db import SqliteCaseStore
 from meridian.models import build_router, load_models_config
@@ -227,6 +227,7 @@ def main(
     search: SearchPort | None = None,
     fetch: FetchPort | None = None,
 ) -> int:
+    load_dotenv()  # keys from a .env file, if there is one
     stream = out if out is not None else sys.stdout
     if out is None and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
