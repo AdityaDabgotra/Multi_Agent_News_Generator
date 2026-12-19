@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 25.1 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 25.2 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -588,6 +588,13 @@ Owner found the stdlib page (`cli/web.py`) too plain and asked for a polished Ne
 
 **25.1 (2026-12-18).** Python reads keys from a `.env` file in the working folder (`core/envfile.py`, called first in every CLI `main`). A terminal variable wins; `MERIDIAN_ENV_FILE` names another file; the test suite sets `MERIDIAN_DISABLE_DOTENV` so a real `.env` cannot change tests. `.env.example` at the root; `.env` was already git-ignored.
 
+**25.2 (2026-12-19), security audit and fixes.** Meridian does not use LangGraph (that is StackMigrate); it has its own agent pipeline. Audit: bandit, ruff `S`, pip-audit, npm audit, secret scan of the tree and git history, manual review, and a live local pentest (canary server, forged session cookies, SSRF encodings, oversized and stalled requests). No Critical or High findings. Fixed with regression tests:
+- Medium: Next.js sent no Content-Security-Policy or HSTS (now both; CSP untested in a real browser, remove it from `next.config.mjs` if the UI looks broken).
+- Medium: with no `ALLOWED_EMAILS`/`ALLOWED_DOMAIN`, any Google account was accepted (now closed in production, open only under `npm run dev`).
+- Low: stalled client held a Python API thread forever (30 s socket timeout); topic length uncapped server-side (200); proxy buffered oversized bodies and answered 502 (413 now); custom outlet email and links unvalidated (mailto parameter injection, `javascript:` link accepted; now a strict email pattern and http(s)-only links in `PublisherProfile`); Next bundled a vulnerable PostCSS (override, `npm audit` 0).
+- Reviewed, not vulnerable: SSRF (11 encodings blocked, 0 canary hits), cross-user isolation, forged cookies, path allowlist, SQL (all parameterized), no eval/exec/pickle/subprocess, Jinja sandboxed, privileged agents get `data_text()`-sanitized claims, quarantined agents have no tools.
+- Remaining: no per-user rate limit or disk cleanup; the `.env` loader trusts the working folder; prompt injection into quarantined models is bounded by design (verified quotes, schema, citation checks) but cannot be tested without a live model.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -1028,7 +1035,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1874 passed
+pytest                         # expect: 1890 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy

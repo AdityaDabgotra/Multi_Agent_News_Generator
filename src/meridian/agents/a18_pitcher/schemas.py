@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from meridian.core.errors import ConfigError
 from meridian.schemas import GeneratedArticle, MeridianModel
+
+# A plain address: no spaces, quotes, line breaks, "?" or "&", so it cannot add mail headers.
+_EMAIL = r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$"
 
 
 class PublisherProfile(MeridianModel):
@@ -21,9 +25,24 @@ class PublisherProfile(MeridianModel):
     beats: tuple[str, ...] = Field(default_factory=tuple, max_length=12)
     tone: str = Field(min_length=1, max_length=160)
     max_words: int = Field(default=180, ge=50, le=500)
-    submission_email: str | None = Field(default=None, max_length=200)
+    submission_email: str | None = Field(default=None, max_length=200, pattern=_EMAIL)
     portal_url: str | None = Field(default=None, max_length=400)
     webhook_url: str | None = Field(default=None, max_length=400)
+
+    @field_validator("portal_url", "webhook_url")
+    @classmethod
+    def _web_address(cls, value: str | None) -> str | None:
+        """Only plain http(s) links: never ``javascript:``, ``data:`` or a link with spaces."""
+        if value is None:
+            return None
+        parts = urlsplit(value)
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.netloc
+            or any(c.isspace() or ord(c) < 32 for c in value)
+        ):
+            raise ValueError("must be a plain http:// or https:// address")
+        return value
 
 
 class PublishersCatalog(MeridianModel):

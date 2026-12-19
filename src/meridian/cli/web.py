@@ -46,6 +46,7 @@ from meridian.orchestration import (
 )
 
 MAX_BODY_BYTES = 200_000
+MAX_TOPIC_CHARS = 200
 MAX_DRAIN_BYTES = 1_048_576  # drain bounded rejected bodies so Windows clients read 403/413 cleanly
 # runs one check: (arguments of analyze_article, where to write progress) -> exit code
 Runner = Callable[[Sequence[str], TextIO], int]
@@ -172,6 +173,8 @@ class TopicStudio:
         cleaned = " ".join(topic.split())
         if len(cleaned) < 3:
             return "Enter a topic of at least 3 characters."
+        if len(cleaned) > MAX_TOPIC_CHARS:
+            return f"The topic is too long (at most {MAX_TOPIC_CHARS} characters)."
         if not 1 <= max_pages <= 10:
             return "Choose 1 to 10 articles."
 
@@ -286,18 +289,24 @@ class TopicStudio:
                 catalog[pid] for pid in publisher_ids if pid in catalog
             ]
             if custom_name.strip():
-                targets.append(
-                    PublisherProfile(
-                        publisher_id="custom_portal",
-                        name=" ".join(custom_name.split())[:120],
-                        desk="Editorial Submissions",
-                        beats=("general",),
-                        tone="clear journalistic pitch",
-                        max_words=180,
-                        submission_email=custom_email.strip() or None,
-                        portal_url=custom_portal.strip() or None,
+                try:
+                    targets.append(
+                        PublisherProfile(
+                            publisher_id="custom_portal",
+                            name=" ".join(custom_name.split())[:120],
+                            desk="Editorial Submissions",
+                            beats=("general",),
+                            tone="clear journalistic pitch",
+                            max_words=180,
+                            submission_email=custom_email.strip() or None,
+                            portal_url=custom_portal.strip() or None,
+                        )
                     )
-                )
+                except ValueError:
+                    return (
+                        "The contact email or submission link is not valid. Use a plain address "
+                        "such as editor@portal.example and a link starting with https://."
+                    )
             if not targets:
                 return "Select at least one publisher or enter a custom portal."
             router, bundle = self._make_router()

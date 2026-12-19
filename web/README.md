@@ -35,8 +35,8 @@ Fill `.env.local`:
 | `ALLOWED_EMAILS` | your Google email (comma-separated for several) |
 | `MERIDIAN_API_KEY` | 32+ random characters; the **same** value the Python API gets |
 
-With `ALLOWED_EMAILS` and `ALLOWED_DOMAIN` both empty, any Google account can sign in and use your
-model quota. Set one of them.
+Set `ALLOWED_EMAILS` or `ALLOWED_DOMAIN`. With both empty, `npm run dev` lets any Google account in
+(so it can spend your model quota) and `npm run start` / production lets nobody in.
 
 ## 3. Run (two terminals)
 
@@ -71,6 +71,7 @@ Open <http://localhost:3000>.
 ```powershell
 npm run typecheck
 npm run lint
+npm test
 npm run build
 ```
 

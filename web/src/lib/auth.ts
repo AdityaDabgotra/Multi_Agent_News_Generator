@@ -1,22 +1,8 @@
 import type { NextAuthOptions } from "next-auth";
 import GoogleProvider from "next-auth/providers/google";
+import { isAllowed } from "./allowlist";
 
-function list(value: string | undefined): string[] {
-  return (value ?? "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-}
-
-/** Who may sign in. With neither list set, any verified Google account may. */
-export function isAllowed(email: string | null | undefined): boolean {
-  if (!email) return false;
-  const address = email.toLowerCase();
-  const emails = list(process.env.ALLOWED_EMAILS);
-  const domain = (process.env.ALLOWED_DOMAIN ?? "").trim().toLowerCase().replace(/^@/, "");
-  if (emails.length === 0 && !domain) return true;
-  return emails.includes(address) || (domain !== "" && address.endsWith(`@${domain}`));
-}
+export { isAllowed };
 
 export const authOptions: NextAuthOptions = {
   providers: [

@@ -287,6 +287,8 @@ class Api:
 
 def make_api_server(api: Api, port: int) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30  # seconds a client may stall on a read; a stuck request frees its thread
+
         def log_message(self, format: str, *args: Any) -> None:
             return None
 

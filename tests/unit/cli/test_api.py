@@ -153,3 +153,50 @@ def test_bad_requests_start_nothing(site: httpx.Client) -> None:
     site.post("/api/discover", json={"topic": "x"}, headers=me)  # too short: reported as an error
     assert wait_done(site, me)["task"]["error"]
     assert site.get("/api/nothing", headers=me).status_code == 404
+
+
+def test_a_huge_topic_is_refused_before_any_search(site: httpx.Client) -> None:
+    me = who()
+    assert (
+        site.post(
+            "/api/discover", json={"topic": "x" * 5000, "maxPages": 2}, headers=me
+        ).status_code
+        == 202
+    )
+    state = wait_done(site, me)
+    assert "too long" in state["task"]["error"] and state["articles"] == []
+
+
+def test_a_stalled_client_does_not_hold_a_thread_forever() -> None:
+    server = make_api_server(Api(KEY, Path("."), make), 0)
+    try:
+        assert 0 < server.RequestHandlerClass.timeout <= 60  # type: ignore[attr-defined]
+    finally:
+        server.server_close()
+
+
+def test_a_custom_outlet_with_a_crafted_address_is_refused(site: httpx.Client) -> None:
+    me = who()
+    site.post("/api/discover", json={"topic": "City solar", "maxPages": 2}, headers=me)
+    article = wait_done(site, me)["articles"][0]
+    site.post("/api/generate", json={"selected": [article["id"]], "genre": "news"}, headers=me)
+    wait_done(site, me)
+    for field, value in (
+        ("customEmail", "editor@ok.com?bcc=attacker@evil.com"),
+        ("customEmail", "a@b.com\r\nBcc: x@y.z"),
+        ("customPortal", "javascript:alert(1)"),
+    ):
+        body = {"publisherIds": [], "customName": "Desk", "customEmail": "", "customPortal": ""}
+        body[field] = value
+        site.post("/api/pitch", json=body, headers=me)
+        state = wait_done(site, me)
+        assert "not valid" in state["task"]["error"], (field, value)
+        assert state["pitches"] == []
+    ok = {
+        "publisherIds": [],
+        "customName": "Desk",
+        "customEmail": "editor@portal.example",
+        "customPortal": "https://portal.example/submit",
+    }
+    site.post("/api/pitch", json=ok, headers=me)
+    assert wait_done(site, me)["pitches"]

@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth";
 import { NextResponse, type NextRequest } from "next/server";
 import { authOptions, isAllowed } from "@/lib/auth";
+import { bodyTooLarge, MAX_BODY_BYTES } from "@/lib/limits";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,13 @@ async function forward(request: NextRequest, path: string[]) {
     if (origin && origin !== request.nextUrl.origin) return json(403, "Cross-site request.");
   }
 
+  let body: string | undefined;
+  if (request.method === "POST") {
+    if (bodyTooLarge(request.headers.get("content-length"))) return json(413, "The request is too large.");
+    body = await request.text();
+    if (body.length > MAX_BODY_BYTES) return json(413, "The request is too large.");
+  }
+
   const base = process.env.MERIDIAN_API_URL ?? "http://127.0.0.1:8001";
   const key = process.env.MERIDIAN_API_KEY ?? "";
   if (key.length < 32) return json(500, "MERIDIAN_API_KEY is not set (32+ characters).");
@@ -43,7 +51,7 @@ async function forward(request: NextRequest, path: string[]) {
         "X-Meridian-User": email,
         "Content-Type": "application/json",
       },
-      body: request.method === "POST" ? await request.text() : undefined,
+      body,
       signal: AbortSignal.timeout(30_000),
       cache: "no-store",
     });
