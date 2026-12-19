@@ -210,3 +210,36 @@ export function SectionHeader({
     </div>
   );
 }
+
+/** A row of mutually exclusive choices (radio group) styled as a segmented control. */
+export function Segmented<T extends string | number>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: { value: T; label?: ReactNode }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-xl bg-raised p-1 ring-1 ring-inset ring-line">
+      {options.map((o) => (
+        <button
+          key={String(o.value)}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={clsx(
+            "min-h-9 min-w-10 rounded-lg px-3.5 text-sm font-semibold transition duration-200",
+            value === o.value ? "bg-surface text-brand-700 shadow-sm ring-1 ring-line dark:text-white" : "text-muted hover:text-fg",
+          )}
+        >
+          {o.label ?? o.value}
+        </button>
+      ))}
+    </div>
+  );
+}

@@ -1,16 +1,17 @@
 "use client";
 
 import clsx from "clsx";
-import { Wand2 } from "lucide-react";
+import { BookOpen, Lightbulb, MessageSquareQuote, Newspaper, ShieldCheck, UserRound, Wand2, type LucideIcon } from "lucide-react";
 import { titleCase } from "@/lib/format";
+import { stepHeaderProps } from "./steps";
 import { SectionHeader, Spinner } from "../ui";
 
-const GENRES: [string, string][] = [
-  ["news", "A straight news report"],
-  ["explainer", "Background and context"],
-  ["profile", "Focus on a person or body"],
-  ["commentary", "A reasoned viewpoint"],
-  ["verification_report", "What was checked and found"],
+const GENRES: [string, string, LucideIcon][] = [
+  ["news", "A straight news report", Newspaper],
+  ["explainer", "Background and context", Lightbulb],
+  ["profile", "Focus on a person or body", UserRound],
+  ["commentary", "A reasoned viewpoint", MessageSquareQuote],
+  ["verification_report", "What was checked and found", ShieldCheck],
 ];
 
 export function GeneratePanel({
@@ -31,41 +32,50 @@ export function GeneratePanel({
   onGenerate: () => void;
 }) {
   return (
-    <section id="generate" className="scroll-mt-24">
-      <SectionHeader step={3} title="Generate the article" hint="Claims are extracted, cross-checked and written up with their sources." />
-      <div className="card space-y-5 p-5 sm:p-6">
+    <section id="generate" className="scroll-mt-36">
+      <SectionHeader {...stepHeaderProps.generate} />
+      <div className="card space-y-6 p-5 sm:p-7">
         <div>
           <span className="label">Style</span>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5" role="radiogroup" aria-label="Article style">
-            {GENRES.map(([id, hint]) => (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={genre === id}
-                onClick={() => setGenre(id)}
-                className={clsx(
-                  "rounded-xl border-2 p-3 text-left transition",
-                  genre === id ? "border-brand-600 bg-brand-50 dark:bg-brand-900/30" : "border-ink-200 hover:border-brand-300 dark:border-ink-700",
-                )}
-              >
-                <span className="block text-sm font-bold text-ink-900 dark:text-white">{titleCase(id)}</span>
-                <span className="mt-0.5 block text-xs text-ink-500">{hint}</span>
-              </button>
-            ))}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" role="radiogroup" aria-label="Article style">
+            {GENRES.map(([id, hint, Icon]) => {
+              const on = genre === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setGenre(id)}
+                  className={clsx(
+                    "group rounded-2xl border p-4 text-left transition duration-200",
+                    on ? "border-brand-500 bg-brand-500/10 shadow-glow" : "border-line bg-surface hover:border-brand-400/60 hover:bg-raised/60",
+                  )}
+                >
+                  <span className={clsx("grid h-9 w-9 place-items-center rounded-xl transition", on ? "bg-brand-600 text-white" : "bg-raised text-muted group-hover:text-brand-500")}>
+                    <Icon className="h-[18px] w-[18px]" aria-hidden />
+                  </span>
+                  <span className="mt-3 block text-sm font-bold text-fg">{titleCase(id)}</span>
+                  <span className="mt-0.5 block text-xs leading-snug text-muted">{hint}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
         <div>
           <label htmlFor="angle" className="label">Angle or focus (optional)</label>
           <input id="angle" className="input" value={angle} maxLength={300} onChange={(e) => setAngle(e.target.value)} placeholder="e.g. what it means for home-loan borrowers" />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-ink-500">
-            {count === 0 ? "Select at least one source above." : `${count} source${count === 1 ? "" : "s"} selected.`}
-            {count === 1 && " With one source, nothing can be cross-checked."}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-5">
+          <p className="flex items-center gap-2 text-sm text-muted">
+            <BookOpen className="h-4 w-4" aria-hidden />
+            <span>
+              {count === 0 ? "Select at least one source above." : `${count} source${count === 1 ? "" : "s"} selected.`}
+              {count === 1 && " With one source, nothing can be cross-checked."}
+            </span>
           </p>
-          <button className="btn-primary !px-6" disabled={count === 0 || busy} onClick={onGenerate}>
-            {busy ? <Spinner /> : <Wand2 className="h-4 w-4" />}
+          <button className="btn-primary btn-lg" disabled={count === 0 || busy} onClick={onGenerate}>
+            {busy ? <Spinner /> : <Wand2 className="h-4 w-4" aria-hidden />}
             {busy ? "Working…" : "Generate article"}
           </button>
         </div>

@@ -43,6 +43,7 @@ const config: Config = {
         },
         ping: { "75%,100%": { transform: "scale(2.2)", opacity: "0" } },
         grow: { from: { transform: "scaleX(0)" }, to: { transform: "scaleX(1)" } },
+        indeterminate: { from: { transform: "translateX(-100%)" }, to: { transform: "translateX(300%)" } },
       },
       animation: {
         rise: "rise .6s cubic-bezier(.2,.7,.2,1) both",
@@ -51,6 +52,7 @@ const config: Config = {
         drift: "drift 26s ease-in-out infinite alternate",
         ping: "ping 2s cubic-bezier(0,0,.2,1) infinite",
         grow: "grow .9s cubic-bezier(.2,.7,.2,1) both",
+        indeterminate: "indeterminate 1.4s ease-in-out infinite",
       },
     },
   },

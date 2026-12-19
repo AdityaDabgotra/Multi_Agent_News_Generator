@@ -1,11 +1,11 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import { SearchX } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { elapsed } from "@/lib/format";
 import { useStudio } from "@/lib/useStudio";
-import { Banner } from "../ui";
+import { Banner, Spinner } from "../ui";
 import { ArticleGrid } from "./ArticleGrid";
 import { ArticleView } from "./ArticleView";
 import { GeneratePanel } from "./GeneratePanel";
@@ -81,21 +81,23 @@ export function StudioClient() {
     return (
       <div className="space-y-6" aria-busy>
         {error ? <Banner tone="error">{error}</Banner> : null}
-        <div className="skeleton h-16" />
-        <div className="skeleton h-56" />
+        <div className="skeleton h-24 !rounded-2xl" />
+        <div className="skeleton h-14 !rounded-2xl" />
+        <div className="skeleton h-72 !rounded-2xl" />
       </div>
     );
   }
 
   const hasArticles = state.articles.length > 0;
   return (
-    <div className="space-y-10">
-      <div>
-        <h1 className="text-3xl font-extrabold tracking-tight text-ink-900 dark:text-white">News Studio</h1>
-        <p className="mt-1.5 max-w-2xl text-ink-500 dark:text-ink-400">
+    <div className="space-y-12">
+      <header className="animate-rise">
+        <p className="eyebrow">Newsroom</p>
+        <h1 className="mt-4 font-serif text-4xl font-semibold tracking-tight text-fg sm:text-5xl">News Studio</h1>
+        <p className="mt-3 max-w-2xl text-lg leading-relaxed text-muted">
           Scan a topic, pick your sources, and get an article whose every claim shows what supports it.
         </p>
-      </div>
+      </header>
 
       <Stepper steps={steps} />
 
@@ -105,13 +107,20 @@ export function StudioClient() {
         </Banner>
       )}
       {running && task && (
-        <div className="card flex items-center gap-4 border-brand-200 bg-brand-50/60 p-4 dark:border-brand-800 dark:bg-brand-900/20" role="status">
-          <Loader2 className="h-5 w-5 shrink-0 animate-spin text-brand-600" aria-hidden />
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-ink-900 dark:text-white">{TASK_TEXT[task.kind] ?? "Working"}…</p>
-            <p className="text-xs text-ink-500">
-              {elapsed(task.seconds)} so far. {task.kind === "generate" ? "This can take a few minutes with a hosted model. You can leave this page open." : ""}
-            </p>
+        <div className="card relative overflow-hidden border-brand-400/40 p-5 shadow-glow" role="status">
+          <div className="flex items-center gap-4">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-brand-500/15 text-brand-600 dark:text-brand-300">
+              <Spinner className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-fg">{TASK_TEXT[task.kind] ?? "Working"}…</p>
+              <p className="text-xs text-muted">
+                {elapsed(task.seconds)} so far. {task.kind === "generate" ? "This can take a few minutes with a hosted model. You can leave this page open." : ""}
+              </p>
+            </div>
+          </div>
+          <div aria-hidden className="absolute inset-x-0 bottom-0 h-1 overflow-hidden bg-raised">
+            <div className="h-full w-1/3 animate-indeterminate rounded-full bg-gradient-to-r from-brand-500 to-sky-400" />
           </div>
         </div>
       )}
@@ -127,19 +136,22 @@ export function StudioClient() {
       />
 
       {state.topic !== "" && !hasArticles && kind !== "discover" && (
-        <section className="card border-amber-200 bg-amber-50/60 p-5 dark:border-amber-900 dark:bg-amber-950/20" aria-live="polite">
-          <h2 className="font-bold text-ink-900 dark:text-white">No usable articles found for “{state.topic}”</h2>
-          {state.discoveryWarnings.length > 0 && (
-            <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-ink-600 dark:text-ink-300">
-              {state.discoveryWarnings.map((w) => (
-                <li key={w} className="break-words">{w}</li>
-              ))}
-            </ul>
-          )}
-          <p className="mt-3 text-sm text-ink-500">
-            Try a shorter topic or a few keywords (for example “RBI repo rate decision”) instead of a full headline, or scan again for
-            more results. Some news sites block automated readers.
-          </p>
+        <section className="card flex gap-4 border-amber-500/40 bg-amber-500/[.06] p-6" aria-live="polite">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300"><SearchX className="h-5 w-5" aria-hidden /></span>
+          <div>
+            <h2 className="font-serif text-xl font-semibold text-fg">No usable articles found for “{state.topic}”</h2>
+            {state.discoveryWarnings.length > 0 && (
+              <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted">
+                {state.discoveryWarnings.map((w) => (
+                  <li key={w} className="break-words">{w}</li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-3 text-sm leading-relaxed text-muted">
+              Try a shorter topic or a few keywords (for example “RBI repo rate decision”) instead of a full headline, or scan again for
+              more results. Some news sites block automated readers.
+            </p>
+          </div>
         </section>
       )}
 
@@ -171,8 +183,8 @@ export function StudioClient() {
 
       {kind === "generate" && (
         <div className="space-y-4" aria-busy>
-          <div className="skeleton h-10 w-2/3" />
-          <div className="skeleton h-72" />
+          <div className="skeleton h-12 w-2/3" />
+          <div className="skeleton h-80 !rounded-2xl" />
         </div>
       )}
 
