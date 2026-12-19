@@ -9,7 +9,7 @@ export function ThemeToggle() {
   return (
     <button
       type="button"
-      className="btn-ghost !p-2"
+      className="btn-ghost relative !px-2.5"
       aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
       onClick={() => {
         const next = !dark;
@@ -22,7 +22,9 @@ export function ThemeToggle() {
         setDark(next);
       }}
     >
-      {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+      {/* The icon follows the CSS class, so it is right on the first paint with no flicker. */}
+      <Sun className="hidden h-[18px] w-[18px] dark:block" aria-hidden />
+      <Moon className="h-[18px] w-[18px] dark:hidden" aria-hidden />
     </button>
   );
 }

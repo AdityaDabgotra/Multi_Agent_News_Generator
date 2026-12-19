@@ -1,5 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+// Fonts ship with the app (no Google request), which keeps the strict font-src policy intact.
+import "@fontsource-variable/inter";
+import "@fontsource-variable/newsreader";
+import "@fontsource-variable/newsreader/wght-italic.css";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
 
@@ -11,8 +15,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f6f7fb" },
-    { media: "(prefers-color-scheme: dark)", color: "#0d0e1a" },
+    { media: "(prefers-color-scheme: light)", color: "#f5f6fc" },
+    { media: "(prefers-color-scheme: dark)", color: "#060713" },
   ],
 };
 
@@ -25,7 +29,16 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <head>
         <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body className="font-sans">
+      <body suppressHydrationWarning>
+        <a
+          href="#main"
+          className="sr-only z-[100] rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+        >
+          Skip to content
+        </a>
+        <div className="aurora" aria-hidden>
+          <i />
+        </div>
         <Providers>{children}</Providers>
       </body>
     </html>

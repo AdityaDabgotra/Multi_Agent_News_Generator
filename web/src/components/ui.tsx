@@ -1,13 +1,25 @@
 "use client";
 
 import clsx from "clsx";
-import { AlertTriangle, Check, Copy, Info, Loader2, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { AlertTriangle, Check, CheckCircle2, Copy, Info, Loader2, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { titleCase } from "@/lib/format";
 
 export function Spinner({ className }: { className?: string }) {
   return <Loader2 className={clsx("animate-spin", className ?? "h-4 w-4")} aria-hidden />;
 }
+
+/* ---------- Tones shared by banners, chips and the verdict bar ---------- */
+
+const TONE = {
+  good: { chip: "bg-emerald-500/15 text-emerald-800 ring-emerald-500/30 dark:text-emerald-300", bar: "bg-emerald-500" },
+  fair: { chip: "bg-emerald-500/10 text-emerald-800 ring-emerald-500/20 dark:text-emerald-300", bar: "bg-emerald-400" },
+  warn: { chip: "bg-amber-500/15 text-amber-900 ring-amber-500/30 dark:text-amber-300", bar: "bg-amber-500" },
+  weak: { chip: "bg-amber-500/10 text-amber-900 ring-amber-500/20 dark:text-amber-300", bar: "bg-amber-400" },
+  bad: { chip: "bg-rose-500/15 text-rose-800 ring-rose-500/30 dark:text-rose-300", bar: "bg-rose-500" },
+  info: { chip: "bg-sky-500/15 text-sky-800 ring-sky-500/30 dark:text-sky-300", bar: "bg-sky-500" },
+  neutral: { chip: "bg-raised text-muted ring-line", bar: "bg-muted/60" },
+} as const;
 
 export function Banner({
   tone = "info",
@@ -19,17 +31,17 @@ export function Banner({
   onClose?: () => void;
 }) {
   const styles = {
-    info: "border-brand-200 bg-brand-50 text-brand-900 dark:border-brand-800 dark:bg-brand-900/30 dark:text-brand-100",
-    error: "border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-100",
-    success: "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100",
+    info: "border-brand-400/30 bg-brand-500/10 text-fg [&_svg]:text-brand-500",
+    error: "border-rose-500/30 bg-rose-500/10 text-fg [&_svg]:text-rose-500",
+    success: "border-emerald-500/30 bg-emerald-500/10 text-fg [&_svg]:text-emerald-500",
   }[tone];
-  const Icon = tone === "error" ? AlertTriangle : tone === "success" ? Check : Info;
+  const Icon = tone === "error" ? AlertTriangle : tone === "success" ? CheckCircle2 : Info;
   return (
-    <div role={tone === "error" ? "alert" : "status"} className={clsx("flex items-start gap-3 rounded-xl border px-4 py-3 text-sm animate-rise", styles)}>
+    <div role={tone === "error" ? "alert" : "status"} className={clsx("flex animate-rise items-start gap-3 rounded-2xl border px-4 py-3.5 text-sm backdrop-blur", styles)}>
       <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-      <div className="min-w-0 flex-1 break-words">{children}</div>
+      <div className="min-w-0 flex-1 break-words leading-relaxed">{children}</div>
       {onClose && (
-        <button onClick={onClose} aria-label="Dismiss" className="rounded p-0.5 opacity-60 hover:opacity-100">
+        <button onClick={onClose} aria-label="Dismiss" className="-m-1.5 grid h-8 w-8 place-items-center rounded-lg text-muted transition hover:bg-fg/10 hover:text-fg">
           <X className="h-4 w-4" />
         </button>
       )}
@@ -42,7 +54,7 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   return (
     <button
       type="button"
-      className="btn-soft !px-3 !py-1.5 !text-xs"
+      className="btn-soft btn-sm"
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text);
@@ -53,8 +65,8 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
         }
       }}
     >
-      {done ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-      {done ? "Copied" : label}
+      {done ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+      <span aria-live="polite">{done ? "Copied" : label}</span>
     </button>
   );
 }
@@ -72,59 +84,102 @@ export function Modal({
   subtitle?: string;
   children: ReactNode;
 }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const returnTo = document.activeElement as HTMLElement | null;
+    panel.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return closeRef.current();
+      if (e.key !== "Tab" || !panel.current) return;
+      // Keep Tab inside the dialog.
+      const items = panel.current.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input,textarea,select,[tabindex]:not([tabindex="-1"])');
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
+      returnTo?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
+
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-label={title}>
-      <button aria-label="Close" className="absolute inset-0 bg-ink-950/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="card relative flex max-h-[88vh] w-full max-w-3xl flex-col animate-rise !shadow-lift">
-        <div className="flex items-start justify-between gap-4 border-b border-ink-100 p-5 dark:border-ink-800">
+      <button aria-label="Close" tabIndex={-1} className="absolute inset-0 animate-fade bg-canvas/70 backdrop-blur-md" onClick={onClose} />
+      <div
+        ref={panel}
+        tabIndex={-1}
+        className="relative flex max-h-[90dvh] w-full max-w-3xl animate-rise flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-lift outline-none sm:rounded-3xl"
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-line p-5 sm:px-7">
           <div className="min-w-0">
-            <h3 className="font-serif text-xl font-semibold leading-snug text-ink-900 dark:text-white">{title}</h3>
-            {subtitle && <p className="mt-1 text-sm text-ink-500">{subtitle}</p>}
+            <h3 className="font-serif text-2xl font-semibold leading-snug tracking-tight text-fg">{title}</h3>
+            {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
           </div>
-          <button onClick={onClose} className="btn-ghost !p-2" aria-label="Close dialog">
-            <X className="h-4 w-4" />
+          <button onClick={onClose} className="btn-ghost -mr-2 -mt-1 !px-2.5" aria-label="Close dialog">
+            <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="overflow-y-auto p-5">{children}</div>
+        <div className="overflow-y-auto p-5 sm:px-7 sm:py-6">{children}</div>
       </div>
     </div>
   );
 }
 
-const VERDICT: Record<string, string> = {
-  strongly_supported: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200",
-  supported: "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
-  partially_supported: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200",
-  insufficient_evidence: "bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
-  unverified: "bg-ink-100 text-ink-600 dark:bg-ink-800 dark:text-ink-300",
-  contradicted: "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200",
-  refuted: "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200",
+/* ---------- Verdicts and stances ---------- */
+
+const VERDICT_TONE: Record<string, keyof typeof TONE> = {
+  strongly_supported: "good",
+  supported: "fair",
+  partially_supported: "warn",
+  insufficient_evidence: "weak",
+  unverified: "neutral",
+  contradicted: "bad",
+  refuted: "bad",
 };
 
-export function VerdictBadge({ label }: { label: string }) {
-  return <span className={clsx("chip", VERDICT[label] ?? VERDICT.unverified)}>{titleCase(label)}</span>;
+export function verdictBar(label: string): string {
+  return TONE[VERDICT_TONE[label] ?? "neutral"].bar;
 }
 
-const STANCE: Record<string, string> = {
-  supports: "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
-  refutes: "bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300",
-  context: "bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300",
-  irrelevant: "bg-ink-100 text-ink-500 dark:bg-ink-800 dark:text-ink-400",
-};
+export function VerdictBadge({ label }: { label: string }) {
+  const tone = TONE[VERDICT_TONE[label] ?? "neutral"];
+  return (
+    <span className={clsx("chip ring-1 ring-inset", tone.chip)}>
+      <span className={clsx("h-1.5 w-1.5 rounded-full", tone.bar)} aria-hidden />
+      {titleCase(label)}
+    </span>
+  );
+}
+
+const STANCE_TONE: Record<string, keyof typeof TONE> = { supports: "good", refutes: "bad", context: "info", irrelevant: "neutral" };
 
 export function StanceChip({ stance }: { stance: string }) {
-  return <span className={clsx("chip !py-0.5", STANCE[stance] ?? STANCE.irrelevant)}>{titleCase(stance)}</span>;
+  return <span className={clsx("chip !py-0.5 ring-1 ring-inset", TONE[STANCE_TONE[stance] ?? "neutral"].chip)}>{titleCase(stance)}</span>;
+}
+
+/** One bar that shows how the claim verdicts are spread, with the counts spelled out for screen readers. */
+export function VerdictBar({ counts }: { counts: Record<string, number> }) {
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  if (total === 0) return null;
+  const summary = Object.entries(counts).map(([l, n]) => `${n} ${titleCase(l)}`).join(", ");
+  return (
+    <div role="img" aria-label={`Claim verdicts: ${summary}`} className="flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full">
+      {Object.entries(counts).map(([label, n]) => (
+        <span key={label} className={clsx("origin-left animate-grow first:rounded-l-full last:rounded-r-full", verdictBar(label))} style={{ flex: n }} />
+      ))}
+    </div>
+  );
 }
 
 export function SectionHeader({
@@ -140,15 +195,15 @@ export function SectionHeader({
 }) {
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3.5">
         {step !== undefined && (
-          <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-600 text-sm font-bold text-white shadow-sm">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 font-serif text-lg font-semibold text-white shadow-[0_8px_20px_-8px_rgb(97_68_240/.8)]">
             {step}
           </span>
         )}
         <div>
-          <h2 className="text-lg font-bold tracking-tight text-ink-900 dark:text-white">{title}</h2>
-          {hint && <p className="text-sm text-ink-500 dark:text-ink-400">{hint}</p>}
+          <h2 className="font-serif text-2xl font-semibold leading-tight tracking-tight text-fg">{title}</h2>
+          {hint && <p className="mt-0.5 text-sm text-muted">{hint}</p>}
         </div>
       </div>
       {right}

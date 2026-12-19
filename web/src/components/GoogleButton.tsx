@@ -25,7 +25,7 @@ export function GoogleButton({ className = "", label = "Continue with Google" }:
         setBusy(true);
         void signIn("google", { callbackUrl: "/studio" });
       }}
-      className={`btn w-full gap-3 border border-ink-200 bg-white py-3 text-ink-800 shadow-sm hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:text-white dark:hover:bg-ink-800 ${className}`}
+      className={`btn-outline w-full gap-3 ${className}`}
     >
       {busy ? <Spinner className="h-5 w-5" /> : <GoogleG />}
       {busy ? "Opening Google…" : label}
