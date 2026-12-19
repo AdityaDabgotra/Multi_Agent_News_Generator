@@ -1,7 +1,9 @@
 # Meridian web (Next.js)
 
-A signed-in web app for the Meridian news studio and fact-checker. Sign-in is Google OAuth through
-NextAuth. The Python backend never faces the internet: only this app can call it.
+A signed-in web app for the Meridian news studio and fact-checker. People can sign in with Google
+or with an email and password, both through NextAuth. Email accounts live in MongoDB and their passwords
+are hashed with bcrypt before they are stored. The Python backend never faces the internet: only this app
+can call it.
 
 ```
 browser --(Google sign-in, session cookie)--> Next.js :3000 --(shared key + your email)--> Python API :8001
@@ -19,7 +21,16 @@ Each signed-in person gets a separate studio, fact-check and saved-files folder.
    - Authorized redirect URIs: `http://localhost:3000/api/auth/callback/google`
 4. Copy the client ID and client secret.
 
-## 2. Configure
+## 2. MongoDB (for email and password accounts)
+
+Use a local server (`mongodb://127.0.0.1:27017`) or a free MongoDB Atlas cluster
+(<https://www.mongodb.com/atlas>: create a cluster, add a database user, allow your IP, copy the
+connection string). The app creates the `users` collection and a unique index on `email` by itself.
+
+Each account stores a username, the lower-cased email, a bcrypt hash of the password (cost 12) and the
+creation time. The plain password is never stored or logged. Google sign-in does not use the database.
+
+## 3. Configure
 
 ```powershell
 cd web
@@ -31,6 +42,7 @@ Fill `.env.local`:
 | Variable | What to put |
 | --- | --- |
 | `NEXTAUTH_SECRET` | any 32+ random characters (generator in `.env.example`) |
+| `MONGODB_URI`, `MONGODB_DB` | your connection string and a database name (default `meridian`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | from step 1 |
 | `ALLOWED_EMAILS` | your Google email (comma-separated for several) |
 | `MERIDIAN_API_KEY` | 32+ random characters; the **same** value the Python API gets |
@@ -38,7 +50,7 @@ Fill `.env.local`:
 Set `ALLOWED_EMAILS` or `ALLOWED_DOMAIN`. With both empty, `npm run dev` lets any Google account in
 (so it can spend your model quota) and `npm run start` / production lets nobody in.
 
-## 3. Run (two terminals)
+## 4. Run (two terminals)
 
 First, in the project root (not in `web/`), copy `.env.example` to `.env` and fill it in:
 
@@ -77,6 +89,12 @@ npm run build
 
 ## Notes
 
+- `ALLOWED_EMAILS` / `ALLOWED_DOMAIN` apply to both ways of signing in. Someone who is not on the list
+  cannot create an email account either, so a new account is never refused at the next step.
+- Email addresses are not verified and there is no password reset yet. Keep the allow-list on in
+  production so nobody can register an address that is not theirs.
+- Sign-in attempts and sign-ups are rate-limited in memory per server process. Behind several
+  instances, move the limiter to a shared store such as Redis.
 - Do not expose port 8001. It trusts anyone who has the key.
 - Generating an article can take a few minutes; the page shows progress and can stay open.
 - Fact-check reports are shown in a sandboxed frame without scripts.
