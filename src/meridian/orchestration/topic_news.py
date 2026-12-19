@@ -137,6 +137,11 @@ class PitchDeliveryOutcome(MeridianModel):
     detail: str = ""
 
 
+_SKIP_WORDS = {
+    "home_page": "were site front pages",
+    "fetch_failed": "could not be opened (the site may block automated readers)",
+    "too_little_text": "had too little text",
+}
 _HOME_PAGE_NAMES = frozenset({"", "home", "index", "default"})
 
 
@@ -192,6 +197,7 @@ async def discover_topic_news(
     items: list[DiscoveredNewsItem] = []
     skipped_counts: dict[str, int] = {}
     warnings: list[str] = []
+    total_hits = 0
 
     for query in queries:
         if len(items) >= max_pages:
@@ -206,6 +212,7 @@ async def discover_topic_news(
                 break
             continue
 
+        total_hits += len(raw_hits)
         articles = [hit for hit in raw_hits if not _is_home_page(hit.url)]
         if len(articles) < len(raw_hits):
             skipped_counts["home_page"] = (
@@ -261,6 +268,15 @@ async def discover_topic_news(
                     full_text=doc.text,
                 )
             )
+
+    if not items:
+        if total_hits == 0 and not warnings:
+            warnings.append("the search returned no results for this topic")
+        if skipped_counts:
+            parts = ", ".join(
+                f"{n} {_SKIP_WORDS.get(k, k)}" for k, n in sorted(skipped_counts.items())
+            )
+            warnings.append(f"{total_hits} result(s) found, none usable: {parts}")
 
     return TopicDiscoveryResult(
         topic=cleaned_topic,

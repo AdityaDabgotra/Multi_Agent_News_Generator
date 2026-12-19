@@ -126,6 +126,23 @@ export function StudioClient() {
         onScan={() => start(() => api.discover(topic, maxPages))}
       />
 
+      {state.topic !== "" && !hasArticles && kind !== "discover" && (
+        <section className="card border-amber-200 bg-amber-50/60 p-5 dark:border-amber-900 dark:bg-amber-950/20" aria-live="polite">
+          <h2 className="font-bold text-ink-900 dark:text-white">No usable articles found for “{state.topic}”</h2>
+          {state.discoveryWarnings.length > 0 && (
+            <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-ink-600 dark:text-ink-300">
+              {state.discoveryWarnings.map((w) => (
+                <li key={w} className="break-words">{w}</li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-3 text-sm text-ink-500">
+            Try a shorter topic or a few keywords (for example “RBI repo rate decision”) instead of a full headline, or scan again for
+            more results. Some news sites block automated readers.
+          </p>
+        </section>
+      )}
+
       <ArticleGrid
         articles={state.articles}
         notices={state.discoveryWarnings}

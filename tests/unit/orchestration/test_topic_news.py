@@ -669,3 +669,29 @@ def test_a_failed_source_check_says_why_and_the_draft_does_not_overstate() -> No
     assert package.editorial.gate is not None
     texts = [s.text for s in package.editorial.gate.article.sentences]
     assert any(t.endswith("This could not be fully checked.") for t in texts)
+
+
+def test_an_empty_scan_says_why() -> None:
+    class Nothing:
+        async def search(
+            self, query: str, *, max_results: int, date_to: object
+        ) -> list[SearchItem]:
+            return []
+
+    none = asyncio.run(
+        discover_topic_news("rate decision", search=Nothing(), fetch=FakeFetch(), max_pages=2)
+    )
+    assert none.items == [] and none.warnings == ["the search returned no results for this topic"]
+
+    class Home:
+        async def search(
+            self, query: str, *, max_results: int, date_to: object
+        ) -> list[SearchItem]:
+            return [
+                SearchItem(url="https://bank.example/", title="t", snippet="s", published_at=NOW)
+            ]
+
+    blocked = asyncio.run(
+        discover_topic_news("rate decision", search=Home(), fetch=FakeFetch(), max_pages=2)
+    )
+    assert any("none usable" in w and "front pages" in w for w in blocked.warnings)

@@ -200,3 +200,20 @@ def test_a_custom_outlet_with_a_crafted_address_is_refused(site: httpx.Client) -
     }
     site.post("/api/pitch", json=ok, headers=me)
     assert wait_done(site, me)["pitches"]
+
+
+def test_the_api_logs_what_it_receives_but_not_what_was_asked(
+    site: httpx.Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    me = who()
+    with caplog.at_level("INFO", logger="meridian.api"):
+        site.post("/api/discover", json={"topic": "private subject", "maxPages": 2}, headers=me)
+        wait_done(site, me)
+        site.get("/api/state", headers=me)  # polling is not logged
+    lines = [r.getMessage() for r in caplog.records]
+    assert any(line.endswith("POST /api/discover -> 202") for line in lines)
+    assert any("discover started" in line for line in lines) and any(
+        "discover done" in line for line in lines
+    )
+    assert not any("GET /api/state" in line for line in lines)
+    assert not any("a@example.com" in line for line in lines)

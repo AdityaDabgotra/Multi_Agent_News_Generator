@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import os
 import secrets
 import sys
@@ -33,6 +34,7 @@ from meridian.core import load_dotenv
 from meridian.orchestration import TopicNewsPackage
 
 MAX_BODY_BYTES = 200_000
+log = logging.getLogger("meridian.api")
 MIN_KEY_CHARS = 32
 _GENRES = ("news", "explainer", "profile", "commentary", "verification_report")
 
@@ -53,6 +55,7 @@ class Session:
     studio: TopicStudio
     app: App
     task: Task | None = None
+    tag: str = ""  # a short, non-reversible label for log lines
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -185,7 +188,7 @@ class Api:
         with self._lock:
             if digest not in self._sessions:
                 studio, app = self.factory(self.folder / digest)
-                self._sessions[digest] = Session(studio, app)
+                self._sessions[digest] = Session(studio, app, tag=digest[:6])
             return self._sessions[digest]
 
     def start_task(self, session: Session, kind: str, work: Callable[[], str | None]) -> str | None:
@@ -196,6 +199,8 @@ class Api:
             task = Task(kind)
             session.task = task
 
+        log.info("[%s] %s started", session.tag, kind)
+
         def run() -> None:
             try:
                 problem = work()
@@ -204,6 +209,17 @@ class Api:
             except Exception as exc:  # shown to the person; never crash the server
                 task.error = f"{type(exc).__name__}: {str(exc)[:300]}"
                 task.state = "error"
+            took = time.time() - task.started
+            if task.state == "error":
+                log.warning("[%s] %s failed after %.0fs: %s", session.tag, kind, took, task.error)
+            else:
+                log.info(
+                    "[%s] %s done in %.0fs: %s",
+                    session.tag,
+                    kind,
+                    took,
+                    session.studio.status_message or "",
+                )
 
         threading.Thread(target=run, daemon=True).start()
         return None
@@ -293,6 +309,8 @@ def make_api_server(api: Api, port: int) -> ThreadingHTTPServer:
             return None
 
         def _reply(self, status: int, payload: Any) -> None:
+            if self.command == "POST" or status >= 400:  # not the page's constant polling
+                log.info("%s %s -> %s", self.command, urlsplit(self.path).path, status)
             data = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -402,6 +420,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--tavily-topic", choices=["general", "news"])
     p.add_argument("--cache", help="folder that saves searches and pages and reuses them")
     args = p.parse_args(argv)
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S", stream=sys.stderr
+    )
     key = os.environ.get("MERIDIAN_API_KEY", "")
     try:
         api = Api(key, Path(args.reports), _factory_from_args(args))

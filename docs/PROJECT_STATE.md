@@ -1,7 +1,7 @@
 # PROJECT_STATE.md
 
 **Project Meridian: Autonomous News Intelligence and Verification Platform**
-Document version: after Step 25.2 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
+Document version: after Step 25.3 | Written: 2026-12-16 | Audience: any AI assistant or engineer continuing this project
 
 Read this file first. It states what exists, why it was built this way, how to run it, and what to do next. The full design lives in `docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md` (and six supporting files in the same folder); this file records what has actually been built against that design.
 
@@ -595,6 +595,8 @@ Owner found the stdlib page (`cli/web.py`) too plain and asked for a polished Ne
 - Reviewed, not vulnerable: SSRF (11 encodings blocked, 0 canary hits), cross-user isolation, forged cookies, path allowlist, SQL (all parameterized), no eval/exec/pickle/subprocess, Jinja sandboxed, privileged agents get `data_text()`-sanitized claims, quarantined agents have no tools.
 - Remaining: no per-user rate limit or disk cleanup; the `.env` loader trusts the working folder; prompt injection into quarantined models is bounded by design (verified quotes, schema, citation checks) but cannot be tested without a live model.
 
+**25.3 (2026-12-19), owner's first run of the web app.** (1) A React hydration warning on the theme `<script>` was caused by a Chrome extension rewriting the tag; the tag now has `suppressHydrationWarning`. (2) A scan found "no articles" with nothing printed in the API terminal: the API's request log had been silenced and the studio hid the reasons for an empty scan. The API now logs POSTs, failures and task start/finish (a 6-character account tag, no topics, bodies or emails), `discover_topic_news` adds a reason when nothing is usable (no results, or counts of front pages, blocked pages, too little text), and the studio shows an empty-state card with those reasons. The real cause of the owner's empty scan is not yet known; it needs the new messages.
+
 ## 3. Architecture in brief (from the blueprint)
 
 - **Pattern:** hybrid. An event-driven ingestion plane (Postgres-backed queue) feeds supervised investigation graphs (LangGraph, deterministic orchestrator, no LLM routing by default) that operate over a blackboard "case file" in PostgreSQL. A separate editorial plane writes from the verified claim ledger only.
@@ -1035,7 +1037,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
 pip install -e ".[dev]"          # needed once for Step 5.3: installs trafilatura and its dependencies
-pytest                         # expect: 1890 passed
+pytest                         # expect: 1892 passed
 pytest --cov=meridian --cov-report=term-missing
 ruff check . && ruff format --check .
 mypy

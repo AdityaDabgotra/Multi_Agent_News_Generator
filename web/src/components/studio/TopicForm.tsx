@@ -43,6 +43,7 @@ export function TopicForm({
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
+          <p className="mt-1.5 text-xs text-ink-500">A short topic or a few keywords works better than a whole headline.</p>
         </div>
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
