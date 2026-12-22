@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 import httpx
 
 from meridian.cli.check_models import main
@@ -65,8 +67,13 @@ def one_role(tmp_path: Path) -> str:
     """The shipped file without pacing, so the test does not wait."""
     text = Path(SHIPPED).read_text(encoding="utf-8")
     text = text.replace("    requests_per_minute: 10\n", "")
+    data = yaml.safe_load(text)
+    # One hosted model is enough to check what the adapter sends.
+    data["providers"].pop("local", None)
+    primary = data["roles"]["write_news"][:1]
+    data["roles"] = {role: primary for role in data["roles"]}
     path = tmp_path / "models.yaml"
-    path.write_text(text, encoding="utf-8")
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
     return str(path)
 
 

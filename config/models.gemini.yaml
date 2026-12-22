@@ -14,38 +14,63 @@ providers:
     reasoning_effort: minimal   # thinking would use up the small answer budget of each call
     requests_per_minute: 10
     timeout_s: 90
+  local:                      # only for the audit, which needs a non-Gemini model
+    kind: ollama
+    base_url: http://localhost:11434
+    json_mode: schema
+    num_ctx: 8192
+    timeout_s: 300
+    think: false
 
+# Each role lists its models in order; the next one is used if the first fails.
 roles:
-  plan_investigation:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
-  plan_claim:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  # Judgment and writing: stronger model, Lite as backup.
   claim_extract:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
-  reader_extract:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
-  evidence_stance:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
-  evidence_context:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
-  numeric_spec:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
-  verdict_justify:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
-  attribution_extract:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
-  write_news:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
-  neutrality_audit:
-    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
-  citation_borderline:
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
   claim_group:
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  evidence_stance:
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  evidence_context:
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  verdict_justify:
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  write_news:
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+  # Short, mechanical jobs: Lite first (saves the Flash quota).
+  plan_investigation:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
+  plan_claim:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
+  reader_extract:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
+  numeric_spec:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
+  attribution_extract:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
+  citation_borderline:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
   summarize_article:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
   pitch_news:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini, model: "gemini-3.8-flash", family: gemini}
+  # Must differ from the writer's family, or the model check is skipped.
+  neutrality_audit:
+    - {provider: local, model: "qwen3:4b", family: qwen}
 
 router:
   max_repairs: 2
