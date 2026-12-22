@@ -37,4 +37,5 @@ Return at most {{ max_claims }} claims, most important first, as JSON: {"claims"
 ===USER===
 {% if focus is defined and focus %}The reader wants: {{ focus }}
 Return ONLY claims about that subject. Skip other people or events that a list or round-up also mentions, and skip career trivia unless it explains the story. Put reasons, causes and statements by the people involved first.
+Skip farewell or thank-you remarks that add no fact. Do not put when somebody spoke ("on Monday afternoon") in a claim unless the timing is the news.
 {% endif %}{{ untrusted(article, id=article_id, source=source_url) }}

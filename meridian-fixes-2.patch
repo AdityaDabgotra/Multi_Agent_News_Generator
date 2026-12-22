@@ -1,0 +1,48 @@
+diff --git a/src/meridian/agents/a03_claim_extractor/prompts/claim_extract@4.j2 b/src/meridian/agents/a03_claim_extractor/prompts/claim_extract@4.j2
+index b80596a..5304f91 100644
+--- a/src/meridian/agents/a03_claim_extractor/prompts/claim_extract@4.j2
++++ b/src/meridian/agents/a03_claim_extractor/prompts/claim_extract@4.j2
+@@ -37,4 +37,5 @@ Return at most {{ max_claims }} claims, most important first, as JSON: {"claims"
+ ===USER===
+ {% if focus is defined and focus %}The reader wants: {{ focus }}
+ Return ONLY claims about that subject. Skip other people or events that a list or round-up also mentions, and skip career trivia unless it explains the story. Put reasons, causes and statements by the people involved first.
++Skip farewell or thank-you remarks that add no fact. Do not put when somebody spoke ("on Monday afternoon") in a claim unless the timing is the news.
+ {% endif %}{{ untrusted(article, id=article_id, source=source_url) }}
+diff --git a/src/meridian/agents/a12_writer/agent.py b/src/meridian/agents/a12_writer/agent.py
+index c52a586..7653704 100644
+--- a/src/meridian/agents/a12_writer/agent.py
++++ b/src/meridian/agents/a12_writer/agent.py
+@@ -189,7 +189,7 @@ def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArti
+         genre=inp.genre,
+         headline=headline,
+         sentences=sentences,
+-        unknowns=list(dict.fromkeys(unknowns))[:20],
++        unknowns=[u for u in dict.fromkeys(unknowns) if not u.startswith("Angle requested:")][:20],
+         status="draft",
+         model_ids=[],
+         prompt_versions={"writer": "deterministic"},
+@@ -254,7 +254,7 @@ def _normalize_llm_article(
+             genre=inp.genre,
+             headline=" ".join(raw.headline.split())[:200],
+             sentences=sentences,
+-            unknowns=unknowns,
++            unknowns=[u for u in unknowns if not u.startswith("Angle requested:")],
+             status="draft",
+             model_ids=[model_id],
+             prompt_versions={"writer": "write_news@2"},
+diff --git a/src/meridian/agents/a12_writer/prompts/write_news@2.j2 b/src/meridian/agents/a12_writer/prompts/write_news@2.j2
+index fc22d3e..ea5d7ba 100644
+--- a/src/meridian/agents/a12_writer/prompts/write_news@2.j2
++++ b/src/meridian/agents/a12_writer/prompts/write_news@2.j2
+@@ -20,7 +20,10 @@ Rules:
+ 4. Headline must be no stronger than the weakest relied-upon claim label.
+ 5. Write a readable article, not a list of claims: open with the main event, then why it happened, then context. Merge related claims into one sentence (list all their IDs). Vary attribution wording and do not repeat "not independently confirmed" after each sentence.
+ 6. An unknown starting "Angle requested:" is the editor's focus: answer it early. If the ledger cannot answer it, say so plainly in one uncertainty_note.
+-7. Output JSON matching RawGeneratedArticle: {"headline": str, "sentences": [{"text": str, "kind": "claim|connective|attribution|uncertainty_note", "claim_ids": [uuid], "evidence_ids": [uuid]}], "unknowns": [str]}.
++7. Name only publishers whose quotes in that claim's evidence actually state it. For mixed_evidence, say what differs; never write it as settled.
++8. Never write "It is also reported"; name the publisher. Leave career background to one short final sentence.
++{% if genre == "commentary" %}9. This is commentary: end with one or two "connective" sentences on what the reported reasons mean, clearly worded as analysis, adding no new facts.
++{% endif %}10. Output JSON matching RawGeneratedArticle: {"headline": str, "sentences": [{"text": str, "kind": "claim|connective|attribution|uncertainty_note", "claim_ids": [uuid], "evidence_ids": [uuid]}], "unknowns": [str]}.
+ ===USER===
+ Verified ledger ({{ min_claims }} minimum supported claims required):
+ {% for item in ledger %}- claim_id={{ item.claim_id }} label={{ item.label }} impact={{ item.impact }}: {{ item.text }}
