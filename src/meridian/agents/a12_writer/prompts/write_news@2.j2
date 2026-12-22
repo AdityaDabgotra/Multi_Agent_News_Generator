@@ -22,8 +22,7 @@ Rules:
 6. An unknown starting "Angle requested:" is the editor's focus: answer it early. If the ledger cannot answer it, say so plainly in one uncertainty_note.
 7. Name only publishers whose quotes in that claim's evidence actually state it. For mixed_evidence, say what differs; never write it as settled.
 8. Never write "It is also reported"; name the publisher. Leave career background to one short final sentence.
-{% if genre == "commentary" %}9. This is commentary: end with one or two "connective" sentences on what the reported reasons mean, clearly worded as analysis, adding no new facts.
-{% endif %}10. Output JSON matching RawGeneratedArticle: {"headline": str, "sentences": [{"text": str, "kind": "claim|connective|attribution|uncertainty_note", "claim_ids": [uuid], "evidence_ids": [uuid]}], "unknowns": [str]}.
+9. Output JSON matching RawGeneratedArticle: {"headline": str, "sentences": [{"text": str, "kind": "claim|connective|attribution|uncertainty_note", "claim_ids": [uuid], "evidence_ids": [uuid]}], "unknowns": [str]}.
 ===USER===
 Verified ledger ({{ min_claims }} minimum supported claims required):
 {% for item in ledger %}- claim_id={{ item.claim_id }} label={{ item.label }} impact={{ item.impact }}: {{ item.text }}

@@ -283,6 +283,8 @@ class TopicStudio:
         with self._lock:
             if self.package is None or self.package.editorial.gate is None:
                 return "Generate a polished news article before pitching."
+            if self.package.editorial.gate.decision == "rejected":
+                return "This draft failed the editorial checks, so it cannot be pitched."
             article = self.package.editorial.gate.article
             catalog = self.publishers()
             targets: list[PublisherProfile] = [
