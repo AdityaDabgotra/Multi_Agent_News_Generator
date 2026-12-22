@@ -61,6 +61,7 @@ class OpenAICompatibleAdapter:
         transport: httpx.AsyncBaseTransport | None = None,
         requests_per_minute: float | None = None,
         reasoning_effort: str | None = None,
+        thinking_headroom: int = 0,
         drop_schema_limits: bool = False,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
@@ -74,6 +75,7 @@ class OpenAICompatibleAdapter:
         self._client = httpx.AsyncClient(transport=transport)
         self._interval_s = 60.0 / requests_per_minute if requests_per_minute else 0.0
         self._reasoning_effort = reasoning_effort
+        self._thinking_headroom = thinking_headroom
         self._drop_schema_limits = drop_schema_limits
         self._sleep = sleep
         self._monotonic = monotonic
@@ -90,7 +92,7 @@ class OpenAICompatibleAdapter:
         payload: dict[str, Any] = {
             "model": request.model_id,
             "messages": [{"role": m.role, "content": m.content} for m in request.messages],
-            self._max_tokens_param: request.max_tokens,
+            self._max_tokens_param: request.max_tokens + self._thinking_headroom,
             "stream": False,
         }
         if self._reasoning_effort is not None:

@@ -70,7 +70,8 @@ def one_role(tmp_path: Path) -> str:
     data = yaml.safe_load(text)
     # One hosted model is enough to check what the adapter sends.
     data["providers"].pop("local", None)
-    primary = data["roles"]["write_news"][:1]
+    data["providers"].pop("gemini_flash", None)
+    primary = data["roles"]["pitch_news"][:1]
     data["roles"] = {role: primary for role in data["roles"]}
     path = tmp_path / "models.yaml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")

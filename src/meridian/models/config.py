@@ -66,6 +66,8 @@ class OpenAICompatProvider(_Strict):
     requests_per_minute: float | None = Field(default=None, gt=0)
     # For models that think before answering ("minimal", "low", ...): thinking costs output tokens.
     reasoning_effort: str | None = Field(default=None, min_length=1)
+    # Added to every answer budget, for models whose thinking counts against it.
+    thinking_headroom: int = Field(default=0, ge=0, le=16000)
     # Send schemas without size limits, for APIs that reject them; replies are still validated.
     drop_schema_limits: bool = False
 
@@ -196,6 +198,7 @@ def build_router(
                 transport=transport,
                 requests_per_minute=provider.requests_per_minute,
                 reasoning_effort=provider.reasoning_effort,
+                thinking_headroom=provider.thinking_headroom,
                 drop_schema_limits=provider.drop_schema_limits,
             )
         closers.append(built.aclose)
