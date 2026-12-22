@@ -577,7 +577,8 @@ async def generate_and_polish_news(
                     article_text=item.full_text,
                     article_date=item.published_at or now,
                     source_url=item.url,
-                    max_claims=4,
+                    focus=f"{topic}. {angle}".strip()[:600],
+                    max_claims=6,
                 ),
                 ctx,
             )
@@ -587,7 +588,7 @@ async def generate_and_polish_news(
                 )
             else:
                 model_answered = True
-                extracted = [c for c in out.output.claims if c.verifiable][:4]
+                extracted = [c for c in out.output.claims if c.verifiable][:6]
 
         # "The model found no claim" is an answer. Raw sentences are only a stand-in for
         # when there is no model reply at all; otherwise menus and code become "claims".

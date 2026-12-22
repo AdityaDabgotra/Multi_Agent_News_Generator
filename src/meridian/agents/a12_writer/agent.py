@@ -257,7 +257,7 @@ def _normalize_llm_article(
             unknowns=unknowns,
             status="draft",
             model_ids=[model_id],
-            prompt_versions={"writer": "write_news@1"},
+            prompt_versions={"writer": "write_news@2"},
             created_at=ctx.clock.now(),
         )
     except ValidationError:

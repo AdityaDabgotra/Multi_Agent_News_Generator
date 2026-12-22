@@ -35,6 +35,7 @@ class ClaimExtractionInput(MeridianModel):
     article_text: str = Field(min_length=1)
     article_date: AwareDatetime
     source_url: str | None = None
+    focus: str = Field(default="", max_length=600)
     max_claims: int = Field(default=20, ge=1, le=100)
     prompt_version: int | None = Field(default=None, ge=1)  # None = newest registered version
     impact_policy: ImpactPolicy | None = None

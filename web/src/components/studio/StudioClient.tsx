@@ -102,9 +102,11 @@ export function StudioClient() {
       <Stepper steps={steps} />
 
       {shownError && (
-        <Banner tone="error" onClose={() => (error ? setError(null) : setDismissed(shownError))}>
-          {shownError}
-        </Banner>
+        <div className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-xl rounded-2xl bg-raised shadow-glow">
+          <Banner tone="error" onClose={() => (error ? setError(null) : setDismissed(shownError))}>
+            {shownError}
+          </Banner>
+        </div>
       )}
       {running && task && (
         <div className="card relative overflow-hidden border-brand-400/40 p-5 shadow-glow" role="status">

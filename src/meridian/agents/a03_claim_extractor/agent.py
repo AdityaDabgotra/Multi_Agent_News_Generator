@@ -61,6 +61,7 @@ class ClaimExtractorAgent(BaseAgent[ClaimExtractionInput, ClaimExtractionOutput]
             source_url=inp.source_url,
             article_date=inp.article_date.date().isoformat(),
             max_claims=inp.max_claims,
+            focus=inp.focus,
         )
         result = await ctx.router.complete(
             rendered.model_role,
