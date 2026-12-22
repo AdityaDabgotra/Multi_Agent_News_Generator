@@ -34,22 +34,22 @@ providers:
 
 # Each role lists its models in order; the next one is used if the first fails.
 roles:
-  # Judgment and writing: stronger model, Lite as backup.
+  # Only the writer uses Flash first: it is slow and its free quota is small.
   claim_extract:
-    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
   claim_group:
-    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
   evidence_stance:
-    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
   evidence_context:
-    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
   verdict_justify:
-    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
   write_news:
     - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
