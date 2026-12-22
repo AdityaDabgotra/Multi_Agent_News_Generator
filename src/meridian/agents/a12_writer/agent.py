@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 from uuid import UUID
 
@@ -107,6 +108,13 @@ def with_reported_claims(article: GeneratedArticle, ledger: list[LedgerEntry]) -
     )
 
 
+_WEEKDAY_BEFORE_DATE = re.compile(
+    r"\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\s+"
+    r"(?=(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+    r"\s+\d)"
+)
+
+
 def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArticle:
     sentences: list[ArticleSentence] = []
     unknowns = list(dict.fromkeys(u.strip()[:500] for u in inp.unknowns if u.strip()))
@@ -209,7 +217,8 @@ def _normalize_llm_article(
     valid_evidence = {ev.evidence_id for e in inp.ledger for ev in e.evidence}
     sentences: list[ArticleSentence] = []
     for raw_s in raw.sentences:
-        text = " ".join(raw_s.text.split())
+        # Models often get the weekday wrong; the date alone says enough.
+        text = _WEEKDAY_BEFORE_DATE.sub("", " ".join(raw_s.text.split()))
         if not text:
             continue
         c_ids: list[UUID] = []
@@ -334,7 +343,10 @@ class StoryWriterAgent(BaseAgent[WriterInput, WriterOutput]):
                 warnings.append(f"write_news needed {reply.repairs} repair attempt(s)")
             norm_article = _normalize_llm_article(reply.value, inp, ctx, reply.model.model_id)
             if norm_article is not None:
-                norm_article = with_reported_claims(norm_article, inp.ledger)
+                # Only rescue reported claims when the draft is nearly empty; otherwise the
+                # writer's choice stands (every claim is still listed with its verdict).
+                if sum(bool(s.claim_ids) for s in norm_article.sentences) < 3:
+                    norm_article = with_reported_claims(norm_article, inp.ledger)
                 return AgentOutput(
                     output=WriterOutput(
                         refused=False,

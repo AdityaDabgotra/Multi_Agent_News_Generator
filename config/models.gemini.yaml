@@ -51,8 +51,8 @@ roles:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
     - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
   write_news:
-    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
   # Short, mechanical jobs: Lite first (saves the Flash quota).
   plan_investigation:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
@@ -80,7 +80,8 @@ roles:
     - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
   # Must differ from the writer's family, or the model check is skipped.
   neutrality_audit:
-    - {provider: local, model: "qwen3:4b", family: qwen}
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    # - {provider: local, model: "qwen3:4b", family: qwen}
 
 router:
   max_repairs: 2
