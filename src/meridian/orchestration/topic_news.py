@@ -192,6 +192,9 @@ async def discover_topic_news(
         raise ValueError("topic must be at least 3 characters")
 
     queries = [f"{cleaned_topic} news", cleaned_topic]
+    if max_pages > 4:  # blocked sites and one-per-domain need a wider pool of candidates
+        queries += [f"{cleaned_topic} latest", f"{cleaned_topic} statement reaction"]
+        max_results = max(max_results, min(20, max_pages * 3))
     seen_urls: set[str] = set()
     domain_counts: Counter[str] = Counter()
     items: list[DiscoveredNewsItem] = []
