@@ -500,6 +500,7 @@ async def generate_and_polish_news(
     *,
     genre: Genre = "news",
     angle: str = "",
+    words: int = 200,
     max_polish_rounds: int = 2,
     publish_requires_human: bool = True,
     deterministic_only: bool = False,
@@ -515,7 +516,9 @@ async def generate_and_polish_news(
     clk = clock or SystemClock()
     now = clk.now()
     inv_id = uuid7()
-    limits = PROFILES["breaking"]  # several articles x claims x passages
+    # Longer pieces need more facts, so more claims are read from each source.
+    per_source = 4 if words <= 100 else 6 if words <= 300 else 10 if words <= 600 else 14
+    limits = PROFILES["breaking" if words <= 600 else "deep"]  # articles x claims x passages
     gov = governor or BudgetGovernor(limits, name=f"topic-{inv_id}", clock=clk)
     reg = prompts or default_prompt_registry()
     ctx = AgentContext(router=router, prompts=reg, governor=gov, clock=clk)
@@ -581,7 +584,7 @@ async def generate_and_polish_news(
                     article_date=item.published_at or now,
                     source_url=item.url,
                     focus=f"{topic}. {angle}".strip()[:600],
-                    max_claims=6,
+                    max_claims=per_source,
                 ),
                 ctx,
             )
@@ -591,7 +594,7 @@ async def generate_and_polish_news(
                 )
             else:
                 model_answered = True
-                extracted = [c for c in out.output.claims if c.verifiable][:6]
+                extracted = [c for c in out.output.claims if c.verifiable][:per_source]
 
         # "The model found no claim" is an answer. Raw sentences are only a stand-in for
         # when there is no model reply at all; otherwise menus and code become "claims".
@@ -704,7 +707,9 @@ async def generate_and_polish_news(
         if entry.verification.label.value
         in ("strongly_supported", "supported", "partially_supported")
     )
-    unknowns = [f"Angle requested: {angle.strip()}"] if angle.strip() else []
+    unknowns = [f"Target length: {words} words"]
+    if angle.strip():
+        unknowns.append(f"Angle requested: {angle.strip()}")
     if supported_in_ledger == 0:
         unknowns.append(
             "No claim in this draft was corroborated by independent sources; each is "

@@ -38,8 +38,8 @@ export const api = {
   articleText: (id: string) => call<{ text: string }>("GET", `article?id=${encodeURIComponent(id)}`),
   discover: (topic: string, maxPages: number) => call("POST", "discover", { topic, maxPages }),
   summarize: (id: string) => call("POST", "summarize", { id }),
-  generate: (selected: string[], genre: string, angle: string) =>
-    call("POST", "generate", { selected, genre, angle }),
+  generate: (selected: string[], genre: string, angle: string, words: number) =>
+    call("POST", "generate", { selected, genre, angle, words }),
   pitch: (body: {
     publisherIds: string[];
     note: string;

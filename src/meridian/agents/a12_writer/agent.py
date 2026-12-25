@@ -115,6 +115,16 @@ _WEEKDAY_BEFORE_DATE = re.compile(
 )
 
 
+_EDITOR_NOTES = ("Angle requested:", "Target length:")  # instructions, not unknowns
+
+
+def _target_words(unknowns: list[str]) -> int:
+    for note in unknowns:
+        if found := re.match(r"Target length: (\d+)", note):
+            return int(found[1])
+    return 200
+
+
 def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArticle:
     sentences: list[ArticleSentence] = []
     unknowns = list(dict.fromkeys(u.strip()[:500] for u in inp.unknowns if u.strip()))
@@ -197,7 +207,7 @@ def _deterministic_article(inp: WriterInput, ctx: AgentContext) -> GeneratedArti
         genre=inp.genre,
         headline=headline,
         sentences=sentences,
-        unknowns=[u for u in dict.fromkeys(unknowns) if not u.startswith("Angle requested:")][:20],
+        unknowns=[u for u in dict.fromkeys(unknowns) if not u.startswith(_EDITOR_NOTES)][:20],
         status="draft",
         model_ids=[],
         prompt_versions={"writer": "deterministic"},
@@ -263,7 +273,7 @@ def _normalize_llm_article(
             genre=inp.genre,
             headline=" ".join(raw.headline.split())[:200],
             sentences=sentences,
-            unknowns=[u for u in unknowns if not u.startswith("Angle requested:")],
+            unknowns=[u for u in unknowns if not u.startswith(_EDITOR_NOTES)],
             status="draft",
             model_ids=[model_id],
             prompt_versions={"writer": "write_news@2"},
@@ -318,7 +328,7 @@ class StoryWriterAgent(BaseAgent[WriterInput, WriterOutput]):
                     for ev in entry.evidence[:4]
                 ],
             }
-            for entry in inp.ledger[:20]
+            for entry in inp.ledger[: 20 if _target_words(inp.unknowns) <= 400 else 60]
         ]
         rendered = ctx.prompts.render(
             WRITE_PROMPT,
@@ -336,7 +346,7 @@ class StoryWriterAgent(BaseAgent[WriterInput, WriterOutput]):
                 [Message("system", rendered.system), Message("user", rendered.user)],
                 RawGeneratedArticle,
                 ctx.governor,
-                max_tokens=2000,
+                max_tokens=max(2000, _target_words(inp.unknowns) * 5 + 1500),
             )
             usage = reply.usage
             if reply.repairs:

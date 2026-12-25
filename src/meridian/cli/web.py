@@ -226,7 +226,7 @@ class TopicStudio:
             self.status_message = f"Generated summary for: {updated.title}"
         return None
 
-    def generate(self, selected_ids: Sequence[str], genre: str, angle: str) -> str | None:
+    def generate(self, selected_ids: Sequence[str], genre: str, angle: str, words: int = 200) -> str | None:
         if not selected_ids:
             return "Select at least one discovered news article."
         wanted: set[UUID] = set()
@@ -253,6 +253,7 @@ class TopicStudio:
                         router,
                         genre=typed_genre,
                         angle=angle,
+                        words=words,
                         deterministic_only=self.deterministic_only,
                     )
                 finally:
@@ -267,7 +268,8 @@ class TopicStudio:
             else:
                 art = pkg.editorial.gate.article
                 self.status_message = (
-                    f"Generated & polished {art.genre} ({pkg.editorial.revisions} revision(s), "
+                    f"Generated & polished {art.genre}: {sum(len(s.text.split()) for s in art.sentences)} "
+                    f"of about {words} words ({pkg.editorial.revisions} revision(s), "
                     f"gate={pkg.editorial.gate.decision})."
                 )
         return None

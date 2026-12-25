@@ -269,12 +269,14 @@ class Api:
             selected = body.get("selected", [])
             genre = str(body.get("genre", "news"))
             angle = str(body.get("angle", ""))[:300]
+            raw_words = body.get("words", 200)
+            words = min(1000, max(50, raw_words)) if isinstance(raw_words, int) else 200
             if not isinstance(selected, list) or not all(isinstance(s, str) for s in selected):
                 return 400, {"error": "Invalid selection."}
             if genre not in _GENRES:
                 return 400, {"error": "Unsupported genre."}
             problem = self.start_task(
-                session, "generate", lambda: studio.generate(selected, genre, angle)
+                session, "generate", lambda: studio.generate(selected, genre, angle, words)
             )
         elif path == "/api/pitch":
             ids = body.get("publisherIds", [])

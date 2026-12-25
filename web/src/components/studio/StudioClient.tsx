@@ -27,6 +27,7 @@ export function StudioClient() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [genre, setGenre] = useState("news");
   const [angle, setAngle] = useState("");
+  const [words, setWords] = useState(200);
   const [summarizingId, setSummarizingId] = useState<string | null>(null);
   const seen = useRef<string>("");
 
@@ -177,9 +178,11 @@ export function StudioClient() {
           genre={genre}
           setGenre={setGenre}
           angle={angle}
+          words={words}
+          setWords={setWords}
           setAngle={setAngle}
           busy={running}
-          onGenerate={() => start(() => api.generate([...selected], genre, angle))}
+          onGenerate={() => start(() => api.generate([...selected], genre, angle, words))}
         />
       )}
 

@@ -20,6 +20,8 @@ export function GeneratePanel({
   setGenre,
   angle,
   setAngle,
+  words,
+  setWords,
   busy,
   onGenerate,
 }: {
@@ -28,6 +30,8 @@ export function GeneratePanel({
   setGenre: (g: string) => void;
   angle: string;
   setAngle: (a: string) => void;
+  words: number;
+  setWords: (w: number) => void;
   busy: boolean;
   onGenerate: () => void;
 }) {
@@ -61,6 +65,19 @@ export function GeneratePanel({
               );
             })}
           </div>
+        </div>
+        <div>
+          <label htmlFor="words" className="label">Length: about {words} words</label>
+          <input id="words" type="range" className="w-full" min={50} max={1000} step={50} value={words} onChange={(e) => setWords(Number(e.target.value))} />
+          <div className="mt-2 flex flex-wrap gap-2">
+            {([["Brief", 50], ["Standard", 200], ["Detailed", 500], ["Investigation", 1000]] as const).map(([name, n]) => (
+              <button key={n} type="button" aria-pressed={words === n} onClick={() => setWords(n)}
+                className={clsx("rounded-full border px-3 py-1 text-xs font-bold", words === n ? "border-brand-500 bg-brand-500/10 text-fg" : "border-line text-muted")}>
+                {name} · {n}
+              </button>
+            ))}
+          </div>
+          {words > 400 && <p className="mt-2 text-xs text-muted">Long articles need 6 or more detailed sources and take much longer. The article stops when the facts run out.</p>}
         </div>
         <div>
           <label htmlFor="angle" className="label">Angle or focus (optional)</label>
