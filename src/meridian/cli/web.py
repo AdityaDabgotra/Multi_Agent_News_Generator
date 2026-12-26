@@ -26,7 +26,14 @@ from typing import Any, TextIO
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
-from meridian.agents.a04_research import FetchPort, SearchPort
+from meridian.agents.a04_research import (
+    TIER_LABELS,
+    FetchPort,
+    SearchPort,
+    SourceTierConfig,
+    classify_source_tier,
+    load_source_tiers,
+)
 from meridian.agents.a12_writer import Genre
 from meridian.agents.a18_pitcher import PublisherProfile, default_publishers, load_publishers
 from meridian.cli import analyze_article
@@ -37,10 +44,12 @@ from meridian.models import ModelRouter, build_router, load_models_config
 from meridian.orchestration import (
     DiscoveredNewsItem,
     PitchDeliveryOutcome,
+    QuickDraftResult,
     TopicNewsPackage,
     describe_sources,
     discover_topic_news,
     generate_and_polish_news,
+    generate_quick_draft,
     pitch_news_to_publishers,
     summarize_discovered_item,
 )
@@ -103,6 +112,7 @@ class TopicStudio:
         config_path: str = "config/models.yaml",
         tools_config: str = "config/tools.yaml",
         publishers_path: str = "config/publishers.yaml",
+        sources_config: str = "config/sources.yaml",
         provider: str | None = None,
         tavily_topic: str | None = None,
         cache_dir: str | None = None,
@@ -115,6 +125,7 @@ class TopicStudio:
         self.config_path = config_path
         self.tools_config = tools_config
         self.publishers_path = publishers_path
+        self.sources_config = sources_config
         self.provider = provider
         self.tavily_topic = tavily_topic
         self.cache_dir = cache_dir
@@ -128,8 +139,16 @@ class TopicStudio:
         self.discovered: list[DiscoveredNewsItem] = []
         self.discovery_warnings: list[str] = []
         self.package: TopicNewsPackage | None = None
+        self.quick_draft: QuickDraftResult | None = None
+        self.last_mode: str = "quick"
         self.pitches: list[PitchDeliveryOutcome] = []
         self.status_message: str | None = None
+
+    def source_tiers(self) -> SourceTierConfig:
+        path = Path(self.sources_config)
+        if path.exists():
+            return load_source_tiers(path)
+        return SourceTierConfig()
 
     def publishers(self) -> dict[str, PublisherProfile]:
         path = Path(self.publishers_path)
@@ -189,6 +208,7 @@ class TopicStudio:
             self.discovered = list(result.items)
             self.discovery_warnings = list(result.warnings)
             self.package = None
+            self.quick_draft = None
             self.pitches = []
             self.status_message = (
                 f"Found {len(self.discovered)} article(s) on {self.topic!r}."
@@ -226,9 +246,18 @@ class TopicStudio:
             self.status_message = f"Generated summary for: {updated.title}"
         return None
 
-    def generate(self, selected_ids: Sequence[str], genre: str, angle: str, words: int = 200) -> str | None:
+    def generate(
+        self,
+        selected_ids: Sequence[str],
+        genre: str,
+        angle: str,
+        words: int = 200,
+        mode: str = "deep",
+    ) -> str | None:
         if not selected_ids:
             return "Select at least one discovered news article."
+        if mode not in ("quick", "deep"):
+            return "Unsupported generation mode."
         wanted: set[UUID] = set()
         for raw in selected_ids:
             try:
@@ -238,12 +267,46 @@ class TopicStudio:
         if genre not in ("news", "profile", "commentary", "explainer", "verification_report"):
             return "Unsupported genre."
         typed_genre: Genre = genre  # type: ignore[assignment]
+        target_words = min(1000, max(50, int(words)))
 
         with self._lock:
             chosen = [item for item in self.discovered if item.article_id in wanted]
             if not chosen:
                 return "Selected articles were not found."
             router, bundle = self._make_router()
+
+            if mode == "quick":
+                tiers = self.source_tiers()
+
+                async def go_quick() -> QuickDraftResult:
+                    try:
+                        return await generate_quick_draft(
+                            self.topic or chosen[0].title,
+                            chosen,
+                            router,
+                            genre=typed_genre,
+                            angle=angle,
+                            words=target_words,
+                            tier_config=tiers,
+                        )
+                    finally:
+                        if bundle is not None:
+                            await bundle.aclose()
+
+                qd = asyncio.run(go_quick())
+                self.quick_draft = qd
+                self.package = None
+                self.last_mode = "quick"
+                self.pitches = []
+                if qd.refused:
+                    self.status_message = f"Quick draft failed: {qd.refusal_reason}"
+                    return qd.refusal_reason or "Quick draft failed."
+                self.status_message = (
+                    f"Quick draft ready (not independently verified): {qd.word_count} / "
+                    f"{qd.target_words} words in {qd.duration_seconds:.1f}s "
+                    f"({qd.model_calls} model call(s))."
+                )
+                return None
 
             async def go() -> TopicNewsPackage:
                 try:
@@ -253,7 +316,7 @@ class TopicStudio:
                         router,
                         genre=typed_genre,
                         angle=angle,
-                        words=words,
+                        words=target_words,
                         deterministic_only=self.deterministic_only,
                     )
                 finally:
@@ -262,6 +325,8 @@ class TopicStudio:
 
             pkg = asyncio.run(go())
             self.package = pkg
+            self.quick_draft = None
+            self.last_mode = "deep"
             self.pitches = []
             if pkg.editorial.refused or pkg.editorial.gate is None:
                 self.status_message = f"Draft refused: {pkg.editorial.refusal_reason}"
@@ -269,7 +334,7 @@ class TopicStudio:
                 art = pkg.editorial.gate.article
                 self.status_message = (
                     f"Generated & polished {art.genre}: {sum(len(s.text.split()) for s in art.sentences)} "
-                    f"of about {words} words ({pkg.editorial.revisions} revision(s), "
+                    f"of about {target_words} words ({pkg.editorial.revisions} revision(s), "
                     f"gate={pkg.editorial.gate.decision})."
                 )
                 failed = [w for w in pkg.warnings if w.startswith("write_news failed")]
@@ -289,11 +354,19 @@ class TopicStudio:
         custom_portal: str = "",
     ) -> str | None:
         with self._lock:
-            if self.package is None or self.package.editorial.gate is None:
+            selected_set: set[UUID]
+            if self.quick_draft is not None:
+                if self.quick_draft.refused or self.quick_draft.article is None:
+                    return "Generate a news article before pitching."
+                article = self.quick_draft.article
+                selected_set = set(self.quick_draft.selected_article_ids)
+            elif self.package is not None and self.package.editorial.gate is not None:
+                if self.package.editorial.gate.decision == "rejected":
+                    return "This draft failed the editorial checks, so it cannot be pitched."
+                article = self.package.editorial.gate.article
+                selected_set = set(self.package.selected_article_ids)
+            else:
                 return "Generate a polished news article before pitching."
-            if self.package.editorial.gate.decision == "rejected":
-                return "This draft failed the editorial checks, so it cannot be pitched."
-            article = self.package.editorial.gate.article
             catalog = self.publishers()
             targets: list[PublisherProfile] = [
                 catalog[pid] for pid in publisher_ids if pid in catalog
@@ -320,11 +393,7 @@ class TopicStudio:
             if not targets:
                 return "Select at least one publisher or enter a custom portal."
             router, bundle = self._make_router()
-            source_urls = [
-                item.url
-                for item in self.discovered
-                if item.article_id in set(self.package.selected_article_ids)
-            ]
+            source_urls = [item.url for item in self.discovered if item.article_id in selected_set]
 
             async def go() -> list[PitchDeliveryOutcome]:
                 try:
@@ -353,9 +422,11 @@ class TopicStudio:
             discovered = list(self.discovered)
             warnings = list(self.discovery_warnings)
             package = self.package
+            quick_draft = self.quick_draft
             pitches = list(self.pitches)
             status_msg = self.status_message
             catalog = self.publishers()
+            tiers = self.source_tiers()
 
         parts = [
             '<nav><a href="/">Article Fact-Check</a> <a href="/studio"><strong>Topic News Studio</strong></a></nav>',
@@ -385,12 +456,13 @@ class TopicStudio:
                     item.published_at.date().isoformat() if item.published_at else "Unknown date"
                 )
                 author = item.author or "Unknown author"
+                tier_label = TIER_LABELS[classify_source_tier(item.url or item.publisher, tiers)]
                 parts.append(
                     '<div class="card">'
                     f"<h3>{escape(item.title)}</h3>"
                     f'<p class="meta"><strong>Author:</strong> {escape(author)} | '
                     f"<strong>Published:</strong> {escape(pub_date)} | "
-                    f"<strong>Publisher:</strong> {escape(item.publisher)} | "
+                    f"<strong>Publisher:</strong> {escape(item.publisher)} ({escape(tier_label)}) | "
                     f"<strong>URL:</strong> {escape(item.url)}</p>"
                 )
                 if item.summary:
@@ -421,6 +493,10 @@ class TopicStudio:
                     f"{escape(item.title)} ({escape(item.publisher)}, {escape(pub_date)})</label></p>"
                 )
             parts.append(
+                '<p><label>Mode <select name="mode">'
+                '<option value="quick" selected>Quick draft (not independently verified)</option>'
+                '<option value="deep">Deep verify</option>'
+                "</select></label></p>"
                 '<p><label>Genre <select name="genre">'
                 '<option value="news">news</option>'
                 '<option value="explainer">explainer</option>'
@@ -428,9 +504,59 @@ class TopicStudio:
                 '<option value="commentary">commentary</option>'
                 '<option value="verification_report">verification_report</option>'
                 "</select></label></p>"
+                '<p><label>Target words <input type="number" name="words" value="200" min="50" max="1000"></label></p>'
                 '<p><label>Optional angle / focus<br><input type="text" name="angle" placeholder="e.g. consumer and market impact"></label></p>'
-                "<p><button>Generate &amp; Polish News</button></p></form></div>"
+                "<p><button>Generate Article</button></p></form></div>"
             )
+
+        if quick_draft is not None:
+            if quick_draft.refused:
+                parts.append(
+                    '<div class="card"><h2>4. Quick draft failed</h2>'
+                    f'<p class="bad">{escape(quick_draft.refusal_reason or "Unknown error")}</p></div>'
+                )
+            else:
+                parts.append(
+                    '<div class="card"><h2>4. Quick draft (not independently verified)</h2>'
+                    f'<p class="meta"><strong>Model:</strong> {escape(quick_draft.model_id or "unknown")} | '
+                    f"<strong>Words:</strong> {quick_draft.word_count} / {quick_draft.target_words} | "
+                    f"<strong>Time:</strong> {quick_draft.duration_seconds:.1f}s | "
+                    f"<strong>Calls:</strong> {quick_draft.model_calls}</p>"
+                    f"<h3>{escape(quick_draft.headline)}</h3>"
+                )
+                for p in quick_draft.paragraphs:
+                    parts.append(f"<p>{escape(p)}</p>")
+                parts.append("<h4>Sources</h4><ol>")
+                for s in quick_draft.sources:
+                    parts.append(
+                        f'<li><a href="{escape(s.url)}">{escape(s.title)}</a> '
+                        f"({escape(s.publisher)} — {escape(s.tier_label)})</li>"
+                    )
+                parts.append("</ol><h4>Check before publishing</h4><ul>")
+                for item in quick_draft.check_items:
+                    corr = f" — Correction: {item.correction}" if item.correction else ""
+                    parts.append(
+                        f"<li><strong>[{escape(item.location)}]</strong> {escape(item.issue)}"
+                        f"{escape(corr)}</li>"
+                    )
+                parts.append("</ul>")
+                parts.append(
+                    "<h2>5. Pitch to Publishers / News Portals</h2>"
+                    '<form method="post" action="/studio/pitch">'
+                    f'<input type="hidden" name="token" value="{token}">'
+                )
+                for pid, prof in catalog.items():
+                    parts.append(
+                        f'<p><label><input type="checkbox" name="publisher_ids" value="{escape(pid)}"> '
+                        f"{escape(prof.name)} — {escape(prof.desk)} ({escape(prof.submission_email or prof.portal_url or '')})</label></p>"
+                    )
+                parts.append(
+                    '<p><label>Custom publisher / portal name (optional)<br><input type="text" name="custom_name" placeholder="e.g. Global News Desk"></label></p>'
+                    '<p><label>Custom contact email (optional)<br><input type="text" name="custom_email" placeholder="editor@portal.example"></label></p>'
+                    '<p><label>Custom portal URL (optional)<br><input type="url" name="custom_portal" placeholder="https://portal.example/submit"></label></p>'
+                    '<p><label>Editor note<br><input type="text" name="editor_note" placeholder="Why this fits your desk"></label></p>'
+                    "<p><button>Pitch to Selected Publishers</button></p></form></div>"
+                )
 
         if package is not None and package.editorial.gate is not None:
             gate = package.editorial.gate
@@ -711,10 +837,16 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                 elif path == "/studio/summarize":
                     problem = app.studio.summarize(value.get("article_id", ""))
                 elif path == "/studio/generate":
+                    try:
+                        req_words = int(value.get("words", "200"))
+                    except ValueError:
+                        req_words = 200
                     problem = app.studio.generate(
                         form.get("selected", []),
                         value.get("genre", "news"),
                         value.get("angle", ""),
+                        req_words,
+                        mode=value.get("mode", "deep"),
                     )
                 else:
                     problem = app.studio.pitch(

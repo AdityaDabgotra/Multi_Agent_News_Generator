@@ -28,10 +28,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from meridian.agents.a04_research import TIER_LABELS, SourceTierConfig, classify_source_tier
 from meridian.cli import analyze_article
 from meridian.cli.web import App, TopicStudio
 from meridian.core import load_dotenv
-from meridian.orchestration import TopicNewsPackage
+from meridian.orchestration import QuickDraftResult, TopicNewsPackage
 
 MAX_BODY_BYTES = 200_000
 log = logging.getLogger("meridian.api")
@@ -63,7 +64,8 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def article_json(item: Any) -> dict[str, Any]:
+def article_json(item: Any, tier_config: SourceTierConfig | None = None) -> dict[str, Any]:
+    tier = classify_source_tier(item.url or item.publisher, tier_config)
     return {
         "id": str(item.article_id),
         "title": item.title,
@@ -74,6 +76,71 @@ def article_json(item: Any) -> dict[str, Any]:
         "chars": len(item.full_text),
         "summary": item.summary,
         "keyPoints": list(item.key_points),
+        "sourceTier": tier,
+        "tierLabel": TIER_LABELS[tier],
+    }
+
+
+def quick_draft_json(qd: QuickDraftResult | None) -> dict[str, Any] | None:
+    if qd is None:
+        return None
+    if qd.refused:
+        return {
+            "mode": "quick",
+            "refused": True,
+            "refusalReason": qd.refusal_reason,
+            "modelId": qd.model_id,
+            "modelCalls": qd.model_calls,
+            "totalAttempts": qd.total_attempts,
+            "targetWords": qd.target_words,
+            "durationSeconds": qd.duration_seconds,
+            "warnings": list(qd.warnings),
+        }
+    return {
+        "mode": "quick",
+        "refused": False,
+        "headline": qd.headline,
+        "genre": qd.genre,
+        "angle": qd.angle,
+        "paragraphs": list(qd.paragraphs),
+        "sources": [
+            {
+                "number": s.number,
+                "id": str(s.article_id),
+                "title": s.title,
+                "url": s.url,
+                "publisher": s.publisher,
+                "author": s.author,
+                "publishedAt": _iso(s.published_at),
+                "sourceTier": s.source_tier,
+                "tierLabel": s.tier_label,
+                "charsSent": s.chars_sent,
+                "charsTotal": s.chars_total,
+            }
+            for s in qd.sources
+        ],
+        "checkItems": [
+            {
+                "kind": c.kind,
+                "severity": c.severity,
+                "location": c.location,
+                "category": c.category,
+                "statement": c.statement,
+                "issue": c.issue,
+                "correction": c.correction,
+                "citedSources": list(c.cited_sources),
+            }
+            for c in qd.check_items
+        ],
+        "wordCount": qd.word_count,
+        "targetWords": qd.target_words,
+        "modelId": qd.model_id,
+        "checkerModelId": qd.checker_model_id,
+        "modelCalls": qd.model_calls,
+        "totalAttempts": qd.total_attempts,
+        "expanded": qd.expanded,
+        "durationSeconds": qd.duration_seconds,
+        "warnings": list(qd.warnings),
     }
 
 
@@ -140,15 +207,22 @@ def pitch_json(outcome: Any) -> dict[str, Any]:
 
 def state_json(session: Session) -> dict[str, Any]:
     studio, task = session.studio, session.task
+    tiers = studio.source_tiers()
+    if studio.quick_draft is not None:
+        selected_ids = [str(i) for i in studio.quick_draft.selected_article_ids]
+    elif studio.package is not None:
+        selected_ids = [str(i) for i in studio.package.selected_article_ids]
+    else:
+        selected_ids = []
     return {
         "topic": studio.topic,
         "message": studio.status_message,
-        "articles": [article_json(i) for i in list(studio.discovered)],
+        "mode": studio.last_mode,
+        "articles": [article_json(i, tiers) for i in list(studio.discovered)],
         "discoveryWarnings": list(studio.discovery_warnings),
         "package": package_json(studio.package),
-        "selectedIds": [str(i) for i in studio.package.selected_article_ids]
-        if studio.package
-        else [],
+        "quickDraft": quick_draft_json(studio.quick_draft),
+        "selectedIds": selected_ids,
         "pitches": [pitch_json(p) for p in list(studio.pitches)],
         "task": None
         if task is None
@@ -269,14 +343,23 @@ class Api:
             selected = body.get("selected", [])
             genre = str(body.get("genre", "news"))
             angle = str(body.get("angle", ""))[:300]
+            mode = str(body.get("mode", "deep"))
             raw_words = body.get("words", 200)
-            words = min(1000, max(50, raw_words)) if isinstance(raw_words, int) else 200
+            words = (
+                min(1000, max(50, raw_words))
+                if isinstance(raw_words, int) and not isinstance(raw_words, bool)
+                else 200
+            )
             if not isinstance(selected, list) or not all(isinstance(s, str) for s in selected):
                 return 400, {"error": "Invalid selection."}
             if genre not in _GENRES:
                 return 400, {"error": "Unsupported genre."}
+            if mode not in ("quick", "deep"):
+                return 400, {"error": "Unsupported mode."}
             problem = self.start_task(
-                session, "generate", lambda: studio.generate(selected, genre, angle, words)
+                session,
+                "generate",
+                lambda: studio.generate(selected, genre, angle, words, mode=mode),
             )
         elif path == "/api/pitch":
             ids = body.get("publisherIds", [])
