@@ -1,0 +1,110 @@
+# Editable source tier lists used to label discovered articles in Meridian.
+# Sources are NEVER dropped by tier — this file only assigns a visible label:
+#   - official:         governments, courts, central banks, UN/multilateral agencies
+#   - established_news: recognized newsrooms and wire services
+#   - exam_prep:        exam-preparation / coaching portals
+#   - unknown:          everything not matched below
+# Suffix rules for official domains (.gov, .gov.in, .nic.in, .int, .mil, .europa.eu, .gc.ca)
+# also apply automatically in code.
+version: "1.0"
+
+official:
+  - un.org
+  - undp.org
+  - hdr.undp.org
+  - worldbank.org
+  - imf.org
+  - who.int
+  - oecd.org
+  - wto.org
+  - unesco.org
+  - unicef.org
+  - ilo.org
+  - rbi.org.in
+  - pib.gov.in
+  - mospi.gov.in
+  - niti.gov.in
+  - indiadatabank.in
+  - india.gov.in
+  - sci.gov.in
+  - ec.europa.eu
+  - federalreserve.gov
+  - canada.ca
+
+established_news:
+  - reuters.com
+  - apnews.com
+  - afp.com
+  - bbc.com
+  - bbc.co.uk
+  - thehindu.com
+  - indianexpress.com
+  - hindustantimes.com
+  - livemint.com
+  - business-standard.com
+  - economictimes.indiatimes.com
+  - timesofindia.indiatimes.com
+  - ndtv.com
+  - indiatoday.in
+  - scroll.in
+  - theprint.in
+  - thewire.in
+  - news18.com
+  - firstpost.com
+  - deccanherald.com
+  - telegraphindia.com
+  - moneycontrol.com
+  - downtoearth.org.in
+  - financialexpress.com
+  - cnbctv18.com
+  - ptinews.com
+  - ani.in
+  - nytimes.com
+  - washingtonpost.com
+  - theguardian.com
+  - ft.com
+  - economist.com
+  - bloomberg.com
+  - cnbc.com
+  - aljazeera.com
+  - dw.com
+  - france24.com
+  - wsj.com
+  - axios.com
+  - politico.com
+
+exam_prep:
+  - drishtiias.com
+  - visionias.in
+  - insightsonindia.com
+  - byjus.com
+  - clearias.com
+  - nextias.com
+  - iasbaba.com
+  - forumias.com
+  - vajiramandravi.com
+  - sleepyclasses.com
+  - pwonlyias.com
+  - civilsdaily.com
+  - gktoday.in
+  - testbook.com
+  - adda247.com
+  - oliveboard.in
+  - jagranjosh.com
+  - shiksha.com
+  - unacademy.com
+  - studyiq.com
+  - iasscore.in
+  - rauias.com
+  - sriramsias.com
+  - sanskritiias.com
+  - chahalacademy.com
+  - ksgindia.com
+  - prepp.in
+  - careerpower.in
+  - affairscloud.com
+  - currentaffairs.adda247.com
+  - cracku.in
+  - toppr.com
+  - vedantu.com
+  - geeksforgeeks.org

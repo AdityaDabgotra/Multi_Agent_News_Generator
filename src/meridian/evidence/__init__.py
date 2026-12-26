@@ -13,6 +13,14 @@ from meridian.evidence.lineage import (
     shingles,
 )
 from meridian.evidence.numbers import extract_numbers, strip_dates, ungrounded_numbers
+from meridian.evidence.quick_checks import (
+    NumberCheckFlag,
+    NumberToken,
+    check_quick_draft_numbers,
+    extract_citations,
+    extract_number_tokens,
+    strip_citations,
+)
 from meridian.evidence.quotes import (
     MismatchReport,
     QuoteCheck,
@@ -45,10 +53,16 @@ __all__ = [
     "SnapshotNotFound",
     "SnapshotStore",
     "MismatchReport",
+    "NumberCheckFlag",
+    "NumberToken",
     "build_snapshot",
+    "check_quick_draft_numbers",
     "describe_mismatch",
+    "extract_citations",
+    "extract_number_tokens",
     "locate_in_snapshot",
     "snapshot_id_for",
+    "strip_citations",
     "DerivationEdge",
     "LineagePolicy",
     "LineageResult",
