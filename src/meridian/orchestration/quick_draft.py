@@ -70,12 +70,12 @@ class RawQuickExpand(BaseModel):
 class RawQuickIssue(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    is_real_problem: bool
     location: str = ""
     category: str = "other"
     statement: str = ""
     issue: str = ""
     correction: str = ""
+    is_real_problem: bool
 
 
 class RawQuickCheck(BaseModel):

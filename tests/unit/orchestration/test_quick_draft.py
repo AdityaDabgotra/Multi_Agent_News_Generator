@@ -256,20 +256,23 @@ def test_quick_draft_checker_fallback_warns_that_check_is_weaker() -> None:
             )
         ]
     )
-    flash_checker = FakeAdapter(
+    primary_checker = FakeAdapter(
         [
             ProviderUnavailable("HTTP 503 busy"),
             ProviderRateLimited("HTTP 429 quota"),
         ]
     )
-    lite_checker = FakeAdapter([json.dumps({"issues": []})])
+    fallback_checker = FakeAdapter([json.dumps({"issues": []})])
     router = ModelRouter(
-        {"writer": writer_adapter, "flash": flash_checker, "lite": lite_checker},
+        {"writer": writer_adapter, "primary": primary_checker, "fallback": fallback_checker},
         {
             "quick_draft": RoleRoute("quick_draft", (ModelRef("writer", "lite-w", "f1"),)),
             "quick_check": RoleRoute(
                 "quick_check",
-                (ModelRef("flash", "gemini-3.8-flash", "f1"), ModelRef("lite", "gemini-3.5-flash-lite", "f1")),
+                (
+                    ModelRef("primary", "gemini-3.5-flash-lite", "f1"),
+                    ModelRef("fallback", "backup-checker", "f1"),
+                ),
             ),
         },
         sleep=_no_sleep,
@@ -287,9 +290,9 @@ def test_quick_draft_checker_fallback_warns_that_check_is_weaker() -> None:
         )
     )
     assert result.refused is False
-    assert result.checker_model_id == "gemini-3.5-flash-lite"
+    assert result.checker_model_id == "backup-checker"
     assert result.checker_fallback_used is True
-    assert any("weaker" in w.lower() and "gemini-3.5-flash-lite" in w for w in result.warnings)
+    assert any("weaker" in w.lower() and "backup-checker" in w for w in result.warnings)
 
 
 def test_quick_draft_writer_failure_returns_real_error_no_claim_list() -> None:
