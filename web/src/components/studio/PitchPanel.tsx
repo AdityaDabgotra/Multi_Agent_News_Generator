@@ -12,10 +12,12 @@ export function PitchPanel({
   busy,
   onPitch,
   pitches,
+  isQuickDraft = false,
 }: {
   busy: boolean;
   onPitch: (body: { publisherIds: string[]; note: string; customName: string; customEmail: string; customPortal: string }) => void;
   pitches: Pitch[];
+  isQuickDraft?: boolean;
 }) {
   const [publishers, setPublishers] = useState<Publisher[]>([]);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -89,7 +91,12 @@ export function PitchPanel({
           <input id="note" className="input" value={note} maxLength={300} placeholder="Why this fits your desk" onChange={(e) => setNote(e.target.value)} />
         </div>
 
-        <div className="flex justify-end border-t border-line pt-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-5">
+          <p className="text-xs text-muted">
+            {isQuickDraft
+              ? "Pitches use only facts from this Quick draft and label it as not independently verified."
+              : "Pitches are grounded in the drafted article above."}
+          </p>
           <button
             className="btn-primary btn-lg"
             disabled={!ready || busy}

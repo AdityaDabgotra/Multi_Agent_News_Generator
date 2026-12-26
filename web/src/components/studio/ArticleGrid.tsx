@@ -5,9 +5,32 @@ import { BookOpen, Check, ExternalLink, Sparkles, UserRound } from "lucide-react
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/format";
-import type { Article } from "@/lib/types";
+import type { Article, SourceTier } from "@/lib/types";
 import { stepHeaderProps } from "./steps";
 import { Banner, Modal, SectionHeader, Spinner } from "../ui";
+
+const TIER_STYLE: Record<SourceTier, string> = {
+  official: "bg-emerald-500/15 text-emerald-800 ring-emerald-500/30 dark:text-emerald-300",
+  established_news: "bg-sky-500/15 text-sky-800 ring-sky-500/30 dark:text-sky-300",
+  exam_prep: "bg-amber-500/15 text-amber-900 ring-amber-500/30 dark:text-amber-300",
+  unknown: "bg-raised text-muted ring-line",
+};
+
+const TIER_TEXT: Record<SourceTier, string> = {
+  official: "Official",
+  established_news: "Established news",
+  exam_prep: "Exam prep",
+  unknown: "Unknown source",
+};
+
+export function SourceTierBadge({ tier, label }: { tier?: SourceTier; label?: string }) {
+  const t: SourceTier = tier ?? "unknown";
+  return (
+    <span className={clsx("chip !py-0.5 text-[11px] ring-1 ring-inset", TIER_STYLE[t])}>
+      {label ?? TIER_TEXT[t]}
+    </span>
+  );
+}
 
 function Avatar({ name }: { name: string }) {
   const hue = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0);
@@ -49,7 +72,10 @@ function ArticleCard({
       <div className="flex items-start gap-3.5">
         <Avatar name={article.publisher} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-semibold uppercase tracking-wider text-muted">{article.publisher}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="truncate text-xs font-semibold uppercase tracking-wider text-muted">{article.publisher}</p>
+            <SourceTierBadge tier={article.sourceTier} label={article.tierLabel} />
+          </div>
           <h3 className="mt-1 line-clamp-3 font-serif text-xl font-semibold leading-snug tracking-tight text-fg">{article.title}</h3>
         </div>
         <button

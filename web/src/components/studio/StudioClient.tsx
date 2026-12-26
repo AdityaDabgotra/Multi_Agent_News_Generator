@@ -4,19 +4,21 @@ import { SearchX } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { elapsed } from "@/lib/format";
+import type { GenerateMode } from "@/lib/types";
 import { useStudio } from "@/lib/useStudio";
 import { Banner, Spinner } from "../ui";
 import { ArticleGrid } from "./ArticleGrid";
 import { ArticleView } from "./ArticleView";
 import { GeneratePanel } from "./GeneratePanel";
 import { PitchPanel } from "./PitchPanel";
+import { QuickDraftView } from "./QuickDraftView";
 import { Stepper, type StepStatus } from "./Stepper";
 import { TopicForm } from "./TopicForm";
 
 const TASK_TEXT: Record<string, string> = {
   discover: "Scanning the web and reading the articles",
   summarize: "Summarizing the article",
-  generate: "Reading each source, cross-checking claims and writing the draft",
+  generate: "Drafting the article from your selected sources",
   pitch: "Drafting pitches",
 };
 
@@ -25,6 +27,7 @@ export function StudioClient() {
   const [topic, setTopic] = useState("");
   const [maxPages, setMaxPages] = useState(3);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [mode, setMode] = useState<GenerateMode>("quick");
   const [genre, setGenre] = useState("news");
   const [angle, setAngle] = useState("");
   const [words, setWords] = useState(200);
@@ -65,7 +68,9 @@ export function StudioClient() {
   }
 
   const pkg = state?.package ?? null;
-  const articleDone = pkg !== null && !pkg.refused;
+  const quickDraft = state?.quickDraft ?? null;
+  const articleDone = (quickDraft !== null && !quickDraft.refused) || (pkg !== null && !pkg.refused);
+  const isQuickResult = quickDraft !== null && !quickDraft.refused;
   const steps = useMemo(() => {
     const hasArticles = (state?.articles.length ?? 0) > 0;
     const flags = [hasArticles, hasArticles && selected.size > 0 && articleDone, articleDone, articleDone, (state?.pitches.length ?? 0) > 0];
@@ -96,7 +101,7 @@ export function StudioClient() {
         <p className="eyebrow">Newsroom</p>
         <h1 className="mt-4 font-serif text-4xl font-semibold tracking-tight text-fg sm:text-5xl">News Studio</h1>
         <p className="mt-3 max-w-2xl text-lg leading-relaxed text-muted">
-          Scan a topic, pick your sources, and get an article whose every claim shows what supports it.
+          Scan a topic, pick your sources, and generate either a fast Quick draft (not independently verified) or a Deep verify article.
         </p>
       </header>
 
@@ -116,9 +121,18 @@ export function StudioClient() {
               <Spinner className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-fg">{TASK_TEXT[task.kind] ?? "Working"}…</p>
+              <p className="text-sm font-semibold text-fg">
+                {task.kind === "generate" && mode === "deep"
+                  ? "Reading each source, cross-checking claims and writing the draft"
+                  : TASK_TEXT[task.kind] ?? "Working"}…
+              </p>
               <p className="text-xs text-muted">
-                {elapsed(task.seconds)} so far. {task.kind === "generate" ? "This can take a few minutes with a hosted model. You can leave this page open." : ""}
+                {elapsed(task.seconds)} so far.{" "}
+                {task.kind === "generate"
+                  ? mode === "quick"
+                    ? "Quick draft uses up to 4 model calls."
+                    : "This can take a few minutes with a hosted model. You can leave this page open."
+                  : ""}
               </p>
             </div>
           </div>
@@ -175,6 +189,8 @@ export function StudioClient() {
       {hasArticles && (
         <GeneratePanel
           count={selected.size}
+          mode={mode}
+          setMode={setMode}
           genre={genre}
           setGenre={setGenre}
           angle={angle}
@@ -182,7 +198,7 @@ export function StudioClient() {
           setWords={setWords}
           setAngle={setAngle}
           busy={running}
-          onGenerate={() => start(() => api.generate([...selected], genre, angle, words))}
+          onGenerate={() => start(() => api.generate([...selected], genre, angle, words, mode))}
         />
       )}
 
@@ -193,12 +209,14 @@ export function StudioClient() {
         </div>
       )}
 
-      {pkg && kind !== "generate" && <ArticleView pkg={pkg} />}
+      {quickDraft && kind !== "generate" && <QuickDraftView draft={quickDraft} />}
+      {!quickDraft && pkg && kind !== "generate" && <ArticleView pkg={pkg} />}
 
       {articleDone && (
         <PitchPanel
           busy={running}
           pitches={state.pitches}
+          isQuickDraft={isQuickResult}
           onPitch={(body) => start(() => api.pitch(body))}
         />
       )}

@@ -1,10 +1,16 @@
 "use client";
 
 import clsx from "clsx";
-import { BookOpen, Lightbulb, MessageSquareQuote, Newspaper, ShieldCheck, UserRound, Wand2, type LucideIcon } from "lucide-react";
+import { BookOpen, Lightbulb, MessageSquareQuote, Newspaper, ShieldCheck, UserRound, Wand2, Zap, type LucideIcon } from "lucide-react";
 import { titleCase } from "@/lib/format";
+import type { GenerateMode } from "@/lib/types";
 import { stepHeaderProps } from "./steps";
 import { SectionHeader, Spinner } from "../ui";
+
+const MODES: [GenerateMode, string, string, LucideIcon][] = [
+  ["quick", "Quick draft", "Fast draft from full sources with a checker & number check. Not independently verified.", Zap],
+  ["deep", "Deep verify", "Existing claim-by-claim extraction and cross-source checking pipeline.", ShieldCheck],
+];
 
 const GENRES: [string, string, LucideIcon][] = [
   ["news", "A straight news report", Newspaper],
@@ -16,6 +22,8 @@ const GENRES: [string, string, LucideIcon][] = [
 
 export function GeneratePanel({
   count,
+  mode,
+  setMode,
   genre,
   setGenre,
   angle,
@@ -26,6 +34,8 @@ export function GeneratePanel({
   onGenerate,
 }: {
   count: number;
+  mode: GenerateMode;
+  setMode: (m: GenerateMode) => void;
   genre: string;
   setGenre: (g: string) => void;
   angle: string;
@@ -39,6 +49,42 @@ export function GeneratePanel({
     <section id="generate" className="scroll-mt-36">
       <SectionHeader {...stepHeaderProps.generate} />
       <div className="card space-y-6 p-5 sm:p-7">
+        <div>
+          <span className="label">Mode</span>
+          <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Generation mode">
+            {MODES.map(([id, title, hint, Icon]) => {
+              const on = mode === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setMode(id)}
+                  className={clsx(
+                    "group flex items-start gap-3.5 rounded-2xl border p-4 text-left transition duration-200",
+                    on ? "border-brand-500 bg-brand-500/10 shadow-glow" : "border-line bg-surface hover:border-brand-400/60 hover:bg-raised/60",
+                  )}
+                >
+                  <span className={clsx("mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl transition", on ? "bg-brand-600 text-white" : "bg-raised text-muted group-hover:text-brand-500")}>
+                    <Icon className="h-[18px] w-[18px]" aria-hidden />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="flex flex-wrap items-center gap-2 text-sm font-bold text-fg">
+                      {title}
+                      {id === "quick" && (
+                        <span className="chip !py-0.5 bg-amber-500/15 text-[11px] text-amber-900 ring-1 ring-inset ring-amber-500/30 dark:text-amber-300">
+                          Default
+                        </span>
+                      )}
+                    </span>
+                    <span className="mt-0.5 block text-xs leading-snug text-muted">{hint}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <div>
           <span className="label">Style</span>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" role="radiogroup" aria-label="Article style">
@@ -77,7 +123,12 @@ export function GeneratePanel({
               </button>
             ))}
           </div>
-          {words > 400 && <p className="mt-2 text-xs text-muted">Long articles need 6 or more detailed sources and take much longer. The article stops when the facts run out.</p>}
+          {mode === "deep" && words > 400 && (
+            <p className="mt-2 text-xs text-muted">Long Deep verify articles need 6 or more detailed sources and take much longer. The article stops when the facts run out.</p>
+          )}
+          {mode === "quick" && (
+            <p className="mt-2 text-xs text-muted">Uses up to 8,000 characters from each ticked source without re-fetching. Stops at 4 model calls (excluding retries).</p>
+          )}
         </div>
         <div>
           <label htmlFor="angle" className="label">Angle or focus (optional)</label>
@@ -88,12 +139,12 @@ export function GeneratePanel({
             <BookOpen className="h-4 w-4" aria-hidden />
             <span>
               {count === 0 ? "Select at least one source above." : `${count} source${count === 1 ? "" : "s"} selected.`}
-              {count === 1 && " With one source, nothing can be cross-checked."}
+              {mode === "deep" && count === 1 && " With one source, nothing can be cross-checked."}
             </span>
           </p>
           <button className="btn-primary btn-lg" disabled={count === 0 || busy} onClick={onGenerate}>
             {busy ? <Spinner /> : <Wand2 className="h-4 w-4" aria-hidden />}
-            {busy ? "Working…" : "Generate article"}
+            {busy ? "Working…" : mode === "quick" ? "Generate quick draft" : "Generate article"}
           </button>
         </div>
       </div>

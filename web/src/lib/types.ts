@@ -1,3 +1,7 @@
+export type SourceTier = "official" | "established_news" | "exam_prep" | "unknown";
+
+export type GenerateMode = "quick" | "deep";
+
 export type Article = {
   id: string;
   title: string;
@@ -8,7 +12,66 @@ export type Article = {
   chars: number;
   summary: string | null;
   keyPoints: string[];
+  sourceTier?: SourceTier;
+  tierLabel?: string;
 };
+
+export type QuickSource = {
+  number: number;
+  id: string;
+  title: string;
+  url: string;
+  publisher: string;
+  author: string | null;
+  publishedAt: string | null;
+  sourceTier: SourceTier;
+  tierLabel: string;
+  charsSent: number;
+  charsTotal: number;
+};
+
+export type QuickCheckItem = {
+  kind: "checker" | "number_check";
+  severity: "warning" | "error";
+  location: string;
+  category: string;
+  statement: string;
+  issue: string;
+  correction: string | null;
+  citedSources: number[];
+};
+
+export type QuickDraft =
+  | {
+      mode: "quick";
+      refused: true;
+      refusalReason: string | null;
+      modelId: string | null;
+      modelCalls: number;
+      totalAttempts: number;
+      targetWords: number;
+      durationSeconds: number;
+      warnings: string[];
+    }
+  | {
+      mode: "quick";
+      refused: false;
+      headline: string;
+      genre: string;
+      angle: string;
+      paragraphs: string[];
+      sources: QuickSource[];
+      checkItems: QuickCheckItem[];
+      wordCount: number;
+      targetWords: number;
+      modelId: string | null;
+      checkerModelId: string | null;
+      modelCalls: number;
+      totalAttempts: number;
+      expanded: boolean;
+      durationSeconds: number;
+      warnings: string[];
+    };
 
 export type Source = {
   publisher: string;
@@ -56,9 +119,11 @@ export type Task = { kind: string; state: "running" | "done" | "error"; error: s
 export type StudioState = {
   topic: string;
   message: string | null;
+  mode?: GenerateMode;
   articles: Article[];
   discoveryWarnings: string[];
   package: Package | null;
+  quickDraft: QuickDraft | null;
   selectedIds: string[];
   pitches: Pitch[];
   task: Task | null;
