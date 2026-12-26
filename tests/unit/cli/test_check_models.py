@@ -40,6 +40,8 @@ REPLIES: dict[str, dict[str, Any]] = {
         "pitch_body": "Body.",
         "key_facts": [],
     },
+    "RawQuickDraft": {"headline": "Headline", "paragraphs": ["Paragraph [1]."]},
+    "RawQuickCheck": {"issues": []},
 }
 
 

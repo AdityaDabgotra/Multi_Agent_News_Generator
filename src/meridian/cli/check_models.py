@@ -36,6 +36,7 @@ from meridian.agents.a19_claim_grouper.schemas import RawClaimGroups
 from meridian.core import BudgetGovernor, BudgetLimits, SystemClock, load_dotenv
 from meridian.core.errors import ConfigError, MeridianError
 from meridian.models import Message, build_router, load_models_config
+from meridian.orchestration.quick_draft import RawQuickCheck, RawQuickDraft
 
 PROMPT = (
     "This is a connection test, not a real task. Reply with JSON that matches the required schema, "
@@ -64,6 +65,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
     "summarize_article": RawArticleSummary,
     "claim_group": RawClaimGroups,
     "pitch_news": RawPitch,
+    "quick_draft": RawQuickDraft,
+    "quick_check": RawQuickCheck,
 }
 
 
