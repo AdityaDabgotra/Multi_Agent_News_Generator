@@ -649,7 +649,12 @@ def test_live_checker_catches_sri_lanka_reversed_rank() -> None:
     from meridian.orchestration.orchestrator import default_prompt_registry
     from meridian.orchestration.quick_draft import RawQuickCheck
 
-    load_dotenv()
+    prev = os.environ.pop("MERIDIAN_DISABLE_DOTENV", None)
+    try:
+        load_dotenv()
+    finally:
+        if prev is not None:
+            os.environ["MERIDIAN_DISABLE_DOTENV"] = prev
     cfg = load_models_config("config/models.gemini.yaml")
     bundle = build_router(cfg, environ=os.environ)
 
