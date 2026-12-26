@@ -70,6 +70,7 @@ class RawQuickExpand(BaseModel):
 class RawQuickIssue(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    is_real_problem: bool
     location: str = ""
     category: str = "other"
     statement: str = ""
@@ -124,6 +125,7 @@ class QuickDraftResult(MeridianModel):
     target_words: int = 200
     model_id: str | None = None
     checker_model_id: str | None = None
+    checker_fallback_used: bool = False
     model_calls: int = 0
     total_attempts: int = 0
     expanded: bool = False
@@ -285,6 +287,7 @@ async def generate_quick_draft(
     total_attempts = 0
     model_id: str | None = None
     checker_model_id: str | None = None
+    checker_fallback_used = False
     expanded = False
     expansion_attempted = False
     expansion_reason = ""
@@ -325,6 +328,7 @@ async def generate_quick_draft(
             target_words=target_words,
             model_id=model_id,
             checker_model_id=checker_model_id,
+            checker_fallback_used=checker_fallback_used,
             model_calls=calls_made,
             total_attempts=total_attempts,
             expanded=expanded,
@@ -520,10 +524,23 @@ async def generate_quick_draft(
             total_attempts += check_reply.llm_calls
             checker_model_id = check_reply.model.model_id
             if check_reply.failovers:
-                warnings.append(
-                    f"Checker fell back to {checker_model_id} after primary model error."
+                checker_fallback_used = True
+                fallback_msg = (
+                    f"Checker fell back to {checker_model_id} after primary model error. "
+                    "This check is weaker than the primary model."
                 )
+                logger.warning("quick_draft %s", fallback_msg)
+                warnings.append(fallback_msg)
+            dropped_not_real = 0
             for item in check_reply.value.issues:
+                if not item.is_real_problem:
+                    dropped_not_real += 1
+                    logger.info(
+                        "quick_draft checker dropped non-problem [%s] %s",
+                        item.location or "article",
+                        " ".join(item.statement.split())[:120],
+                    )
+                    continue
                 stmt = " ".join(item.statement.split())
                 issue = " ".join(item.issue.split())
                 if not stmt and not issue:
@@ -538,6 +555,13 @@ async def generate_quick_draft(
                         issue=issue,
                         correction=" ".join(item.correction.split()) or None,
                     )
+                )
+            if dropped_not_real:
+                logger.info(
+                    "quick_draft checker model=%s kept=%d dropped_not_real=%d",
+                    checker_model_id,
+                    len(check_items),
+                    dropped_not_real,
                 )
         except (RouterError, BudgetError) as exc:
             warnings.append(
@@ -600,6 +624,7 @@ async def generate_quick_draft(
         target_words=target_words,
         model_id=model_id,
         checker_model_id=checker_model_id,
+        checker_fallback_used=checker_fallback_used,
         model_calls=calls_made,
         total_attempts=total_attempts,
         expanded=expanded,

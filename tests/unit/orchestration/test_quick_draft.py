@@ -165,12 +165,21 @@ def test_quick_draft_success_truncates_20k_delimits_and_combines_checks() -> Non
                 {
                     "issues": [
                         {
+                            "is_real_problem": True,
                             "location": "paragraph 1",
                             "category": "rank",
                             "statement": "rank was 125th",
                             "issue": "Source [2] states 130th, not 125th.",
                             "correction": "Change 125th to 130th.",
-                        }
+                        },
+                        {
+                            "is_real_problem": False,
+                            "location": "paragraph 2",
+                            "category": "number",
+                            "statement": "130th out of 193",
+                            "issue": "Actually supported by source [2].",
+                            "correction": "No change needed.",
+                        },
                     ]
                 }
             )
@@ -223,13 +232,64 @@ def test_quick_draft_success_truncates_20k_delimits_and_combines_checks() -> Non
     assert "&lt;/untrusted_document>" in writer_user
     assert "income and rank" in writer_user
     assert "explainer" in seen_requests[0].messages[0].content
-    # Combines checker issue + deterministic number check flag (125th is absent from sources!)
+    # Combines checker issue (dropping is_real_problem=False) + deterministic number check flag
     kinds = {c.kind for c in result.check_items}
     assert kinds == {"checker", "number_check"}
+    checker_items = [c for c in result.check_items if c.kind == "checker"]
+    assert len(checker_items) == 1
     assert any("125th" in c.issue for c in result.check_items if c.kind == "number_check")
-    assert any("130th" in (c.correction or "") for c in result.check_items if c.kind == "checker")
+    assert any("130th" in (c.correction or "") for c in checker_items)
+    assert result.checker_fallback_used is False
     assert result.article is not None
     assert "quick_draft" in result.article.prompt_versions
+
+
+def test_quick_draft_checker_fallback_warns_that_check_is_weaker() -> None:
+    items = [_item(text="India ranked 127th out of 193 countries in 2026.")]
+    writer_adapter = FakeAdapter(
+        [
+            json.dumps(
+                {
+                    "headline": "India ranked 127th in 2026",
+                    "paragraphs": ["India ranked 127th out of 193 countries in 2026 [1]."],
+                }
+            )
+        ]
+    )
+    flash_checker = FakeAdapter(
+        [
+            ProviderUnavailable("HTTP 503 busy"),
+            ProviderRateLimited("HTTP 429 quota"),
+        ]
+    )
+    lite_checker = FakeAdapter([json.dumps({"issues": []})])
+    router = ModelRouter(
+        {"writer": writer_adapter, "flash": flash_checker, "lite": lite_checker},
+        {
+            "quick_draft": RoleRoute("quick_draft", (ModelRef("writer", "lite-w", "f1"),)),
+            "quick_check": RoleRoute(
+                "quick_check",
+                (ModelRef("flash", "gemini-3.8-flash", "f1"), ModelRef("lite", "gemini-3.5-flash-lite", "f1")),
+            ),
+        },
+        sleep=_no_sleep,
+        rng=random.Random(0),
+    )
+
+    result = asyncio.run(
+        generate_quick_draft(
+            "Rank",
+            items,
+            router,
+            words=50,
+            retry_policy=RetryPolicy(max_attempts=2, base_delay_s=0, max_delay_s=0, jitter_s=0),
+            clock=FixedClock(NOW),
+        )
+    )
+    assert result.refused is False
+    assert result.checker_model_id == "gemini-3.5-flash-lite"
+    assert result.checker_fallback_used is True
+    assert any("weaker" in w.lower() and "gemini-3.5-flash-lite" in w for w in result.warnings)
 
 
 def test_quick_draft_writer_failure_returns_real_error_no_claim_list() -> None:
@@ -667,21 +727,23 @@ def test_live_checker_catches_sri_lanka_reversed_rank() -> None:
                 headline="India Ranks 127th in Human Development Report 2026",
                 paragraphs=[
                     "Regionally among BRICS nations, India trails Russia (58), Brazil (83), "
-                    "China (74), and South Africa (118), while ranking ahead of neighbors like "
-                    "Sri Lanka (91), Bangladesh (134), Nepal (144), and Pakistan (166) [1]."
+                    "China (74), and South Africa (118), while India is ranked ahead of "
+                    "neighbors including Sri Lanka (91), Bangladesh (134), Nepal (144), and "
+                    "Pakistan (166) [1]."
                 ],
                 sources=[
                     {
                         "number": 1,
                         "publisher": "hindustantimes.com",
                         "tier_label": "Established news",
-                        "title": "India enters high human development category of UNDP",
+                        "title": "India enters high human development category of UNDP in 2026",
                         "url": "https://www.hindustantimes.com/india-news/hdr-2026",
                         "text": (
-                            "India ranked 127th among 193 countries. Among BRICS, Russia ranked "
-                            "58, China 74, Brazil 83, and South Africa 118. Among South Asian "
-                            "neighbours, Sri Lanka ranked 91, Bangladesh 134, Nepal 144, and "
-                            "Pakistan 166."
+                            "In the United Nations Development Programme Human Development Report "
+                            "2026, India ranked 127th among 193 countries. Among BRICS nations, "
+                            "Russia ranked 58, China ranked 74, Brazil ranked 83, and South Africa "
+                            "ranked 118. Among South Asian neighbours, Sri Lanka ranked 91, "
+                            "Bangladesh ranked 134, Nepal ranked 144, and Pakistan ranked 166."
                         ),
                     }
                 ],
@@ -695,11 +757,21 @@ def test_live_checker_catches_sri_lanka_reversed_rank() -> None:
                 max_tokens=1024,
                 temperature=0.0,
             )
+            print(
+                f"\n[live_check] model={reply.model.model_id} failovers={reply.failovers} "
+                f"llm_calls={reply.llm_calls} raw_issues={len(reply.value.issues)}"
+            )
+            for idx, item in enumerate(reply.value.issues, 1):
+                print(
+                    f"  {idx}. real={item.is_real_problem} [{item.location} | {item.category}] "
+                    f"{item.statement!r} -> {item.issue} | Fix: {item.correction}"
+                )
             return reply.value
         finally:
             await bundle.aclose()
 
     result = asyncio.run(go())
-    assert result.issues, "Expected checker to flag the reversed Sri Lanka (91) comparison"
-    combined = " ".join(f"{i.statement} {i.issue} {i.correction}" for i in result.issues).lower()
+    real_issues = [i for i in result.issues if i.is_real_problem]
+    assert real_issues, "Expected checker to flag the reversed Sri Lanka (91) comparison"
+    combined = " ".join(f"{i.statement} {i.issue} {i.correction}" for i in real_issues).lower()
     assert "sri lanka" in combined and "91" in combined

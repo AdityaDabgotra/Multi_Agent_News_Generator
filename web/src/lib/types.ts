@@ -67,6 +67,7 @@ export type QuickDraft =
       targetWords: number;
       modelId: string | null;
       checkerModelId: string | null;
+      checkerFallbackUsed?: boolean;
       modelCalls: number;
       totalAttempts: number;
       expanded: boolean;

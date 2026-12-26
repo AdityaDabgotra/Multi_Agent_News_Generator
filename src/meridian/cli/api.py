@@ -137,6 +137,7 @@ def quick_draft_json(qd: QuickDraftResult | None) -> dict[str, Any] | None:
         "targetWords": qd.target_words,
         "modelId": qd.model_id,
         "checkerModelId": qd.checker_model_id,
+        "checkerFallbackUsed": qd.checker_fallback_used,
         "modelCalls": qd.model_calls,
         "totalAttempts": qd.total_attempts,
         "expanded": qd.expanded,

@@ -279,7 +279,20 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
             </div>
             <p className="mt-1 text-xs text-muted">
               {aiCount} AI check{aiCount === 1 ? "" : "s"} · {codeCount} number check{codeCount === 1 ? "" : "s"}
+              {draft.checkerModelId ? ` · checked by ${draft.checkerModelId}` : ""}
             </p>
+            {draft.checkerFallbackUsed && (
+              <div
+                className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/[.08] p-3 text-xs text-amber-950 dark:text-amber-200"
+                role="alert"
+              >
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+                <p className="leading-snug">
+                  <strong>Weaker check:</strong> the primary checker failed, so fallback model{" "}
+                  <span className="font-semibold">{draft.checkerModelId ?? "unknown"}</span> was used. Review comparisons and figures carefully.
+                </p>
+              </div>
+            )}
             {draft.checkItems.length === 0 ? (
               <p className="mt-4 rounded-xl border border-line bg-raised/40 p-3.5 text-sm text-muted">
                 No issues were flagged by the checker or number check. Still review the article against the numbered sources before publishing.
