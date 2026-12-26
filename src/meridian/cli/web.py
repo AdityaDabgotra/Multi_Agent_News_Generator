@@ -42,6 +42,7 @@ from meridian.cli.try_research import close_all, open_fetch, open_search
 from meridian.core import SystemClock, load_dotenv
 from meridian.models import ModelRouter, build_router, load_models_config
 from meridian.orchestration import (
+    QUICK_DRAFT_MAX_SOURCE_CHARS,
     DiscoveredNewsItem,
     PitchDeliveryOutcome,
     QuickDraftResult,
@@ -113,6 +114,7 @@ class TopicStudio:
         tools_config: str = "config/tools.yaml",
         publishers_path: str = "config/publishers.yaml",
         sources_config: str = "config/sources.yaml",
+        max_source_chars: int = QUICK_DRAFT_MAX_SOURCE_CHARS,
         provider: str | None = None,
         tavily_topic: str | None = None,
         cache_dir: str | None = None,
@@ -126,6 +128,7 @@ class TopicStudio:
         self.tools_config = tools_config
         self.publishers_path = publishers_path
         self.sources_config = sources_config
+        self.max_source_chars = max_source_chars
         self.provider = provider
         self.tavily_topic = tavily_topic
         self.cache_dir = cache_dir
@@ -287,6 +290,7 @@ class TopicStudio:
                             genre=typed_genre,
                             angle=angle,
                             words=target_words,
+                            max_source_chars=self.max_source_chars,
                             tier_config=tiers,
                         )
                     finally:

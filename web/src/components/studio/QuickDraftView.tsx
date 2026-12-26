@@ -233,7 +233,7 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
             </div>
             {truncatedCount > 0 && (
               <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
-                {truncatedCount} source{truncatedCount === 1 ? " was" : "s were"} trimmed to the 8,000-character limit before drafting.
+                {truncatedCount} source{truncatedCount === 1 ? " was" : "s were"} trimmed before drafting (see per-source character counts below).
               </p>
             )}
             <ol className="mt-3 space-y-3 text-sm">

@@ -127,7 +127,7 @@ export function GeneratePanel({
             <p className="mt-2 text-xs text-muted">Long Deep verify articles need 6 or more detailed sources and take much longer. The article stops when the facts run out.</p>
           )}
           {mode === "quick" && (
-            <p className="mt-2 text-xs text-muted">Uses up to 8,000 characters from each ticked source without re-fetching. Stops at 4 model calls (excluding retries).</p>
+            <p className="mt-2 text-xs text-muted">Uses up to 20,000 characters from each ticked source without re-fetching. Stops at 4 model calls (excluding retries).</p>
           )}
         </div>
         <div>
