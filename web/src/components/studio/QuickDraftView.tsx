@@ -127,6 +127,11 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
 
   const codeCount = draft.checkItems.filter((c) => c.kind === "number_check").length;
   const aiCount = draft.checkItems.filter((c) => c.kind === "checker").length;
+  const sourceTierCounts = draft.sources.reduce<Record<string, number>>((acc, s) => {
+    acc[s.sourceTier] = (acc[s.sourceTier] ?? 0) + 1;
+    return acc;
+  }, {});
+  const truncatedCount = draft.sources.filter((s) => s.charsSent < s.charsTotal).length;
 
   return (
     <section id="article" className="scroll-mt-36">
@@ -213,7 +218,24 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
           </div>
 
           <div className="mt-10 border-t border-line pt-6">
-            <h4 className="text-sm font-bold text-fg">Numbered sources</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-bold text-fg">Numbered sources</h4>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                {(["official", "established_news", "exam_prep", "unknown"] as const)
+                  .filter((t) => sourceTierCounts[t])
+                  .map((t) => (
+                    <span key={t} className="inline-flex items-center gap-1">
+                      <SourceTierBadge tier={t} />
+                      <span>{sourceTierCounts[t]}</span>
+                    </span>
+                  ))}
+              </div>
+            </div>
+            {truncatedCount > 0 && (
+              <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
+                {truncatedCount} source{truncatedCount === 1 ? " was" : "s were"} trimmed to the 8,000-character limit before drafting.
+              </p>
+            )}
             <ol className="mt-3 space-y-3 text-sm">
               {draft.sources.map((s) => (
                 <li key={s.id} id={`quick-source-${s.number}`} className="scroll-mt-40 flex items-start gap-3 rounded-xl border border-line bg-raised/30 p-3">
@@ -270,6 +292,27 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
               </ul>
             )}
           </div>
+
+          {(draft.expansionAttempted || (draft.missingFacts && draft.missingFacts.length > 0)) && (
+            <details className="card p-4 text-sm" open={draft.expanded}>
+              <summary className="cursor-pointer font-semibold text-fg">
+                Expansion details{" "}
+                <span className="font-normal text-muted">
+                  ({draft.initialWordCount ?? draft.wordCount} → {draft.wordCount} words)
+                </span>
+              </summary>
+              {draft.expansionReason && (
+                <p className="mt-2 text-xs text-muted">{draft.expansionReason}</p>
+              )}
+              {draft.missingFacts && draft.missingFacts.length > 0 && (
+                <ul className="mt-3 list-disc space-y-1.5 pl-5 text-xs text-muted">
+                  {draft.missingFacts.map((f, i) => (
+                    <li key={i} className="break-words">{f}</li>
+                  ))}
+                </ul>
+              )}
+            </details>
+          )}
 
           {draft.warnings.length > 0 && (
             <details className="card p-4 text-sm">

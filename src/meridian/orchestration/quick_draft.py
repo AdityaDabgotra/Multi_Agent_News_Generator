@@ -10,6 +10,7 @@ Hard limits:
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Sequence
@@ -34,6 +35,8 @@ from meridian.orchestration.topic_news import DiscoveredNewsItem
 from meridian.prompting import PromptRegistry, data_text
 from meridian.schemas import MeridianModel
 
+logger = logging.getLogger("meridian.quick_draft")
+
 QUICK_DRAFT_ROLE = "quick_draft"
 QUICK_CHECK_ROLE = "quick_check"
 QUICK_DRAFT_MAX_SOURCE_CHARS = 8_000
@@ -52,6 +55,14 @@ _CITATION_CLEAN_RE = re.compile(r"\[\s*\d+(?:\s*[-–,;]\s*\d+)*\s*\]")
 class RawQuickDraft(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    headline: str = ""
+    paragraphs: list[str] = Field(default_factory=list)
+
+
+class RawQuickExpand(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    missing_facts: list[str] = Field(default_factory=list)
     headline: str = ""
     paragraphs: list[str] = Field(default_factory=list)
 
@@ -109,12 +120,16 @@ class QuickDraftResult(MeridianModel):
     sources: list[QuickSource] = Field(default_factory=list)
     check_items: list[QuickCheckItem] = Field(default_factory=list)
     word_count: int = 0
+    initial_word_count: int = 0
     target_words: int = 200
     model_id: str | None = None
     checker_model_id: str | None = None
     model_calls: int = 0
     total_attempts: int = 0
     expanded: bool = False
+    expansion_attempted: bool = False
+    expansion_reason: str = ""
+    missing_facts: list[str] = Field(default_factory=list)
     duration_seconds: float = 0.0
     warnings: list[str] = Field(default_factory=list)
     article: GeneratedArticle | None = None
@@ -271,6 +286,30 @@ async def generate_quick_draft(
     model_id: str | None = None
     checker_model_id: str | None = None
     expanded = False
+    expansion_attempted = False
+    expansion_reason = ""
+    missing_facts: list[str] = []
+    initial_word_count = 0
+
+    logger.info(
+        "quick_draft start topic=%r genre=%s target_words=%d sources=%d max_source_chars=%d",
+        topic,
+        genre,
+        target_words,
+        len(quick_sources),
+        max_source_chars,
+    )
+    for src in quick_sources:
+        truncated = src.chars_sent < src.chars_total
+        logger.info(
+            "quick_draft source [%d] %s (%s) chars=%d/%d%s",
+            src.number,
+            src.publisher,
+            src.tier_label,
+            src.chars_sent,
+            src.chars_total,
+            " [TRUNCATED]" if truncated else "",
+        )
 
     def _finish_refused(reason: str) -> QuickDraftResult:
         return QuickDraftResult(
@@ -281,12 +320,17 @@ async def generate_quick_draft(
             angle=angle.strip(),
             selected_article_ids=selected_ids,
             sources=quick_sources,
+            word_count=0,
+            initial_word_count=initial_word_count,
             target_words=target_words,
             model_id=model_id,
             checker_model_id=checker_model_id,
             model_calls=calls_made,
             total_attempts=total_attempts,
             expanded=expanded,
+            expansion_attempted=expansion_attempted,
+            expansion_reason=expansion_reason,
+            missing_facts=missing_facts,
             duration_seconds=round(time.perf_counter() - started, 2),
             warnings=warnings,
         )
@@ -338,15 +382,41 @@ async def generate_quick_draft(
         )
 
     word_count = _count_body_words(paragraphs)
+    initial_word_count = word_count
     total_source_words = sum(len(s.split()) for s in sent_texts)
     has_unused_material = total_source_words > max(word_count * 1.4, word_count + 120)
+    logger.info(
+        "quick_draft writer model=%s words=%d/%d (%.0f%%) paragraphs=%d source_words=%d "
+        "unused_material=%s headline=%r",
+        model_id,
+        word_count,
+        target_words,
+        (word_count / target_words * 100) if target_words else 0,
+        len(paragraphs),
+        total_source_words,
+        has_unused_material,
+        headline,
+    )
+    for idx, para in enumerate(paragraphs, start=1):
+        logger.info("quick_draft writer p%d: %s", idx, para)
 
     # 2. Optional single expansion call if draft is under 70% of target and sources have more.
-    if (
-        word_count < target_words * QUICK_DRAFT_EXPAND_THRESHOLD
-        and has_unused_material
-        and calls_made < max_model_calls
-    ):
+    expand_threshold = target_words * QUICK_DRAFT_EXPAND_THRESHOLD
+    if word_count >= expand_threshold:
+        expansion_reason = (
+            f"skipped: initial draft ({word_count} words) met >= 70% of target ({target_words})"
+        )
+        logger.info("quick_draft expand %s", expansion_reason)
+    elif not has_unused_material:
+        expansion_reason = (
+            f"skipped: sources had limited unused text ({total_source_words} source words)"
+        )
+        logger.info("quick_draft expand %s", expansion_reason)
+    elif calls_made >= max_model_calls:
+        expansion_reason = f"skipped: {max_model_calls}-call limit reached"
+        logger.info("quick_draft expand %s", expansion_reason)
+    else:
+        expansion_attempted = True
         rendered_expand = reg.render(
             "quick_expand",
             genre=genre,
@@ -359,24 +429,53 @@ async def generate_quick_draft(
             sources=prompt_sources,
         )
         calls_made += 1
+        logger.info(
+            "quick_draft expand triggered (initial=%d < %.0f, source_words=%d)",
+            word_count,
+            expand_threshold,
+            total_source_words,
+        )
         try:
             expand_reply = await router.complete(
                 writer_role,
                 [Message("system", rendered_expand.system), Message("user", rendered_expand.user)],
-                RawQuickDraft,
+                RawQuickExpand,
                 gov,
-                max_tokens=writer_max_tokens,
+                max_tokens=max(writer_max_tokens, target_words * 5 + 1500),
                 temperature=0.2,
                 retry=retry,
                 max_repairs=1,
             )
             total_attempts += expand_reply.llm_calls
+            missing_facts = [
+                " ".join(f.split())[:300]
+                for f in expand_reply.value.missing_facts
+                if f.strip()
+            ][:25]
             exp_headline = " ".join(expand_reply.value.headline.split())[:200] or headline
             exp_paragraphs = _clean_paragraphs(expand_reply.value.paragraphs)
             exp_words = _count_body_words(exp_paragraphs)
+            logger.info(
+                "quick_draft expand model=%s missing_facts=%d words=%d->%d paragraphs=%d repairs=%d failovers=%d",
+                expand_reply.model.model_id,
+                len(missing_facts),
+                word_count,
+                exp_words,
+                len(exp_paragraphs),
+                expand_reply.repairs,
+                expand_reply.failovers,
+            )
+            for idx, fact in enumerate(missing_facts, start=1):
+                logger.info("quick_draft expand missing_fact[%d]: %s", idx, fact)
+            for idx, para in enumerate(exp_paragraphs, start=1):
+                logger.info("quick_draft expand p%d: %s", idx, para)
             if exp_paragraphs and exp_words > word_count:
                 headline = exp_headline
                 paragraphs = exp_paragraphs
+                expansion_reason = (
+                    f"adopted: grew from {word_count} to {exp_words} words "
+                    f"using {len(missing_facts)} listed missing fact(s)"
+                )
                 word_count = exp_words
                 model_id = expand_reply.model.model_id
                 expanded = True
@@ -384,8 +483,16 @@ async def generate_quick_draft(
                     warnings.append(
                         f"Expansion fell back to {model_id} after primary model error."
                     )
+            else:
+                expansion_reason = (
+                    f"not adopted: returned {exp_words} words vs initial {word_count} words"
+                )
+                logger.warning("quick_draft expand %s", expansion_reason)
         except (RouterError, BudgetError) as exc:
-            warnings.append(f"Expansion call failed ({_format_router_error(exc)}); kept initial draft.")
+            err_msg = _format_router_error(exc)
+            expansion_reason = f"failed: {err_msg}"
+            logger.warning("quick_draft expand failed: %s", err_msg)
+            warnings.append(f"Expansion call failed ({err_msg}); kept initial draft.")
 
     # 3. Checker call (still honoring hard logical call cap)
     check_items: list[QuickCheckItem] = []
@@ -468,6 +575,16 @@ async def generate_quick_draft(
         expanded=expanded,
     )
     duration = round(time.perf_counter() - started, 2)
+    logger.info(
+        "quick_draft done words=%d/%d expanded=%s calls=%d attempts=%d check_items=%d duration=%.2fs",
+        word_count,
+        target_words,
+        expanded,
+        calls_made,
+        total_attempts,
+        len(check_items),
+        duration,
+    )
     return QuickDraftResult(
         refused=False,
         topic=topic,
@@ -479,12 +596,16 @@ async def generate_quick_draft(
         sources=quick_sources,
         check_items=check_items,
         word_count=word_count,
+        initial_word_count=initial_word_count,
         target_words=target_words,
         model_id=model_id,
         checker_model_id=checker_model_id,
         model_calls=calls_made,
         total_attempts=total_attempts,
         expanded=expanded,
+        expansion_attempted=expansion_attempted,
+        expansion_reason=expansion_reason,
+        missing_facts=missing_facts,
         duration_seconds=duration,
         warnings=warnings,
         article=article,

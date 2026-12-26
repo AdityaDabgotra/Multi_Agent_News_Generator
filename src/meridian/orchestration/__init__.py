@@ -36,6 +36,7 @@ from meridian.orchestration.quick_draft import (
     QuickSource,
     RawQuickCheck,
     RawQuickDraft,
+    RawQuickExpand,
     generate_quick_draft,
 )
 from meridian.orchestration.topic_news import (
@@ -75,6 +76,7 @@ __all__ = [
     "QuickSource",
     "RawQuickCheck",
     "RawQuickDraft",
+    "RawQuickExpand",
     "StateTransition",
     "TopicDiscoveryResult",
     "TopicNewsPackage",

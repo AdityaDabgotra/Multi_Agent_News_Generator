@@ -133,12 +133,16 @@ def quick_draft_json(qd: QuickDraftResult | None) -> dict[str, Any] | None:
             for c in qd.check_items
         ],
         "wordCount": qd.word_count,
+        "initialWordCount": qd.initial_word_count,
         "targetWords": qd.target_words,
         "modelId": qd.model_id,
         "checkerModelId": qd.checker_model_id,
         "modelCalls": qd.model_calls,
         "totalAttempts": qd.total_attempts,
         "expanded": qd.expanded,
+        "expansionAttempted": qd.expansion_attempted,
+        "expansionReason": qd.expansion_reason,
+        "missingFacts": list(qd.missing_facts),
         "durationSeconds": qd.duration_seconds,
         "warnings": list(qd.warnings),
     }

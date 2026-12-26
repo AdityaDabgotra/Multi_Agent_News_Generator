@@ -187,6 +187,14 @@ export function ArticleGrid({
   const [reading, setReading] = useState<Article | null>(null);
   if (!loading && articles.length === 0) return null;
   const all = selected.size === articles.length;
+  const tierCounts = articles.reduce<Record<SourceTier, number>>(
+    (acc, a) => {
+      const t: SourceTier = a.sourceTier ?? "unknown";
+      acc[t] += 1;
+      return acc;
+    },
+    { official: 0, established_news: 0, exam_prep: 0, unknown: 0 },
+  );
   return (
     <section id="articles" className="scroll-mt-36">
       <SectionHeader
@@ -202,6 +210,19 @@ export function ArticleGrid({
           )
         }
       />
+      {!loading && articles.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
+          <span className="font-semibold text-fg">Source types:</span>
+          {(["official", "established_news", "exam_prep", "unknown"] as const)
+            .filter((t) => tierCounts[t] > 0)
+            .map((t) => (
+              <span key={t} className="inline-flex items-center gap-1.5">
+                <SourceTierBadge tier={t} />
+                <span>{tierCounts[t]}</span>
+              </span>
+            ))}
+        </div>
+      )}
       {loading ? (
         <div className="grid gap-4 md:grid-cols-2" aria-busy>
           {[0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-56 !rounded-2xl" />)}

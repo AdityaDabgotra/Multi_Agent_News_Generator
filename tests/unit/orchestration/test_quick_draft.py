@@ -94,6 +94,9 @@ def test_source_tiers_label_without_dropping() -> None:
     assert classify_source_tier("https://indianexpress.com/article/x", cfg) == "established_news"
     assert classify_source_tier("https://www.drishtiias.com/daily-news", cfg) == "exam_prep"
     assert classify_source_tier("https://visionias.in/current-affairs", cfg) == "exam_prep"
+    assert classify_source_tier("https://www.ciasacademy.com/hdr-2026/", cfg) == "exam_prep"
+    assert classify_source_tier("https://superkalam.com/articles/hdr", cfg) == "exam_prep"
+    assert classify_source_tier("https://www.outlookindia.com/national/hdr", cfg) == "established_news"
     assert classify_source_tier("https://random-blog.example/post", cfg) == "unknown"
 
 
@@ -334,6 +337,10 @@ def test_quick_draft_expands_once_when_under_70_percent_and_respects_call_limit(
     )
     expanded_draft = json.dumps(
         {
+            "missing_facts": [
+                "[1] Detail 2 notes a program figure of 12 units in 2026.",
+                "[1] Detail 3 notes a program figure of 13 units in 2026.",
+            ],
             "headline": "Expanded headline",
             "paragraphs": [
                 "Detail 1 notes a program figure of 11 units in 2026 [1]. "
@@ -358,8 +365,38 @@ def test_quick_draft_expands_once_when_under_70_percent_and_respects_call_limit(
         generate_quick_draft("Details", items, router, words=500, max_model_calls=4)
     )
     assert res.expanded is True
+    assert res.expansion_attempted is True
+    assert len(res.missing_facts) == 2
+    assert res.initial_word_count < res.word_count
+    assert "adopted" in res.expansion_reason
     assert res.model_calls == 3  # write + 1 expand + check (<= 4)
     assert res.model_calls <= 4
+
+    # Non-adopted expansion (returns fewer/equal words) records missing facts & reason
+    same_len = json.dumps(
+        {
+            "missing_facts": ["[1] Detail 2 notes a program figure of 12 units."],
+            "headline": "Still short",
+            "paragraphs": ["Detail 1 notes a figure of 11 units in 2026 [1]."],
+        }
+    )
+    adapter_short = FakeAdapter([short_draft, same_len, checker_ok])
+    router_short = ModelRouter(
+        {"p": adapter_short},
+        {
+            "quick_draft": RoleRoute("quick_draft", (ModelRef("p", "m1", "f1"),)),
+            "quick_check": RoleRoute("quick_check", (ModelRef("p", "m1", "f1"),)),
+        },
+        sleep=_no_sleep,
+        rng=random.Random(0),
+    )
+    res_short = asyncio.run(
+        generate_quick_draft("Details", items, router_short, words=500, max_model_calls=4)
+    )
+    assert res_short.expanded is False
+    assert res_short.expansion_attempted is True
+    assert "not adopted" in res_short.expansion_reason
+    assert res_short.missing_facts == ["[1] Detail 2 notes a program figure of 12 units."]
 
     # Strict custom call cap prevents exceeding max_model_calls (skips checker at cap=2)
     adapter2 = FakeAdapter([short_draft, expanded_draft])

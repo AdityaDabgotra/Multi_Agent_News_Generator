@@ -63,12 +63,16 @@ export type QuickDraft =
       sources: QuickSource[];
       checkItems: QuickCheckItem[];
       wordCount: number;
+      initialWordCount?: number;
       targetWords: number;
       modelId: string | null;
       checkerModelId: string | null;
       modelCalls: number;
       totalAttempts: number;
       expanded: boolean;
+      expansionAttempted?: boolean;
+      expansionReason?: string;
+      missingFacts?: string[];
       durationSeconds: number;
       warnings: string[];
     };
