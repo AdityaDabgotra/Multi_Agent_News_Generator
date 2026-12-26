@@ -149,6 +149,8 @@ class ModelRouter:
         temperature: float = 0.0,
         exclude_family: str | None = None,
         timeout_s: float | None = None,
+        retry: RetryPolicy | None = None,
+        max_repairs: int | None = None,
     ) -> RouterResult[T]:
         route = self._routes.get(role)
         if route is None:
@@ -184,6 +186,8 @@ class ModelRouter:
                     temperature=temperature,
                     json_schema=json_schema,
                     timeout_s=timeout_s,
+                    retry_policy=retry or self._retry,
+                    repair_limit=self._max_repairs if max_repairs is None else max_repairs,
                 )
             except _ModelFailed as failure:
                 last = failure
@@ -227,6 +231,8 @@ class ModelRouter:
         temperature: float,
         json_schema: dict[str, object],
         timeout_s: float | None,
+        retry_policy: RetryPolicy,
+        repair_limit: int,
     ) -> T:
         provider_failures = 0
         repairs = 0
@@ -258,14 +264,14 @@ class ModelRouter:
                 provider_failures += 1
                 can_retry = (
                     exc.retryable
-                    and provider_failures < self._retry.max_attempts
+                    and provider_failures < retry_policy.max_attempts
                     and breaker.state is not CircuitState.OPEN
                 )
                 if not can_retry:
                     raise _ModelFailed(exc.code, f"{model.key}: {exc}", exc.retryable) from exc
                 await self._sleep(
                     backoff_delay(
-                        provider_failures, self._retry, self._rng, retry_after_s=exc.retry_after_s
+                        provider_failures, retry_policy, self._rng, retry_after_s=exc.retry_after_s
                     )
                 )
                 continue
@@ -286,7 +292,7 @@ class ModelRouter:
             try:
                 return parse_structured(raw.text, schema)
             except (OutputParseError, ValidationError) as exc:
-                if repairs >= self._max_repairs:
+                if repairs >= repair_limit:
                     raise _ModelFailed(
                         FailureCode.SCHEMA_INVALID,
                         f"{model.key}: output invalid after {repairs} repair attempts",

@@ -1,0 +1,29 @@
+---
+id: pitch_news
+version: 2
+model_role: pitch_news
+output_schema: RawPitch
+system_vars: [publisher_name, desk, tone, max_words, is_quick]
+changelog: "v2: support Quick drafts (not independently verified) without claiming verification"
+---
+Write a tailored editorial pitch for {{ publisher_name }} ({{ desk }}).
+Target tone: {{ tone }}. Keep pitch_body under {{ max_words }} words.
+
+Rules:
+1. Ground every factual assertion ONLY in the article headline and text below. Do NOT invent new facts, quotes, numbers, dates, ranks, or URLs.
+2. Never include raw URLs inside pitch_body unless listed in the article sources.
+{% if is_quick %}3. This piece is a QUICK DRAFT that is not independently verified. Never describe it as verified, fact-checked, or confirmed. Note plainly that it is a draft awaiting editorial review.
+{% else %}3. Respect the article's editorial status accurately; do not overstate verification.
+{% endif %}4. Output JSON matching:
+   - "subject_line": concise editorial email subject (<= 140 chars).
+   - "hook": 1-2 sentence opening hook tailored to {{ desk }}.
+   - "why_now": 1 sentence explaining timeliness and reader relevance.
+   - "pitch_body": complete pitch letter under {{ max_words }} words.
+   - "key_facts": 2 to 5 short bullet points copied/paraphrased strictly from the article.
+===USER===
+Article headline (data): {{ headline }}
+Genre: {{ genre }}. Article status: {{ status }}.
+{% if is_quick %}Draft article text (not independently verified — use ONLY facts below):{% else %}Article points:{% endif %}
+{% for line in sentences %}- {{ line }}
+{% endfor %}
+{% if editor_note %}Author angle / editor note: {{ editor_note }}{% endif %}

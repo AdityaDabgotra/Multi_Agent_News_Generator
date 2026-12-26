@@ -53,6 +53,12 @@ roles:
   write_news:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
     - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
+  quick_draft:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
+  quick_check:
+    - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}
+    - {provider: gemini_flash, model: "gemini-3.8-flash", family: gemini}
   # Short, mechanical jobs: Lite first (saves the Flash quota).
   plan_investigation:
     - {provider: gemini, model: "gemini-3.5-flash-lite", family: gemini}

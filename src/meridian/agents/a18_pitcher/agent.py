@@ -51,22 +51,45 @@ def render_pitch_markdown(pitch: NewsPitch, article: GeneratedArticle) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _is_quick_draft(article: GeneratedArticle) -> bool:
+    return "quick_draft" in article.prompt_versions
+
+
 def _deterministic_pitch(
     article: GeneratedArticle,
     target: PublisherProfile,
     editor_note: str,
 ) -> NewsPitch:
+    is_quick = _is_quick_draft(article)
     facts = [s.text for s in article.sentences if s.kind in ("claim", "attribution")][:4]
     if not facts:
         facts = [s.text for s in article.sentences[:3]] or [article.headline]
     subject = f"Pitch [{target.desk}]: {article.headline}"[:200]
-    hook = (
-        f"Offering an source-cited {article.genre} piece for {target.name}: {article.headline}."
-    )[:400]
-    why_now = (
-        f"Every factual sentence cites its source; unconfirmed claims are marked as such "
-        f"(editorial status: {article.status})."
-    )[:400]
+    if is_quick:
+        hook = (
+            f"Offering a source-cited {article.genre} draft (not independently verified) "
+            f"for {target.name}: {article.headline}."
+        )[:400]
+        why_now = (
+            "Prepared from the cited sources and ready for editorial review and fact-checking "
+            "before publication."
+        )[:400]
+        closing = (
+            f"Full draft ({len(article.sentences)} paragraph(s), not independently verified) "
+            f"is ready for your {target.tone} desk."
+        )
+    else:
+        hook = (
+            f"Offering a source-cited {article.genre} piece for {target.name}: {article.headline}."
+        )[:400]
+        why_now = (
+            f"Every factual sentence cites its source; unconfirmed claims are marked as such "
+            f"(editorial status: {article.status})."
+        )[:400]
+        closing = (
+            f"Full cited draft ({len(article.sentences)} cited sentences) "
+            f"is ready for your {target.tone} desk."
+        )
     note_line = f"\n\nAngle note: {editor_note.strip()}" if editor_note.strip() else ""
     body = (
         f"Hello {target.desk} editors,\n\n"
@@ -74,8 +97,7 @@ def _deterministic_pitch(
         f"Key points:\n"
         + "\n".join(f"- {f}" for f in facts)
         + note_line
-        + f"\n\nFull cited draft ({len(article.sentences)} cited sentences) "
-        f"is ready for your {target.tone} desk."
+        + f"\n\n{closing}"
     )
     words = len(body.split())
     return NewsPitch(
@@ -148,7 +170,9 @@ class PublisherPitchAgent(BaseAgent[PitchInput, PitchOutput]):
             if target.portal_url:
                 allowed_urls.add(target.portal_url)
 
-        sentences = [data_text(s.text, limit=250) for s in inp.article.sentences[:12]]
+        is_quick = _is_quick_draft(inp.article)
+        limit = 800 if is_quick else 250
+        sentences = [data_text(s.text, limit=limit) for s in inp.article.sentences[:12]]
 
         for target in inp.targets:
             if inp.deterministic_only or not ctx.router.has_role(PITCH_PROMPT):
@@ -160,9 +184,10 @@ class PublisherPitchAgent(BaseAgent[PitchInput, PitchOutput]):
                 desk=target.desk,
                 tone=target.tone,
                 max_words=target.max_words,
+                is_quick=is_quick,
                 headline=data_text(inp.article.headline, limit=200),
                 genre=inp.article.genre,
-                status=inp.article.status,
+                status="draft (not independently verified)" if is_quick else inp.article.status,
                 sentences=sentences,
                 editor_note=data_text(inp.editor_note, limit=300) if inp.editor_note else "",
             )
