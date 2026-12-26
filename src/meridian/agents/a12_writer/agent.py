@@ -346,7 +346,7 @@ class StoryWriterAgent(BaseAgent[WriterInput, WriterOutput]):
                 [Message("system", rendered.system), Message("user", rendered.user)],
                 RawGeneratedArticle,
                 ctx.governor,
-                max_tokens=max(2000, _target_words(inp.unknowns) * 5 + 1500),
+                max_tokens=max(2000, _target_words(inp.unknowns) * 10 + 3000),
             )
             usage = reply.usage
             if reply.repairs:

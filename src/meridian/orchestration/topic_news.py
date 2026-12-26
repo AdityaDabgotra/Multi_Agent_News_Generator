@@ -517,7 +517,10 @@ async def generate_and_polish_news(
     now = clk.now()
     inv_id = uuid7()
     # Longer pieces need more facts, so more claims are read from each source.
-    per_source = 4 if words <= 100 else 6 if words <= 300 else 10 if words <= 600 else 14
+    # A cap on claims for the whole draft: every one of them still has to be checked.
+    total_claims = 8 if words <= 100 else 12 if words <= 300 else 18 if words <= 600 else 24
+    per_source = max(3, min(8, -(-total_claims * 3 // (2 * max(1, len(selected_items))))))
+    max_passages = max(MAX_PASSAGES_PER_DRAFT, total_claims * 5)
     limits = PROFILES["breaking" if words <= 600 else "deep"]  # articles x claims x passages
     gov = governor or BudgetGovernor(limits, name=f"topic-{inv_id}", clock=clk)
     reg = prompts or default_prompt_registry()
@@ -618,6 +621,15 @@ async def generate_and_polish_news(
         drafted = [(item, claim) for item, claim in drafted if claim.claim_id in kept]
         warnings.extend(notes)
 
+    # Take claims from each source in turn, so no single article fills the draft.
+    seen_from: Counter[object] = Counter()
+    ranked = []
+    for position, (item, claim) in enumerate(drafted):
+        ranked.append((seen_from[item.article_id], position, item, claim))
+        seen_from[item.article_id] += 1
+    drafted = [(item, claim) for _, _, item, claim in sorted(ranked, key=lambda r: r[:2])]
+    drafted = drafted[:total_claims]
+
     for item, claim in drafted:
         group_id = lineage.group_of(item.snapshot_id)
         src_type = classify_source(item.publisher)
@@ -669,7 +681,7 @@ async def generate_and_polish_news(
             if not passages:
                 origins_read.add(other_group)
                 continue
-            if passages_used + len(passages) > MAX_PASSAGES_PER_DRAFT:
+            if passages_used + len(passages) > max_passages:
                 complete = False
                 continue
             passages_used += len(passages)

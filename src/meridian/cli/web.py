@@ -272,6 +272,12 @@ class TopicStudio:
                     f"of about {words} words ({pkg.editorial.revisions} revision(s), "
                     f"gate={pkg.editorial.gate.decision})."
                 )
+                failed = [w for w in pkg.warnings if w.startswith("write_news failed")]
+                if failed:
+                    self.status_message = (
+                        "The writer model failed, so this is only a list of claims, not an "
+                        f"article. Generate again. Reason: {failed[0]}"
+                    )
         return None
 
     def pitch(
