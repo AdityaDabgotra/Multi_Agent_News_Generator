@@ -10,6 +10,9 @@ import { Banner, CopyButton, SectionHeader } from "../ui";
 
 type DoneQuick = Extract<QuickDraft, { refused: false }>;
 
+const EMPTY_CHECKS_WARNING =
+  "Automatic checks found nothing. They are known to miss errors, including reversed comparisons. Check every number, rank and comparison against the sources yourself.";
+
 function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "quick-draft";
 }
@@ -32,7 +35,9 @@ function toMarkdown(draft: DoneQuick): string {
     "",
     "## Sources",
     ...sources,
-    ...(checks.length > 0 ? ["", "## Check before publishing", ...checks] : []),
+    ...(checks.length > 0
+      ? ["", "## Check before publishing", ...checks]
+      : ["", "## Check before publishing", EMPTY_CHECKS_WARNING]),
     "",
   ].join("\n");
 }
@@ -123,6 +128,7 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
     "",
     "Sources:",
     ...draft.sources.map((s) => `[${s.number}] ${s.title} — ${s.url}`),
+    ...(draft.checkItems.length === 0 ? ["", EMPTY_CHECKS_WARNING] : []),
   ].join("\n");
 
   const codeCount = draft.checkItems.filter((c) => c.kind === "number_check").length;
@@ -295,7 +301,7 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
             )}
             {draft.checkItems.length === 0 ? (
               <p className="mt-4 rounded-xl border border-line bg-raised/40 p-3.5 text-sm text-muted">
-                No issues were flagged by the checker or number check. Still review the article against the numbered sources before publishing.
+                {EMPTY_CHECKS_WARNING}
               </p>
             ) : (
               <ul className="mt-4 space-y-3">
