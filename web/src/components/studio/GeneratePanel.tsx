@@ -8,14 +8,14 @@ import { stepHeaderProps } from "./steps";
 import { SectionHeader, Spinner } from "../ui";
 
 const MODES: [GenerateMode, string, string, LucideIcon][] = [
-  ["quick", "Quick draft", "Fast draft from full sources with a checker & number check. Not independently verified.", Zap],
-  ["deep", "Deep verify", "Existing claim-by-claim extraction and cross-source checking pipeline.", ShieldCheck],
+  ["quick", "Quick draft", "Write from selected articles and flag potential errors. No independent verification.", Zap],
+  ["deep", "Deep verify", "Compare each claim across sources and inspect the evidence behind it.", ShieldCheck],
 ];
 
 const GENRES: [string, string, LucideIcon][] = [
   ["news", "A straight news report", Newspaper],
   ["explainer", "Background and context", Lightbulb],
-  ["profile", "Focus on a person or body", UserRound],
+  ["profile", "A person or organization", UserRound],
   ["commentary", "A reasoned viewpoint", MessageSquareQuote],
   ["verification_report", "What was checked and found", ShieldCheck],
 ];
@@ -48,7 +48,7 @@ export function GeneratePanel({
   return (
     <section id="generate" className="scroll-mt-36">
       <SectionHeader {...stepHeaderProps.generate} />
-      <div className="card space-y-6 p-5 sm:p-7">
+      <div className="card space-y-7 p-5 sm:p-8">
         <div>
           <span className="label">Mode</span>
           <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Generation mode">
@@ -87,7 +87,7 @@ export function GeneratePanel({
         </div>
         <div>
           <span className="label">Style</span>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" role="radiogroup" aria-label="Article style">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5" role="radiogroup" aria-label="Article style">
             {GENRES.map(([id, hint, Icon]) => {
               const on = genre === id;
               return (
@@ -98,7 +98,7 @@ export function GeneratePanel({
                   aria-checked={on}
                   onClick={() => setGenre(id)}
                   className={clsx(
-                    "group rounded-2xl border p-4 text-left transition duration-200",
+                    "group flex flex-col items-start rounded-2xl border p-4 text-left transition duration-200",
                     on ? "border-brand-500 bg-brand-500/10 shadow-glow" : "border-line bg-surface hover:border-brand-400/60 hover:bg-raised/60",
                   )}
                 >
@@ -113,8 +113,8 @@ export function GeneratePanel({
           </div>
         </div>
         <div>
-          <label htmlFor="words" className="label">Length: about {words} words</label>
-          <input id="words" type="range" className="w-full" min={50} max={1000} step={50} value={words} onChange={(e) => setWords(Number(e.target.value))} />
+          <label htmlFor="words" className="label">Target length · {words} words</label>
+          <input id="words" type="range" className="word-range" style={{background: `linear-gradient(to right, #3579ff ${(words-50)/9.5}%, rgb(var(--line)) 0%)`}} min={50} max={1000} step={50} value={words} onChange={(e) => setWords(Number(e.target.value))} />
           <div className="mt-2 flex flex-wrap gap-2">
             {([["Brief", 50], ["Standard", 200], ["Detailed", 500], ["Investigation", 1000]] as const).map(([name, n]) => (
               <button key={n} type="button" aria-pressed={words === n} onClick={() => setWords(n)}
@@ -127,7 +127,7 @@ export function GeneratePanel({
             <p className="mt-2 text-xs text-muted">Long Deep verify articles need 6 or more detailed sources and take much longer. The article stops when the facts run out.</p>
           )}
           {mode === "quick" && (
-            <p className="mt-2 text-xs text-muted">Uses up to 20,000 characters from each ticked source without re-fetching. Stops at 4 model calls (excluding retries).</p>
+            <p className="mt-2 text-xs text-muted">Quick draft reads up to 20,000 characters per source.</p>
           )}
         </div>
         <div>
@@ -138,7 +138,7 @@ export function GeneratePanel({
           <p className="flex items-center gap-2 text-sm text-muted">
             <BookOpen className="h-4 w-4" aria-hidden />
             <span>
-              {count === 0 ? "Select at least one source above." : `${count} source${count === 1 ? "" : "s"} selected.`}
+              {count === 0 ? "Select at least one source in Sources." : `${count} source${count === 1 ? "" : "s"} selected.`}
               {mode === "deep" && count === 1 && " With one source, nothing can be cross-checked."}
             </span>
           </p>

@@ -15,7 +15,7 @@ export default async function SignupPage() {
   return (
     <AuthLayout
       title="Create your account"
-      subtitle="Start cross-checking news in minutes. Sign up with Google or with an email and password."
+      subtitle="Get access to News Studio and Fact-check."
       footer={
         <>
           Already have an account?{" "}

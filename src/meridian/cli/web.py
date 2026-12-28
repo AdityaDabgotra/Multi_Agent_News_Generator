@@ -61,17 +61,85 @@ MAX_DRAIN_BYTES = 1_048_576  # drain bounded rejected bodies so Windows clients 
 # runs one check: (arguments of analyze_article, where to write progress) -> exit code
 Runner = Callable[[Sequence[str], TextIO], int]
 
-_BASE_STYLE = (
-    "<style>:root{color-scheme:light dark}"
-    "body{margin:0 auto;max-width:54rem;padding:1.5rem;font:16px/1.55 system-ui,sans-serif}"
-    "nav{display:flex;gap:1rem;margin-bottom:1rem;padding-bottom:.6rem;border-bottom:1px solid #8884}"
-    "input[type=url],input[type=text],textarea,select{width:100%;box-sizing:border-box;font:inherit;padding:.4rem}"
-    "button{font:inherit;padding:.4rem 1.1rem;cursor:pointer}"
-    "pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem}"
-    ".card{border:1px solid #8884;border-radius:8px;padding:1rem;margin:1rem 0}"
-    ".meta{font-size:.9rem;opacity:.85}"
-    ".bad{color:#c62828}.good{color:#2e7d32}</style>"
-)
+_BASE_STYLE = """
+<style>
+:root{color-scheme:dark;--bg:#060910;--panel:#0e1420;--line:#273144;--fg:#f3f6ff;--muted:#a4b1c7;--blue:#83b1ff;accent-color:#3477fa}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{max-width:70rem;padding:0 clamp(1rem,4vw,3rem) 5rem;margin:auto;font:16px/1.6 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--fg);overflow-wrap:anywhere}
+nav,.brand,.actions,.steps{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+nav{padding:1.1rem 0;border-bottom:1px solid var(--line);margin-bottom:3rem}
+a{color:var(--blue);text-underline-offset:4px}
+nav a,.steps a{padding:.5rem 1rem;border-radius:2rem;color:var(--muted);text-decoration:none;font-size:.9rem;font-weight:600}
+nav a[aria-current],nav a:hover,.steps a:hover{color:white;background:#1b2b46}
+.brand{margin-right:auto;font-size:1.45rem;font-weight:700;letter-spacing:-.05em}
+.orb,.orb:after,.orb:before{display:block;border:2px solid;border-radius:50%}
+.orb{width:32px;height:32px;position:relative;transform:rotate(34deg)}
+.orb:after,.orb:before{content:"";position:absolute;inset:-2px 5px}
+.orb:after{inset:0 13px;border-width:1px}
+header{position:relative;isolation:isolate;overflow:hidden;padding:2.2rem 0}
+header:before{content:"";position:absolute;z-index:-1;top:30%;right:-12%;width:49%;aspect-ratio:1;border-radius:50%;border:1px solid #74caff;background:repeating-radial-gradient(ellipse at center,transparent 0 26px,#347cff70 27px 28px),#08153b;box-shadow:0 0 40px #236afe99,inset 0 0 40px #236afe;transform:rotate(-30deg) scaleX(1.2);mask-image:linear-gradient(130deg,black,transparent 69%)}
+header small{font:12px monospace;color:var(--blue);text-transform:uppercase;letter-spacing:.15em}
+h1,h2,h3{line-height:1.18;letter-spacing:-.04em;margin:0 0 1rem;text-wrap:balance}
+h1{font-size:clamp(2.25rem,5vw,3.7rem);margin:.6rem 0}
+h2{font-size:1.45rem}
+h3{font:600 1.55rem/1.3 Georgia,serif;letter-spacing:-.025em}
+header p,.meta{color:var(--muted);margin:.4rem 0;max-width:58ch}
+.meta{font-size:.9rem;max-width:none}
+.steps{position:sticky;top:0;padding:.8rem 0;background:var(--bg);z-index:1;gap:.2rem}
+.steps a{border:1px solid var(--line)}
+.card,form[action="/check"]{background:var(--panel);border:1px solid var(--line);border-radius:1.35rem;padding:clamp(1rem,3.5vw,2.3rem);margin:1rem 0 2rem;scroll-margin-top:7rem}
+.card .card{background:var(--bg);margin:1rem 0;padding:1.4rem}
+form:not([action="/studio/summarize"]){display:grid;gap:1.2rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+form p{margin:0;grid-column:1/-1}
+form p:has(select),form p:has(input[type=checkbox]){grid-column:auto}
+form p:has(input[type=number]){grid-column:1}
+form p:has(input[type=number])+p:has(button){grid-column:2;align-self:end;text-align:right}
+label,summary{font-weight:600;font-size:.92rem}
+label:has(input[type=checkbox]){display:flex;align-items:start;gap:.6rem;background:var(--bg);border:1px solid var(--line);border-radius:.8rem;padding:1rem;height:100%;cursor:pointer}
+label:has(:checked){border-color:#387af5;background:#112444}
+input,textarea,select,button{border:1px solid var(--line);padding:.75rem 1rem;font:inherit;color:inherit;border-radius:.8rem;background:var(--bg)}
+input:not([type=checkbox]),textarea,select{display:block;width:100%;font-weight:400;margin-top:.4rem}
+input[type=number]{max-width:8rem}
+textarea{resize:vertical}
+button{background:linear-gradient(105deg,#3175ff,#1c55ef);color:white;cursor:pointer;font-size:.95rem;font-weight:600;transition:.2s}
+button:hover{transform:translateY(-2px);filter:brightness(1.15)}
+:focus-visible{outline:2px solid var(--blue);outline-offset:4px}
+summary{cursor:pointer;color:var(--blue);margin-top:1rem}
+details[open] pre{font:1.1rem/1.7 Georgia,serif}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#080e19;padding:1.25rem;border-radius:1rem;font-size:.85rem}
+.bad,.good{padding:.9rem 1rem;border-radius:.8rem;color:#fda4af;background:#371622}
+.good{color:#73e7be;background:#0e2b28}
+@media(max-width:650px){
+.brand{width:100%}nav{margin-bottom:1rem}header:before{opacity:.25}nav a,.steps a{padding:.4rem .65rem}
+form:not([action="/studio/summarize"]){display:block}form p+p{margin-top:1rem}button{width:100%}
+}
+@media(prefers-reduced-motion:no-preference){
+@keyframes enter{from{opacity:0;transform:translateY(12px)}}
+header,.card,form[action="/check"],details[open] pre{animation:enter .45s ease-out}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}button{transition:none}}
+</style>
+"""
+
+
+def _header(*, studio: bool) -> str:
+    links = (("/studio", "News Studio"), ("/", "Fact-check"))
+    current = "/studio" if studio else "/"
+    nav = "".join(
+        f'<a href="{url}" aria-current="page">{label}</a>' if url == current else f'<a href="{url}">{label}</a>'
+        for url, label in links
+    )
+    title = "Topic News Studio" if studio else "Check an article"
+    intro = (
+        "Scan a topic, pick your sources and prepare a draft for review."
+        if studio
+        else "Compare key claims against independent reporting."
+    )
+    return (
+        '<nav><span class="brand"><span class="orb" aria-hidden="true"></span>Meridian</span>'
+        f"{nav}</nav><header><small>Local newsroom</small><h1>{title}</h1><p>{intro}</p></header>"
+    )
 
 
 class Log:
@@ -432,11 +500,15 @@ class TopicStudio:
             catalog = self.publishers()
             tiers = self.source_tiers()
 
-        parts = [
-            '<nav><a href="/">Article Fact-Check</a> <a href="/studio"><strong>Topic News Studio</strong></a></nav>',
-            "<h1>Topic News Studio</h1>",
-            "<p>Enter a topic to scan news across the web, read full articles with author &amp; publish date, generate summaries, synthesize a polished article, and pitch it to publishers.</p>",
-        ]
+        parts = [_header(studio=True)]
+        if discovered:
+            parts.append(
+                '<div class="steps"><a href="#scan">Scan</a><a href="#sources">Sources</a>'
+                '<a href="#generate">Generate</a>'
+                + ('<a href="#article">Article</a>' if quick_draft or (package and package.editorial.gate) else "")
+                + ('<a href="#pitches">Pitches</a>' if pitches else "")
+                + "</div>"
+            )
         if problem:
             parts.append(f'<p class="bad">{escape(problem)}</p>')
         if status_msg:
@@ -445,16 +517,16 @@ class TopicStudio:
             parts.append(f'<p class="meta">Warning: {escape(w)}</p>')
 
         parts.append(
-            '<div class="card"><h2>1. Scan Internet for Topic News</h2>'
+            '<div class="card" id="scan"><h2>What are you covering?</h2>'
             '<form method="post" action="/studio/discover">'
             f'<input type="hidden" name="token" value="{token}">'
             f'<p><label>Topic<br><input type="text" name="topic" value="{escape(topic)}" placeholder="e.g. central bank interest rate decision"></label></p>'
             '<p><label>Max articles <input type="number" name="max_pages" value="4" min="1" max="10"></label></p>'
-            "<p><button>Scan Internet for News</button></p></form></div>"
+            "<p><button>Scan for news →</button></p></form></div>"
         )
 
         if discovered:
-            parts.append('<div class="card"><h2>2. Discovered News Articles</h2>')
+            parts.append('<div class="card" id="sources"><h2>Source library</h2>')
             for item in discovered:
                 pub_date = (
                     item.published_at.date().isoformat() if item.published_at else "Unknown date"
@@ -484,7 +556,7 @@ class TopicStudio:
                 )
 
             parts.append(
-                "<h2>3. Select Sources &amp; Generate Polished News</h2>"
+                '</div><div class="card" id="generate"><h2>Choose sources and set up your draft</h2>'
                 '<form method="post" action="/studio/generate">'
                 f'<input type="hidden" name="token" value="{token}">'
             )
@@ -516,12 +588,12 @@ class TopicStudio:
         if quick_draft is not None:
             if quick_draft.refused:
                 parts.append(
-                    '<div class="card"><h2>4. Quick draft failed</h2>'
+                    '<div class="card" id="article"><h2>Quick draft failed</h2>'
                     f'<p class="bad">{escape(quick_draft.refusal_reason or "Unknown error")}</p></div>'
                 )
             else:
                 parts.append(
-                    '<div class="card"><h2>4. Quick draft (not independently verified)</h2>'
+                    '<div class="card" id="article"><h2>Quick draft (not independently verified)</h2>'
                     f'<p class="meta"><strong>Model:</strong> {escape(quick_draft.model_id or "unknown")} | '
                     f"<strong>Words:</strong> {quick_draft.word_count} / {quick_draft.target_words} | "
                     f"<strong>Time:</strong> {quick_draft.duration_seconds:.1f}s | "
@@ -545,7 +617,7 @@ class TopicStudio:
                     )
                 parts.append("</ul>")
                 parts.append(
-                    "<h2>5. Pitch to Publishers / News Portals</h2>"
+                    '</div><div class="card"><h2>Prepare pitches</h2>'
                     '<form method="post" action="/studio/pitch">'
                     f'<input type="hidden" name="token" value="{token}">'
                 )
@@ -559,14 +631,14 @@ class TopicStudio:
                     '<p><label>Custom contact email (optional)<br><input type="text" name="custom_email" placeholder="editor@portal.example"></label></p>'
                     '<p><label>Custom portal URL (optional)<br><input type="url" name="custom_portal" placeholder="https://portal.example/submit"></label></p>'
                     '<p><label>Editor note<br><input type="text" name="editor_note" placeholder="Why this fits your desk"></label></p>'
-                    "<p><button>Pitch to Selected Publishers</button></p></form></div>"
+                    "<p><button>Draft pitches →</button></p></form></div>"
                 )
 
         if package is not None and package.editorial.gate is not None:
             gate = package.editorial.gate
             art = gate.article
             parts.append(
-                '<div class="card"><h2>4. Final Polished News Article</h2>'
+                '<div class="card" id="article"><h2>Final Polished News Article</h2>'
                 f'<p class="meta"><strong>Status:</strong> {escape(art.status)} | '
                 f"<strong>Gate:</strong> {escape(gate.decision)} | "
                 f"<strong>Polish revisions:</strong> {package.editorial.revisions}</p>"
@@ -595,7 +667,7 @@ class TopicStudio:
                 parts.append("</ul>")
 
             parts.append(
-                "<h2>5. Pitch to Publishers / News Portals</h2>"
+                '</div><div class="card"><h2>Prepare pitches</h2>'
                 '<form method="post" action="/studio/pitch">'
                 f'<input type="hidden" name="token" value="{token}">'
             )
@@ -609,11 +681,11 @@ class TopicStudio:
                 '<p><label>Custom contact email (optional)<br><input type="text" name="custom_email" placeholder="editor@portal.example"></label></p>'
                 '<p><label>Custom portal URL (optional)<br><input type="url" name="custom_portal" placeholder="https://portal.example/submit"></label></p>'
                 '<p><label>Editor note<br><input type="text" name="editor_note" placeholder="Why this fits your desk"></label></p>'
-                "<p><button>Pitch to Selected Publishers</button></p></form></div>"
+                "<p><button>Draft pitches →</button></p></form></div>"
             )
 
         if pitches:
-            parts.append('<div class="card"><h2>6. Generated Publisher Pitches</h2>')
+            parts.append('<div class="card" id="pitches"><h2>Generated Publisher Pitches</h2>')
             for out_item in pitches:
                 p = out_item.pitch
                 parts.append(
@@ -695,10 +767,7 @@ class App:
     def page(self, problem: str | None = None) -> str:
         job = self.job
         running = job is not None and not job.done
-        body = [
-            '<nav><a href="/"><strong>Article Fact-Check</strong></a> <a href="/studio">Topic News Studio</a></nav>',
-            "<h1>Check an article</h1>",
-        ]
+        body = [_header(studio=False)]
         if problem:
             body.append(f'<p class="bad">{escape(problem)}</p>')
         if not running:
@@ -706,9 +775,9 @@ class App:
                 '<form method="post" action="/check">'
                 f'<input type="hidden" name="token" value="{self.token}">'
                 '<p><label>Link to the article<br><input type="url" name="url" placeholder="https://…"></label></p>'
-                '<p><label>or paste its text<br><textarea name="text" rows="6"></textarea></label></p>'
+                '<p><label>Or paste the article text<br><textarea name="text" rows="6"></textarea></label></p>'
                 '<p><label>Claims to check <input type="number" name="max_claims" value="3" min="1" max="5"></label></p>'
-                "<p><button>Check</button></p></form>"
+                "<p><button>Check article →</button></p></form>"
             )
         if job:
             body.append(f"<h2>{'Checking' if running else 'Last check'}: {escape(job.source)}</h2>")

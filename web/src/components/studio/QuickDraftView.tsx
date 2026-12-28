@@ -144,7 +144,7 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
       <SectionHeader
         step={stepHeaderProps.article.step}
         title="Quick draft"
-        hint="Not independently verified — review the flagged items and source links before publishing."
+        hint="Review citations and flagged items before publishing."
         right={
           <div className="flex gap-2">
             <CopyButton text={copyText} label="Copy text" />
@@ -168,17 +168,13 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
       <div className="mb-5 flex items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/[.08] px-4 py-3.5 text-sm text-amber-950 dark:text-amber-200" role="note">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
         <p className="leading-relaxed">
-          <strong className="font-bold">Not independently verified.</strong> This Quick draft was written directly from your selected sources and checked once with a model plus a code number check. Review every item in “Check before publishing”.
+          <strong className="font-bold">Not independently verified.</strong> This draft uses your selected sources. Automated checks can miss errors, so compare the text with the original articles.
         </p>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-5">
-        <article className="card relative overflow-hidden p-6 sm:p-10 lg:col-span-3">
-          <div aria-hidden className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-amber-400 via-brand-500 to-sky-400" />
+      <div className="grid gap-6 xl:grid-cols-5">
+        <article className="card relative overflow-hidden p-6 sm:p-10 xl:col-span-3">
           <div className="mb-5 flex flex-wrap gap-2">
-            <span className="chip bg-amber-500/15 text-amber-900 ring-1 ring-inset ring-amber-500/30 dark:text-amber-300">
-              Not independently verified
-            </span>
             <span className="chip bg-brand-500/15 text-brand-700 ring-1 ring-inset ring-brand-400/30 dark:text-brand-200">
               {titleCase(draft.genre)}
             </span>
@@ -186,19 +182,24 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
               <Hash className="h-3 w-3 text-muted" aria-hidden />
               {draft.wordCount} / {draft.targetWords} words
             </span>
-            <span className="chip bg-raised text-muted ring-1 ring-inset ring-line">
-              <Clock className="h-3 w-3" aria-hidden />
-              {draft.durationSeconds.toFixed(1)}s
-            </span>
-            <span className="chip bg-raised text-muted ring-1 ring-inset ring-line">
-              <Cpu className="h-3 w-3" aria-hidden />
-              {draft.modelId ?? "Unknown model"}
-            </span>
-            <span className="chip bg-raised text-muted ring-1 ring-inset ring-line">
-              <Layers className="h-3 w-3" aria-hidden />
-              {draft.modelCalls} model call{draft.modelCalls === 1 ? "" : "s"}
-              {draft.totalAttempts > draft.modelCalls ? ` (${draft.totalAttempts} attempts)` : ""}
-            </span>
+            <details className="text-xs text-muted">
+              <summary className="px-2 py-1">Generation details</summary>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <span className="chip bg-raised text-muted ring-1 ring-inset ring-line">
+                  <Clock className="h-3 w-3" aria-hidden />
+                  {draft.durationSeconds.toFixed(1)}s
+                </span>
+                <span className="chip bg-raised text-muted ring-1 ring-inset ring-line">
+                  <Cpu className="h-3 w-3" aria-hidden />
+                  {draft.modelId ?? "Unknown model"}
+                </span>
+                <span className="chip bg-raised text-muted ring-1 ring-inset ring-line">
+                  <Layers className="h-3 w-3" aria-hidden />
+                  {draft.modelCalls} model call{draft.modelCalls === 1 ? "" : "s"}
+                  {draft.totalAttempts > draft.modelCalls ? ` (${draft.totalAttempts} attempts)` : ""}
+                </span>
+              </div>
+            </details>
             {draft.expanded && (
               <span className="chip bg-sky-500/15 text-sky-800 ring-1 ring-inset ring-sky-500/30 dark:text-sky-300">
                 Expanded
@@ -275,7 +276,7 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
           </div>
         </article>
 
-        <aside className="space-y-4 lg:col-span-2 lg:sticky lg:top-40 lg:max-h-[calc(100dvh-11rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
+        <aside className="space-y-4 xl:col-span-2 xl:sticky xl:top-28 xl:max-h-[calc(100dvh-11rem)] xl:self-start xl:overflow-y-auto xl:pr-1">
           <div className="card p-5">
             <div className="flex items-baseline justify-between gap-2">
               <h4 className="text-sm font-bold text-fg">Check before publishing</h4>
