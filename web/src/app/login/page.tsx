@@ -4,6 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthForm } from "@/components/auth/AuthForm";
 import { AuthLayout } from "@/components/auth/AuthLayout";
+import { missingProductionAllowlist } from "@/lib/allowlist";
 import { authOptions } from "@/lib/auth";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -22,7 +23,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const session = await getServerSession(authOptions);
   if (session?.user) redirect("/studio");
   const { error } = await searchParams;
-  const message = error ? (MESSAGES[error] ?? "Sign-in failed. Please try again.") : null;
+  const message = missingProductionAllowlist()
+    ? "Sign-in is disabled on this server. The owner needs to set ALLOWED_EMAILS or ALLOWED_DOMAIN and restart the app."
+    : error ? (MESSAGES[error] ?? "Sign-in failed. Please try again.") : null;
 
   return (
     <AuthLayout
