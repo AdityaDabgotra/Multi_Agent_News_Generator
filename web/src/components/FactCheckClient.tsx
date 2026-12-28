@@ -1,6 +1,6 @@
 "use client";
 
-import { FileSearch, Link2, Type } from "lucide-react";
+import { Files, FileSearch, Link2, ListChecks, ShieldCheck, Type } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { FactCheck } from "@/lib/types";
@@ -16,113 +16,125 @@ export function FactCheckClient() {
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const poll = useCallback(async () => {
+  // Ignore requests that finish after a new submission or after leaving the page.
+  const generation = useRef(0);
+  const cancelPoll = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    generation.current++;
+  }, []);
+  const poll = useCallback(async (id: number) => {
     try {
       const next = await api.factcheck();
+      if (generation.current !== id) return;
       setStatus(next);
+      setError(null);
       if (next.status === "done" && next.hasReport) {
-        setReport((await api.factcheckReport()).html);
+        const { html } = await api.factcheckReport();
+        if (generation.current === id) setReport(html);
       }
-      if (next.status === "running") timer.current = setTimeout(poll, 2000);
+      if (next.status === "running") timer.current = setTimeout(() => void poll(id), 2000);
     } catch (e) {
+      if (generation.current !== id) return;
       setError(e instanceof Error ? e.message : "Something went wrong.");
+      timer.current = setTimeout(() => void poll(id), 5000);
     }
   }, []);
 
   useEffect(() => {
-    void poll();
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
-    };
-  }, [poll]);
+    void poll(++generation.current);
+    return cancelPoll;
+  }, [poll, cancelPoll]);
 
-  const running = status.status === "running";
+  const [submitting,setSubmitting] = useState(false);
+  const running = submitting || status.status === "running";
   const valid = mode === "url" ? /^https?:\/\/\S+$/i.test(url.trim()) : text.trim().length >= 200;
 
   async function start() {
     setError(null);
     setReport(null);
+    cancelPoll();
+    const id = generation.current;
+    setSubmitting(true);
     try {
       await api.startFactcheck(mode === "url" ? url.trim() : "", mode === "text" ? text.trim() : "", claims);
-      await poll();
+      if (generation.current === id) await poll(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   return (
-    <div className="space-y-10">
+    <div className="mx-auto max-w-5xl space-y-8">
       <header className="animate-rise">
-        <p className="eyebrow">Verification</p>
-        <h1 className="mt-4 font-serif text-4xl font-semibold tracking-tight text-fg sm:text-5xl">Fact-check an article</h1>
-        <p className="mt-3 max-w-2xl text-lg leading-relaxed text-muted">
-          Give a link or paste the text. Meridian picks the main claims and looks for independent evidence for each.
-        </p>
+        <p className="eyebrow"><ShieldCheck size={17}/> Verification</p>
+        <h1 className="mt-3 text-4xl font-semibold tracking-[-.05em] sm:text-5xl">Fact-check an article</h1>
+        <p className="mt-3 leading-relaxed text-muted">Compare key claims with independent reporting and review the evidence.</p>
       </header>
-
       {error && <Banner tone="error" onClose={() => setError(null)}>{error}</Banner>}
-
-      <section>
-        <SectionHeader title="What should we check?" />
-        <form
-          className="card space-y-6 p-5 sm:p-7"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (valid && !running) void start();
-          }}
-        >
-          <Segmented
-            label="What to check"
-            value={mode}
-            onChange={setMode}
-            options={[
-              { value: "url", label: <span className="flex items-center gap-2"><Link2 className="h-4 w-4" aria-hidden /> A link</span> },
-              { value: "text", label: <span className="flex items-center gap-2"><Type className="h-4 w-4" aria-hidden /> Pasted text</span> },
-            ]}
-          />
-
+      <div className="grid items-start gap-6 lg:grid-cols-[1fr_280px]">
+        <form className="card min-w-0 animate-rise space-y-6 p-5 sm:p-8"
+          onSubmit={e => { e.preventDefault(); if (valid && !running) void start(); }}>
+          <Segmented label="Article format" value={mode} onChange={setMode} options={[
+            {value:"url",label:<span className="flex items-center gap-2"><Link2 size={16} aria-hidden /> URL</span>},
+            {value:"text",label:<span className="flex items-center gap-2"><Type size={16} aria-hidden /> Text</span>},
+          ]}/>
           {mode === "url" ? (
-            <div>
-              <label htmlFor="fc-url" className="label">Article link</label>
-              <div className="group relative">
-                <Link2 className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted transition group-focus-within:text-brand-500" aria-hidden />
-                <input id="fc-url" type="url" className="input !min-h-14 !rounded-2xl !pl-12 text-base" value={url} placeholder="https://…" onChange={(e) => setUrl(e.target.value)} />
-              </div>
+            <div className="animate-fade">
+              <label htmlFor="fc-url" className="label">Article URL</label>
+              <input id="fc-url" type="url" className="input !min-h-14 sm:!text-base" value={url} placeholder="https://example.com/story" onChange={e => setUrl(e.target.value)} />
+              <p className="mt-2 text-xs text-muted">{url && !valid ? "Include https:// or http:// in the address." : "Use a public link. For paywalled articles, paste the text instead."}</p>
             </div>
           ) : (
-            <div>
+            <div className="animate-fade">
               <label htmlFor="fc-text" className="label">Article text</label>
-              <textarea id="fc-text" rows={9} className="input leading-relaxed" value={text} maxLength={60000} placeholder="Paste the full article here (at least a few paragraphs)." onChange={(e) => setText(e.target.value)} />
-              <p className="mt-1.5 text-xs text-muted">{text.trim().length < 200 ? `${Math.max(0, 200 - text.trim().length)} more characters needed.` : `${text.trim().length.toLocaleString()} characters.`}</p>
+              <textarea id="fc-text" rows={9} className="input leading-relaxed" value={text} maxLength={60000} placeholder="Paste at least 200 characters…" onChange={e => setText(e.target.value)} />
+              <p className="mt-1.5 text-xs text-muted">{valid ? text.trim().length.toLocaleString() + " characters" : (200-text.trim().length) + " more characters needed"}</p>
+              <div className="mt-2 h-1 overflow-hidden rounded-full bg-line"><div className="h-full bg-brand-500 transition-all" style={{width:Math.min(text.trim().length / 2,100)+"%"}}/></div>
             </div>
           )}
-
-          <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex flex-wrap items-end justify-between gap-5 border-t border-line pt-6">
             <div>
               <span className="label">Claims to check</span>
-              <Segmented label="Claims to check" value={claims} onChange={setClaims} options={[1, 2, 3, 4, 5].map((n) => ({ value: n }))} />
+              <Segmented label="Claims to check" value={claims} onChange={setClaims} options={[1,2,3,4,5].map(value => ({value}))}/>
             </div>
-            <button className="btn-primary btn-lg" disabled={!valid || running}>
-              {running ? <Spinner /> : <FileSearch className="h-4 w-4" aria-hidden />}
+            <button className="btn-primary btn-lg w-full sm:w-auto" disabled={!valid || running}>
+              {running ? <Spinner /> : <FileSearch size={17} aria-hidden />}
               {running ? "Checking…" : "Check article"}
             </button>
           </div>
         </form>
-      </section>
+        <aside className="animate-rise p-2 lg:p-4">
+          <h2 className="mb-5 text-lg font-semibold">Inside the report</h2>
+          {([
+            [ListChecks,"Key claims","Statements that can be checked against other sources."],
+            [Files,"Source excerpts","Passages that support or challenge each claim."],
+            [ShieldCheck,"Verdicts","How strongly the evidence supports each statement."],
+          ] as const).map(([Icon,title,copy]) => {
+            return <div key={title} className="mb-5 flex gap-3">
+              <Icon size={18} className="mt-0.5 text-accent" aria-hidden />
+              <div><p className="text-sm font-semibold">{title}</p><p className="mt-1 text-sm leading-relaxed text-muted">{copy}</p></div>
+            </div>;
+          })}
+        </aside>
+      </div>
 
       {status.status !== "idle" && (
-        <section className="space-y-4">
-          <SectionHeader title={running ? "Checking…" : status.status === "done" ? "Report" : "The check did not finish"} hint={status.source} />
+        <section className="animate-rise space-y-4">
+          <SectionHeader title={running ? "Checking claims…" : status.status === "done" ? "Verification report" : "Check incomplete"} hint={status.source} />
           {running && (
-            <Banner>This takes a few minutes. You can leave this page open; progress updates by itself.</Banner>
+            <div className="card overflow-hidden">
+              <p role="status" className="p-4 text-sm">This can take a few minutes. Progress updates automatically.</p>
+              <div className="h-1 w-1/3 animate-indeterminate bg-brand-500" />
+            </div>
           )}
-          {status.status === "failed" && <Banner tone="error">No report was made. The log below shows why.</Banner>}
-          {report ? (
-            // The report is generated from web pages, so it runs in a sandbox with no scripts.
-            <div className="card overflow-hidden p-1.5 shadow-lift">
+          {status.status === "failed" && <Banner tone="error">Meridian could not generate a report. Check the log for details.</Banner>}
+          {report && (
+            <div className="card overflow-hidden p-1.5">
               <iframe title="Fact-check report" sandbox="" srcDoc={report} className="h-[72vh] w-full rounded-xl bg-white" />
             </div>
-          ) : null}
+          )}
           {(running || status.status === "failed") && status.log && (
             <pre className="card max-h-80 overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-xs leading-relaxed text-muted">{status.log}</pre>
           )}

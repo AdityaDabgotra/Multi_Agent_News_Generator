@@ -139,7 +139,7 @@ export function AuthForm({ mode, initialError }: { mode: Mode; initialError?: st
           <Field id={id("username")} label="Username" icon={<UserRound className="h-4 w-4" />} error={errors.username}>
             <input
               id={id("username")} name="username" type="text" autoComplete="username" maxLength={40}
-              className="input !pl-10" placeholder="How should we call you?"
+              className="input !pl-10" placeholder="Your display name"
               value={username} onChange={(e) => setUsername(e.target.value)}
               aria-invalid={!!errors.username} aria-describedby={errors.username ? `${id("username")}-error` : undefined}
             />

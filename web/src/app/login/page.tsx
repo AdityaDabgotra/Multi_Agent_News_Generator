@@ -27,7 +27,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   return (
     <AuthLayout
       title="Welcome back"
-      subtitle="Sign in to open your studio. Your articles and checks stay private to your account."
+      subtitle="Sign in to return to your newsroom."
       footer={
         <>
           New to Meridian?{" "}

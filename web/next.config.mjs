@@ -27,6 +27,7 @@ const securityHeaders = [
 ];
 
 const nextConfig = {
+  devIndicators: false,
   reactStrictMode: true,
   poweredByHeader: false,
   images: {

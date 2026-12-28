@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ChevronDown, Download, ExternalLink } from "lucide-react";
+import { ArrowDown, ChevronDown, Download, ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { titleCase } from "@/lib/format";
 import type { Package, Verdict } from "@/lib/types";
@@ -18,54 +18,73 @@ function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "article";
 }
 
-function VerdictCard({ verdict }: { verdict: Verdict }) {
-  const [open, setOpen] = useState(false);
-  const own = verdict.sources.filter((s) => s.origin).length;
-  const other = new Set(verdict.sources.filter((s) => !s.origin).map((s) => s.publisher)).size;
+export function ClaimAuditTable({ ledger }: { ledger: Verdict[] }) {
+  const [filter, setFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const rows = ledger.map((item,i) => ({item,i})).filter(({item}) =>
+    (!filter || item.label === filter) && item.claim.toLowerCase().includes(search.trim().toLowerCase())
+  );
+
   return (
-    <li className={clsx("overflow-hidden rounded-xl border bg-surface transition", open ? "border-brand-400/50" : "border-line hover:border-brand-400/40")}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-start gap-3 p-4 text-left">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2.5 flex flex-wrap items-center gap-2">
-            <VerdictBadge label={verdict.label} />
-            <span className="text-xs text-muted">
-              {own > 0 && "from its own article"}
-              {own > 0 && other > 0 && " · "}
-              {other > 0 && `${other} other source${other === 1 ? "" : "s"} checked`}
-            </span>
+    <div id="claim-audit" className="scroll-mt-36">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+        <h3 className="text-xl font-semibold">Claim evidence <span className="ml-2 text-sm text-muted">{ledger.length}</span></h3>
+        {!!ledger.length && (
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <input type="search" className="input sm:!w-48" aria-label="Search claims" placeholder="Search claims" value={search} onChange={e => setSearch(e.target.value)} />
+            <select className="input sm:!w-auto" value={filter} aria-label="Filter verdicts" onChange={e => setFilter(e.target.value)}>
+              <option value="">All verdicts</option>
+              {Array.from(new Set(ledger.map(v => v.label))).map(label => <option key={label} value={label}>{titleCase(label)}</option>)}
+            </select>
           </div>
-          <p className="text-sm leading-relaxed text-fg">{verdict.claim}</p>
-        </div>
-        <ChevronDown className={clsx("mt-1 h-4 w-4 shrink-0 text-muted transition duration-200", open && "rotate-180")} aria-hidden />
-      </button>
-      {open && (
-        <ul className="animate-fade space-y-3.5 border-t border-line bg-raised/40 p-4">
-          {verdict.sources.map((s, i) => (
-            <li key={i} className="text-sm">
-              <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                <StanceChip stance={s.stance} />
-                <a href={s.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-semibold text-brand-700 underline-offset-2 hover:underline dark:text-brand-300">
-                  {s.publisher} <ExternalLink className="h-3 w-3" aria-hidden />
-                </a>
-                {s.origin && <span className="text-xs text-muted">where the claim came from</span>}
-              </div>
-              <blockquote className="border-l-2 border-brand-400/50 pl-3 font-serif text-[15px] italic leading-relaxed text-muted">{s.quote}</blockquote>
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
+        )}
+      </div>
+      <div className="card divide-y divide-line overflow-hidden">
+        {!rows.length && <p className="p-6 text-sm text-muted">{ledger.length ? "No claims match these filters." : "No claims recorded for this article."}</p>}
+        {rows.map(({item,i}) => (
+          <details className="group" key={i}>
+            <summary className="flex list-none items-start gap-3 p-4 transition hover:bg-raised/40 sm:gap-5 sm:p-6 [&::-webkit-details-marker]:hidden">
+              <span className="mt-1 font-mono text-xs text-muted">[{i+1}]</span>
+              <span className="min-w-0 flex-1">
+                <span className="mb-2 flex flex-wrap items-center gap-3">
+                  <VerdictBadge label={item.label} />
+                  <span className="text-xs text-muted">{item.sources.length} source excerpt{item.sources.length === 1 ? "" : "s"}</span>
+                </span>
+                <span className="text-[15px] leading-relaxed">{item.claim}</span>
+              </span>
+              <ChevronDown size={18} className="mt-1 text-muted transition group-open:rotate-180" aria-hidden />
+            </summary>
+            <ul className="animate-fade space-y-4 bg-canvas/60 p-5 sm:px-10">
+              {!item.sources.length && <li className="text-sm text-muted">No excerpts available for this claim.</li>}
+              {item.sources.map((s,j) => (
+                <li key={j}>
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
+                    <StanceChip stance={s.stance} />
+                    <a className="inline-flex items-center gap-1 font-semibold text-accent hover:underline" href={s.url} target="_blank" rel="noopener noreferrer">
+                      {s.publisher}<ExternalLink size={13} aria-hidden />
+                    </a>
+                    {s.origin && <span className="text-muted">Original report</span>}
+                  </div>
+                  <blockquote className="mt-2 border-l-2 border-accent/40 pl-4 text-lg leading-relaxed text-fg/90">{s.quote}</blockquote>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ))}
+      </div>
+    </div>
   );
 }
 
 function Collapsible({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
   if (count === 0) return null;
   return (
-    <details className="card p-4 text-sm">
-      <summary className="cursor-pointer font-semibold text-fg">
-        {title} <span className="font-normal text-muted">({count})</span>
+    <details className="rounded-2xl border border-line bg-surface text-sm">
+      <summary className="flex cursor-pointer items-center justify-between px-4 py-3 font-semibold text-fg hover:bg-raised/40">
+        <span>{title}</span>
+        <span className="font-mono text-xs font-normal text-muted tabular">({count})</span>
       </summary>
-      <div className="mt-3">{children}</div>
+      <div className="border-t border-line px-4 py-3">{children}</div>
     </details>
   );
 }
@@ -86,7 +105,7 @@ export function ArticleView({ pkg }: { pkg: Package }) {
   const plain = pkg.sentences.map((s) => s.text).join("\n\n");
 
   return (
-    <section id="article" className="scroll-mt-36">
+    <section id="article" className="scroll-mt-36 space-y-8">
       <SectionHeader
         {...stepHeaderProps.article}
         right={
@@ -108,59 +127,101 @@ export function ArticleView({ pkg }: { pkg: Package }) {
           </div>
         }
       />
-      <div className="grid gap-6 lg:grid-cols-5">
-        <article className="card relative overflow-hidden p-6 sm:p-10 lg:col-span-3">
-          <div aria-hidden className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-brand-500 via-sky-400 to-amber-400" />
-          <div className="mb-5 flex flex-wrap gap-2">
-            <span className="chip bg-brand-500/15 text-brand-700 ring-1 ring-inset ring-brand-400/30 dark:text-brand-200">{titleCase(pkg.genre)}</span>
-            <span className="chip bg-amber-500/15 text-amber-900 ring-1 ring-inset ring-amber-500/30 dark:text-amber-300">{titleCase(pkg.decision)}</span>
-            <span className="chip bg-raised text-muted ring-1 ring-inset ring-line">{pkg.revisions} revision{pkg.revisions === 1 ? "" : "s"}</span>
-          </div>
-          <h3 className="font-serif text-4xl font-semibold leading-[1.1] tracking-tight text-fg">{pkg.headline}</h3>
-          <div className="mt-8 space-y-5 font-serif text-[1.15rem] leading-[1.8] text-fg/90">
-            {pkg.sentences.map((s, i) =>
-              s.kind === "attribution" ? (
-                <p key={i} className="rounded-r-xl border-l-4 border-amber-500 bg-amber-500/[.07] py-2 pl-4 pr-3">{s.text}</p>
-              ) : s.kind === "uncertainty_note" ? (
-                <p key={i} className="text-sm italic text-muted">{s.text}</p>
-              ) : (
-                <p key={i} className={clsx(i === 0 && "first-letter:float-left first-letter:mr-3 first-letter:font-serif first-letter:text-6xl first-letter:font-semibold first-letter:leading-[.8] first-letter:text-brand-600 dark:first-letter:text-brand-300")}>{s.text}</p>
-              ),
-            )}
-          </div>
-          <p className="mt-10 border-t border-line pt-4 text-xs leading-relaxed text-muted">
-            Draft awaiting human review. Sentences marked with an amber line come from a single outlet and are not independently confirmed.
-          </p>
-        </article>
 
-        <aside className="space-y-4 lg:col-span-2 lg:sticky lg:top-40 lg:max-h-[calc(100dvh-11rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
-          <div className="card p-5">
-            <div className="flex items-baseline justify-between">
-              <h4 className="text-sm font-bold text-fg">Claim verdicts</h4>
-              <span className="text-xs text-muted">{pkg.ledger.length} claim{pkg.ledger.length === 1 ? "" : "s"}</span>
+      <div className="grid gap-7 xl:grid-cols-12 xl:items-start">
+        <div className="xl:col-span-8">
+          <article className="card p-6 sm:p-10">
+            <div className="mb-6 flex flex-wrap items-center gap-3 text-xs">
+              <span className="chip bg-accent/10 text-accent">{titleCase(pkg.genre)}</span>
+              <span>{titleCase(pkg.decision)}</span>
+              <span className="ml-auto text-muted">Revision {pkg.revisions}</span>
             </div>
-            <div className="mt-3"><VerdictBar counts={counts} /></div>
-            <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1.5">
+            <h3 className="max-w-[26ch] font-serif text-3xl font-semibold leading-[1.14] tracking-[-0.02em] text-fg sm:text-[2.5rem]">
+              {pkg.headline}
+            </h3>
+
+            <div className="mt-7 max-w-[65ch] space-y-5 font-serif text-[1.12rem] leading-[1.82] text-fg/90">
+              {pkg.sentences.map((s, i) =>
+                s.kind === "attribution" ? (
+                  <aside
+                    key={i}
+                    className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-amber-900 dark:text-amber-200"
+                  >
+                    <p className="font-mono text-[10px] font-bold uppercase tracking-[0.07em]">
+                      Single source · review needed
+                    </p>
+                    <p className="mt-1 font-serif text-[1.03rem] italic leading-[1.68]">
+                      {s.text}
+                    </p>
+                  </aside>
+                ) : s.kind === "uncertainty_note" ? (
+                  <p key={i} className="text-[0.95rem] italic leading-relaxed text-muted">{s.text}</p>
+                ) : (
+                  <p
+                    key={i}
+                    className={clsx(
+                      i === 0 &&
+                        "first-letter:float-left first-letter:mr-3 first-letter:font-serif first-letter:text-[3.6rem] first-letter:font-semibold first-letter:leading-[0.82] first-letter:text-accent",
+                    )}
+                  >
+                    {s.text}
+                  </p>
+                ),
+              )}
+            </div>
+
+            <p className="mt-10 border-t border-line pt-4 text-xs leading-relaxed text-muted">
+              Draft awaiting human review. Highlighted passages rely on a single outlet and need independent confirmation.
+            </p>
+          </article>
+        </div>
+
+        <aside className="space-y-4 xl:col-span-4 xl:sticky xl:top-28">
+          <div className="rounded-2xl border border-line bg-surface p-5">
+            <div className="flex items-baseline justify-between gap-2">
+              <h4 className="text-lg font-semibold text-fg">Claim summary</h4>
+              <span className="font-mono text-xs text-muted tabular">
+                {pkg.ledger.length} claim{pkg.ledger.length === 1 ? "" : "s"}
+              </span>
+            </div>
+
+            <div className="mt-4">
+              <VerdictBar counts={counts} />
+            </div>
+
+            <dl className="mt-4 divide-y divide-line border-y border-line text-sm">
               {Object.entries(counts).map(([label, n]) => (
-                <span key={label} className="flex items-center gap-1 text-xs text-muted"><VerdictBadge label={label} />×{n}</span>
+                <div key={label} className="flex items-center justify-between gap-3 py-2.5">
+                  <dt><VerdictBadge label={label} /></dt>
+                  <dd className="font-mono text-xs text-fg tabular">{n}</dd>
+                </div>
               ))}
-            </div>
-            <ul className="mt-5 space-y-3">
-              {pkg.ledger.map((v, i) => <VerdictCard key={i} verdict={v} />)}
-            </ul>
+            </dl>
+
+            <a
+              href="#claim-audit"
+              className="btn-outline mt-4 w-full justify-between !py-2 !text-xs"
+            >
+              <span>Inspect claims</span>
+              <ArrowDown className="h-3.5 w-3.5" aria-hidden />
+            </a>
           </div>
+
           <Collapsible title="Notices from the run" count={pkg.warnings.length}>
-            <ul className="list-disc space-y-1.5 pl-5 text-muted">
+            <ul className="list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-muted">
               {pkg.warnings.map((w, i) => <li key={i} className="break-words">{w}</li>)}
             </ul>
           </Collapsible>
           <Collapsible title="Disclosures and unknowns" count={pkg.unknowns.length}>
-            <ul className="list-disc space-y-1.5 pl-5 text-muted">
+            <ul className="list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-muted">
               {pkg.unknowns.map((u, i) => <li key={i} className="break-words">{u}</li>)}
             </ul>
           </Collapsible>
         </aside>
       </div>
+
+      {/* Full-width expandable Evidence Ledger */}
+      <ClaimAuditTable ledger={pkg.ledger} />
     </section>
   );
 }

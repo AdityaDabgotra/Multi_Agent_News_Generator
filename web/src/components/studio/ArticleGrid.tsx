@@ -32,19 +32,6 @@ export function SourceTierBadge({ tier, label }: { tier?: SourceTier; label?: st
   );
 }
 
-function Avatar({ name }: { name: string }) {
-  const hue = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0);
-  return (
-    <span
-      className="grid h-11 w-11 shrink-0 place-items-center rounded-xl font-serif text-lg font-semibold text-white shadow-sm"
-      style={{ background: `linear-gradient(135deg, hsl(${hue} 62% 52%), hsl(${(hue + 40) % 360} 60% 38%))` }}
-      aria-hidden
-    >
-      {name.replace(/^www\./, "").slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
-
 function ArticleCard({
   article,
   selected,
@@ -65,18 +52,17 @@ function ArticleCard({
   return (
     <article
       className={clsx(
-        "card flex animate-rise flex-col p-5 transition duration-300",
-        selected ? "border-brand-500/70 shadow-glow" : "hover:border-brand-400/40",
+        "card flex min-w-0 animate-rise flex-col p-5 transition duration-300",
+        selected ? "border-brand-500/60 bg-brand-500/[.06]" : "hover:border-brand-400/40",
       )}
     >
       <div className="flex items-start gap-3.5">
-        <Avatar name={article.publisher} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <p className="truncate text-xs font-semibold uppercase tracking-wider text-muted">{article.publisher}</p>
             <SourceTierBadge tier={article.sourceTier} label={article.tierLabel} />
           </div>
-          <h3 className="mt-1 line-clamp-3 font-serif text-xl font-semibold leading-snug tracking-tight text-fg">{article.title}</h3>
+          <h3 className="mt-3 line-clamp-3 text-lg font-semibold leading-snug tracking-tight text-fg">{article.title}</h3>
         </div>
         <button
           type="button"
@@ -212,7 +198,7 @@ export function ArticleGrid({
       />
       {!loading && articles.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
-          <span className="font-semibold text-fg">Source types:</span>
+          <span className="font-semibold text-fg">Source types</span>
           {(["official", "established_news", "exam_prep", "unknown"] as const)
             .filter((t) => tierCounts[t] > 0)
             .map((t) => (

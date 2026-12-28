@@ -19,22 +19,24 @@ export function PitchPanel({
   pitches: Pitch[];
   isQuickDraft?: boolean;
 }) {
+  const [loading, setLoading] = useState(true);
   const [publishers, setPublishers] = useState<Publisher[]>([]);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [note, setNote] = useState("");
   const [custom, setCustom] = useState({ name: "", email: "", portal: "" });
 
   useEffect(() => {
-    api.publishers().then(setPublishers).catch(() => setPublishers([]));
+    api.publishers().then(setPublishers).catch(() => setPublishers([])).finally(() => setLoading(false));
   }, []);
 
   const ready = chosen.size > 0 || custom.name.trim().length > 0;
   return (
     <section id="pitch" className="scroll-mt-36">
       <SectionHeader {...stepHeaderProps.pitch} />
-      <div className="card space-y-6 p-5 sm:p-7">
+      <div className="card space-y-6 p-5 sm:p-8">
         <div>
           <span className="label">News desks</span>
+          {loading ? <div className="skeleton h-16" /> : !publishers.length && <p className="text-sm text-muted">No desks available yet. You can add an outlet below.</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             {publishers.map((p) => {
               const on = chosen.has(p.id);
@@ -95,7 +97,7 @@ export function PitchPanel({
           <p className="text-xs text-muted">
             {isQuickDraft
               ? "Pitches use only facts from this Quick draft and label it as not independently verified."
-              : "Pitches are grounded in the drafted article above."}
+              : "Pitches are grounded in your latest article."}
           </p>
           <button
             className="btn-primary btn-lg"
@@ -109,19 +111,19 @@ export function PitchPanel({
       </div>
 
       {pitches.length > 0 && (
-        <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        <div className="mt-8 grid gap-4" aria-label="Drafted pitches">
           {pitches.map((p, i) => (
-            <article key={i} className="card flex animate-rise flex-col p-6">
+            <article key={i} className="card flex animate-rise flex-col p-5 sm:p-8">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h4 className="font-serif text-xl font-semibold text-fg">{p.publisher}</h4>
+                  <h4 className="text-xl font-semibold text-fg">{p.publisher}</h4>
                   <p className="text-xs text-muted">{p.desk} · {p.words} words</p>
                 </div>
                 <span className="chip bg-emerald-500/15 text-emerald-800 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300">{p.status.replace(/_/g, " ")}</span>
               </div>
-              <p className="mt-5 text-sm font-semibold text-fg">{p.subject}</p>
-              <p className="mt-1 font-serif text-[15px] italic text-muted">{p.hook}</p>
-              <pre className="mt-4 flex-1 whitespace-pre-wrap break-words rounded-xl border border-line bg-raised/50 p-4 font-sans text-sm leading-relaxed text-fg/90">{p.body}</pre>
+              <p className="mt-6 border-t border-line pt-6 font-serif text-2xl font-semibold text-fg">{p.subject}</p>
+              <p className="mt-1 text-sm text-muted">{p.hook}</p>
+              <pre className="mt-4 max-w-[76ch] whitespace-pre-wrap break-words font-sans text-[15px] leading-7 text-fg/90">{p.body}</pre>
               <div className="mt-4 flex flex-wrap gap-2">
                 <CopyButton text={`Subject: ${p.subject}\n\n${p.body}`} label="Copy pitch" />
                 {p.mailto && (
