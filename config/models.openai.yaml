@@ -1,0 +1,42 @@
+# OpenAI only. Put OPENAI_API_KEY in the project root .env or process environment.
+# No fixed spacing between calls and no automatic fallback to another provider.
+providers:
+  openai:
+    kind: openai_compatible
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    json_mode: json_schema
+    strict_schema: true
+    max_tokens_param: max_completion_tokens
+    send_temperature: false
+    reasoning_effort: none
+    timeout_s: 35
+
+roles:
+  quick_draft: &writer
+    - {provider: openai, model: gpt-6.1-terra, family: openai}
+  write_news: *writer
+  pitch_news: *writer
+  quick_check: &reader
+    - {provider: openai, model: gpt-6-luna, family: openai}
+  summarize_article: *reader
+  plan_investigation: *reader
+  plan_claim: *reader
+  claim_extract: *reader
+  reader_extract: *reader
+  evidence_stance: *reader
+  evidence_context: *reader
+  numeric_spec: *reader
+  verdict_justify: *reader
+  attribution_extract: *reader
+  claim_group: *reader
+  citation_borderline: *reader
+  # Preserve family exclusion. This cannot serve as an independent judge of Terra.
+  neutrality_audit: *reader
+
+router:
+  max_repairs: 1
+  retry_max_attempts: 2
+  retry_base_delay_s: 1
+  retry_max_delay_s: 5
+  retry_jitter_s: 0.5

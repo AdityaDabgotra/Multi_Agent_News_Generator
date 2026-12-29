@@ -103,3 +103,15 @@ def test_a_missing_key_is_a_config_problem(tmp_path: Path) -> None:
     out = io.StringIO()
     code = main(["--config", SHIPPED], environ={}, out=out)
     assert code == 2 and "GEMINI_API_KEY" in out.getvalue()
+
+
+def test_only_requested_openai_roles_are_probed() -> None:
+    profile = str(Path(SHIPPED).with_name("models.openai.yaml"))
+    seen: list[dict[str, Any]] = []
+    out = io.StringIO()
+    args = ["--config", profile, "--role", "quick_draft", "--role", "quick_check"]
+    code = main(args, transport=server(seen), environ={"OPENAI_API_KEY": "test"}, out=out)
+    assert code == 0, out.getvalue()
+    assert [call["model"] for call in seen] == ["gpt-6.1-terra", "gpt-6-luna"]
+    assert main([*args, "--role", "typo"], transport=server(seen), out=out) == 2
+    assert len(seen) == 2

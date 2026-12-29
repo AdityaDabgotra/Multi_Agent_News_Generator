@@ -70,6 +70,7 @@ class OpenAICompatProvider(_Strict):
     thinking_headroom: int = Field(default=0, ge=0, le=16000)
     # Send schemas without size limits, for APIs that reject them; replies are still validated.
     drop_schema_limits: bool = False
+    strict_schema: bool = False
 
     @model_validator(mode="after")
     def _key_only_over_https(self) -> OpenAICompatProvider:
@@ -200,6 +201,7 @@ def build_router(
                 reasoning_effort=provider.reasoning_effort,
                 thinking_headroom=provider.thinking_headroom,
                 drop_schema_limits=provider.drop_schema_limits,
+                strict_schema=provider.strict_schema,
             )
         closers.append(built.aclose)
         adapters[name] = wrap(name, built) if wrap else built

@@ -241,7 +241,53 @@ def test_quick_draft_success_truncates_20k_delimits_and_combines_checks() -> Non
     assert any("130th" in (c.correction or "") for c in checker_items)
     assert result.checker_fallback_used is False
     assert result.article is not None
-    assert "quick_draft" in result.article.prompt_versions
+    assert result.article.prompt_versions["quick_draft"] == "quick_draft@3"
+    assert set(result.stage_seconds) == {"writer", "checker"}
+
+
+@pytest.mark.parametrize("slow_stage", ["writer", "expand", "checker"])
+def test_quick_draft_cancels_a_slow_stage(
+    monkeypatch: pytest.MonkeyPatch, slow_stage: str
+) -> None:
+    from meridian.orchestration.quick_draft import STAGE_LIMITS_S
+
+    monkeypatch.setitem(STAGE_LIMITS_S, slow_stage, 0.01)
+    short = json.dumps({"headline": "City news", "paragraphs": ["The project opened [1]."]})
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        schema = json.loads(request.content)["response_format"]["json_schema"]["schema"]
+        stage = {"RawQuickDraft": "writer", "RawQuickExpand": "expand", "RawQuickCheck": "checker"}[
+            schema["title"]
+        ]
+        if stage == slow_stage:
+            await asyncio.sleep(5)
+        output = '{"issues":[]}' if stage == "checker" else short
+        return httpx.Response(200, json={"choices": [{"message": {"content": output}}]})
+
+    async def run() -> Any:
+        from meridian.models import build_router, load_models_config
+
+        bundle = build_router(
+            load_models_config(SOURCES_YAML.with_name("models.openai.yaml")),
+            environ={"OPENAI_API_KEY": "synthetic"},
+            transport=httpx.MockTransport(respond),
+        )
+        try:
+            return await generate_quick_draft(
+                "City news", [_item(text="The project opened. " * 150)], bundle.router, words=300
+            )
+        finally:
+            await bundle.aclose()
+
+    result = asyncio.run(run())
+    assert result.duration_seconds < 5
+    assert slow_stage in result.stage_seconds
+    if slow_stage == "writer":
+        assert result.refused and "timed out" in result.refusal_reason
+    else:
+        assert not result.refused and result.model_id == "gpt-6.1-terra"
+        assert any("timed out" in warning for warning in result.warnings)
+        assert (result.checker_model_id == "gpt-6-luna") == (slow_stage == "expand")
 
 
 def test_quick_draft_checker_fallback_warns_that_check_is_weaker() -> None:

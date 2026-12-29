@@ -1,7 +1,7 @@
 """Quick draft mode: full-source writing (1 call, optional 1 expand) + 1 checker + code check.
 
 Hard limits:
-* Never re-fetches sources; uses up to 8,000 characters of each already-fetched article.
+* Never re-fetches sources; uses up to 20,000 characters of each already-fetched article.
 * Hard cap of 4 logical model calls (excluding retries/failovers inside ModelRouter).
 * Brief retry on 503/429 before falling back to the secondary model in config.
 * Never produces a list of claims if the writer fails; returns the real error instead.
@@ -10,10 +10,12 @@ Hard limits:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -42,6 +44,8 @@ QUICK_CHECK_ROLE = "quick_check"
 QUICK_DRAFT_MAX_SOURCE_CHARS = 20_000
 QUICK_DRAFT_MAX_MODEL_CALLS = 4
 QUICK_DRAFT_EXPAND_THRESHOLD = 0.70
+# Include pacing, all retries, failover and JSON repairs in each wall-clock limit.
+STAGE_LIMITS_S = {"writer": 60.0, "expand": 30.0, "checker": 30.0}
 QUICK_DRAFT_RETRY = RetryPolicy(
     max_attempts=2,
     base_delay_s=2.0,
@@ -133,6 +137,7 @@ class QuickDraftResult(MeridianModel):
     expansion_reason: str = ""
     missing_facts: list[str] = Field(default_factory=list)
     duration_seconds: float = 0.0
+    stage_seconds: dict[str, float] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
     article: GeneratedArticle | None = None
 
@@ -160,7 +165,7 @@ def _build_quick_article(
     genre: Genre,
     model_id: str | None,
     clock: Clock,
-    expanded: bool,
+    prompt_versions: dict[str, str],
 ) -> GeneratedArticle:
     sentences = [
         ArticleSentence(
@@ -172,9 +177,6 @@ def _build_quick_article(
         )
         for i, p in enumerate(paragraphs)
     ]
-    prompt_versions = {"quick_draft": "quick_draft@1"}
-    if expanded:
-        prompt_versions["quick_expand"] = "quick_expand@1"
     return GeneratedArticle(
         article_id=uuid7(),
         event_id=None,
@@ -293,6 +295,20 @@ async def generate_quick_draft(
     expansion_reason = ""
     missing_facts: list[str] = []
     initial_word_count = 0
+    stage_seconds: dict[str, float] = {}
+
+    @asynccontextmanager
+    async def stage(name: str) -> AsyncIterator[None]:
+        limit = min(STAGE_LIMITS_S[name], gov.seconds_remaining())
+        since = time.perf_counter()
+        try:
+            async with asyncio.timeout(limit):
+                yield
+        except TimeoutError as exc:
+            raise BudgetError(f"Quick draft {name} timed out after {limit:.1f}s") from exc
+        finally:
+            stage_seconds[name] = round(time.perf_counter() - since, 2)
+            logger.info("quick_draft %s took %.2fs", name, stage_seconds[name])
 
     logger.info(
         "quick_draft start topic=%r genre=%s target_words=%d sources=%d max_source_chars=%d",
@@ -336,6 +352,7 @@ async def generate_quick_draft(
             expansion_reason=expansion_reason,
             missing_facts=missing_facts,
             duration_seconds=round(time.perf_counter() - started, 2),
+            stage_seconds=stage_seconds,
             warnings=warnings,
         )
 
@@ -354,19 +371,21 @@ async def generate_quick_draft(
         angle=data_text(angle.strip(), limit=300) if angle.strip() else "",
         sources=prompt_sources,
     )
+    prompt_versions = {"quick_draft": rendered_draft.prompt_id}
     writer_max_tokens = max(2048, target_words * 4 + 1000)
     calls_made += 1
     try:
-        draft_reply = await router.complete(
-            writer_role,
-            [Message("system", rendered_draft.system), Message("user", rendered_draft.user)],
-            RawQuickDraft,
-            gov,
-            max_tokens=writer_max_tokens,
-            temperature=0.2,
-            retry=retry,
-            max_repairs=1,
-        )
+        async with stage("writer"):
+            draft_reply = await router.complete(
+                writer_role,
+                [Message("system", rendered_draft.system), Message("user", rendered_draft.user)],
+                RawQuickDraft,
+                gov,
+                max_tokens=writer_max_tokens,
+                temperature=0.2,
+                retry=retry,
+                max_repairs=1,
+            )
     except (RouterError, BudgetError) as exc:
         return _finish_refused(_format_router_error(exc))
 
@@ -440,16 +459,17 @@ async def generate_quick_draft(
             total_source_words,
         )
         try:
-            expand_reply = await router.complete(
-                writer_role,
-                [Message("system", rendered_expand.system), Message("user", rendered_expand.user)],
-                RawQuickExpand,
-                gov,
-                max_tokens=max(writer_max_tokens, target_words * 5 + 1500),
-                temperature=0.2,
-                retry=retry,
-                max_repairs=1,
-            )
+            async with stage("expand"):
+                expand_reply = await router.complete(
+                    writer_role,
+                    [Message("system", rendered_expand.system), Message("user", rendered_expand.user)],
+                    RawQuickExpand,
+                    gov,
+                    max_tokens=max(writer_max_tokens, target_words * 5 + 1500),
+                    temperature=0.2,
+                    retry=retry,
+                    max_repairs=1,
+                )
             total_attempts += expand_reply.llm_calls
             missing_facts = [
                 " ".join(f.split())[:300]
@@ -483,6 +503,7 @@ async def generate_quick_draft(
                 word_count = exp_words
                 model_id = expand_reply.model.model_id
                 expanded = True
+                prompt_versions["quick_expand"] = rendered_expand.prompt_id
                 if expand_reply.failovers:
                     warnings.append(
                         f"Expansion fell back to {model_id} after primary model error."
@@ -511,16 +532,17 @@ async def generate_quick_draft(
         )
         calls_made += 1
         try:
-            check_reply = await router.complete(
-                checker_role,
-                [Message("system", rendered_check.system), Message("user", rendered_check.user)],
-                RawQuickCheck,
-                gov,
-                max_tokens=2048,
-                temperature=0.0,
-                retry=retry,
-                max_repairs=1,
-            )
+            async with stage("checker"):
+                check_reply = await router.complete(
+                    checker_role,
+                    [Message("system", rendered_check.system), Message("user", rendered_check.user)],
+                    RawQuickCheck,
+                    gov,
+                    max_tokens=2048,
+                    temperature=0.0,
+                    retry=retry,
+                    max_repairs=1,
+                )
             total_attempts += check_reply.llm_calls
             checker_model_id = check_reply.model.model_id
             if check_reply.failovers:
@@ -596,7 +618,7 @@ async def generate_quick_draft(
         genre=genre,
         model_id=model_id,
         clock=clk,
-        expanded=expanded,
+        prompt_versions=prompt_versions,
     )
     duration = round(time.perf_counter() - started, 2)
     logger.info(
@@ -632,6 +654,7 @@ async def generate_quick_draft(
         expansion_reason=expansion_reason,
         missing_facts=missing_facts,
         duration_seconds=duration,
+        stage_seconds=stage_seconds,
         warnings=warnings,
         article=article,
     )

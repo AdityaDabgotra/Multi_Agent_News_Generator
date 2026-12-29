@@ -20,7 +20,7 @@ from meridian.models.adapters.http_errors import (
     map_transport_error,
     parse_retry_after,
 )
-from meridian.models.errors import ProviderUnavailable
+from meridian.models.errors import ProviderBadRequest, ProviderUnavailable
 from meridian.models.types import CompletionRequest, RawCompletion
 
 JsonMode = Literal["json_schema", "json_object", "off"]
@@ -48,6 +48,26 @@ def without_limits(schema: Any) -> Any:
     return result
 
 
+def strict_output_schema(schema: Any) -> Any:
+    """Copy a Pydantic response schema into OpenAI's closed-object schema subset."""
+    if isinstance(schema, list):
+        return [strict_output_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    result: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in _NAMED and isinstance(value, dict):
+            result[key] = {name: strict_output_schema(child) for name, child in value.items()}
+        elif key != "default":
+            result[key] = strict_output_schema(value)
+    if result.get("type") == "object":
+        if result.get("additionalProperties"):
+            raise ProviderBadRequest("Strict output requires named object properties.")
+        result["additionalProperties"] = False
+        result["required"] = list(result.get("properties", {}))
+    return result
+
+
 class OpenAICompatibleAdapter:
     def __init__(
         self,
@@ -63,6 +83,7 @@ class OpenAICompatibleAdapter:
         reasoning_effort: str | None = None,
         thinking_headroom: int = 0,
         drop_schema_limits: bool = False,
+        strict_schema: bool = False,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -77,6 +98,7 @@ class OpenAICompatibleAdapter:
         self._reasoning_effort = reasoning_effort
         self._thinking_headroom = thinking_headroom
         self._drop_schema_limits = drop_schema_limits
+        self._strict_schema = strict_schema
         self._sleep = sleep
         self._monotonic = monotonic
         self._next_start = 0.0
@@ -103,10 +125,10 @@ class OpenAICompatibleAdapter:
             schema: Any = request.json_schema
             if self._drop_schema_limits:
                 schema = without_limits(schema)
-            payload["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {"name": "output", "schema": schema},
-            }
+            output = {"name": "output", "schema": schema}
+            if self._strict_schema:
+                output.update(strict=True, schema=strict_output_schema(schema))
+            payload["response_format"] = {"type": "json_schema", "json_schema": output}
         elif self._json_mode == "json_object":
             payload["response_format"] = {"type": "json_object"}
         return payload
@@ -148,7 +170,10 @@ class OpenAICompatibleAdapter:
 
         try:
             data = response.json()
-            text = data["choices"][0]["message"]["content"]
+            message = data["choices"][0]["message"]
+            if isinstance(message, dict) and message.get("refusal"):
+                raise ProviderBadRequest("The model declined the request.")
+            text = message["content"]
             if not isinstance(text, str):
                 raise TypeError("content is not a string")
         except (ValueError, KeyError, IndexError, TypeError) as exc:

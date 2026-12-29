@@ -5,7 +5,7 @@
                publish date, generate summaries, select sources to create polished news, and
                pitch to target publishers / news portals.
 
-    python -m meridian.cli.web --config config/models.gemini.yaml --provider tavily \\
+    python -m meridian.cli.web --config config/models.openai.yaml --provider tavily \\
         --tavily-topic news --cache data/webcache
 """
 
@@ -949,7 +949,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="web", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--reports", default="data/reports", help="where reports and pitches are saved")
-    p.add_argument("--config", default="config/models.yaml")
+    p.add_argument("--config", default=os.getenv("MERIDIAN_MODEL_CONFIG") or "config/models.yaml")
     p.add_argument("--tools-config", default="config/tools.yaml")
     p.add_argument("--publishers", default="config/publishers.yaml")
     p.add_argument("--provider", choices=["searxng", "tavily", "fixture"])

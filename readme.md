@@ -82,7 +82,7 @@ Add `--report data/report.html` for a readable page of the results. Needs Ollama
 
 ## Keys in a `.env` file
 
-Copy `.env.example` to `.env` in the project root and fill in `GEMINI_API_KEY`, `TAVILY_API_KEY`
+Copy `.env.example` to `.env` in the project root and fill in `OPENAI_API_KEY`, `TAVILY_API_KEY`
 (and `MERIDIAN_API_KEY` for the web app). Every `python -m meridian.cli...` command reads it
 automatically, so you no longer set `$env:...` in each terminal. A variable set in the terminal
 still wins over the file. `.env` is git-ignored.
@@ -101,21 +101,45 @@ Scan the web for existing news on a topic (with full article text, author, and p
 python -m meridian.cli.topic_news --topic "central bank rate decision" --provider tavily --tavily-topic news --summarize --select 1,2 --pitch meridian_wire,tech_pulse
 
 # Local Web Studio (/ for article verification, /studio for Topic News Studio)
-python -m meridian.cli.web --config config/models.gemini.yaml --provider tavily --tavily-topic news --cache data/webcache
+python -m meridian.cli.web --config config/models.openai.yaml --provider tavily --tavily-topic news --cache data/webcache
 ```
 
 In the studio, a claim is corroborated only by OTHER selected articles that are not copies of its source; with one article every claim is `unverified`. Without an evidence model (`--deterministic`) articles are not compared.
 
 Open http://127.0.0.1:8000 for article fact-checking, or http://127.0.0.1:8000/studio for the interactive Topic News Studio. One user, this computer only.
 
-## Use a hosted model (optional)
+## OpenAI model setup
+
+Set `OPENAI_API_KEY` in the root `.env` and use `MERIDIAN_MODEL_CONFIG=config/models.openai.yaml`
+for the Python web servers. A command-line `--config` takes precedence. Other CLI commands
+accept the same profile via `--config config/models.openai.yaml`.
+
+The profile uses [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
+for articles and pitches and [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)
+for extraction, summaries and checks. Both have reasoning effort set to `none`.
+The independent model-family audit is skipped when the only available reviewer belongs
+to the writer's family. Source checks and deterministic checks still run.
+
+To test the two models with small placeholder requests, run the following command.
+It uses your API quota and reports per-role elapsed time. Omitting the role flags tests all roles.
+
+```powershell
+python -m meridian.cli.check_models --config config/models.openai.yaml --role quick_draft --role quick_check
+```
+
+Quick draft allows 60 seconds for writing, 30 for optional expansion and 30 for checking.
+These limits include retries. A writer timeout fails the draft. An expansion timeout keeps
+the first draft, and a checker timeout leaves a warning. Open **Generation details** to see
+individual timings. Deep verify performs additional claim and evidence checks.
+
+## Other model profiles
 
 ```powershell
 $env:GEMINI_API_KEY = "your key from aistudio.google.com"
 python -m meridian.cli.check_models --config config/models.gemini.yaml
 ```
 
-Then add `--config config/models.gemini.yaml` to any command that uses a model. Without it the local Ollama model is used.
+Use `--config config/models.gemini.yaml` for Gemini or `--config config/models.yaml` for local Ollama.
 
 ## Score the verdicts (manual)
 

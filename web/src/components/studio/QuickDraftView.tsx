@@ -10,6 +10,8 @@ import { Banner, CopyButton, SectionHeader } from "../ui";
 
 type DoneQuick = Extract<QuickDraft, { refused: false }>;
 
+const INCOMPLETE_CHECK = "The AI checker did not finish. Only number checks ran. Verify all claims manually.";
+
 const EMPTY_CHECKS_WARNING =
   "Automatic checks found nothing. They are known to miss errors, including reversed comparisons. Check every number, rank and comparison against the sources yourself.";
 
@@ -35,9 +37,9 @@ function toMarkdown(draft: DoneQuick): string {
     "",
     "## Sources",
     ...sources,
-    ...(checks.length > 0
-      ? ["", "## Check before publishing", ...checks]
-      : ["", "## Check before publishing", EMPTY_CHECKS_WARNING]),
+    "", "## Check before publishing",
+    ...(!draft.checkerModelId ? [INCOMPLETE_CHECK] : []),
+    ...(checks.length || !draft.checkerModelId ? checks : [EMPTY_CHECKS_WARNING]),
     "",
   ].join("\n");
 }
@@ -128,7 +130,8 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
     "",
     "Sources:",
     ...draft.sources.map((s) => `[${s.number}] ${s.title} — ${s.url}`),
-    ...(draft.checkItems.length === 0 ? ["", EMPTY_CHECKS_WARNING] : []),
+    ...(!draft.checkerModelId ? ["", INCOMPLETE_CHECK] : []),
+    ...(draft.checkItems.length === 0 && draft.checkerModelId ? ["", EMPTY_CHECKS_WARNING] : []),
   ].join("\n");
 
   const codeCount = draft.checkItems.filter((c) => c.kind === "number_check").length;
@@ -198,6 +201,11 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
                   {draft.modelCalls} model call{draft.modelCalls === 1 ? "" : "s"}
                   {draft.totalAttempts > draft.modelCalls ? ` (${draft.totalAttempts} attempts)` : ""}
                 </span>
+                {Object.entries(draft.stageSeconds ?? {}).map(([stage, seconds]) => (
+                  <span key={stage} className="chip bg-raised text-muted">
+                    {titleCase(stage)} · {seconds.toFixed(1)}s
+                  </span>
+                ))}
               </div>
             </details>
             {draft.expanded && (
@@ -285,9 +293,12 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
               </span>
             </div>
             <p className="mt-1 text-xs text-muted">
-              {aiCount} AI check{aiCount === 1 ? "" : "s"} · {codeCount} number check{codeCount === 1 ? "" : "s"}
+              {aiCount} AI flag{aiCount === 1 ? "" : "s"} · {codeCount} number flag{codeCount === 1 ? "" : "s"}
               {draft.checkerModelId ? ` · checked by ${draft.checkerModelId}` : ""}
             </p>
+            {!draft.checkerModelId && (
+              <div className="mt-3"><Banner tone="error">{INCOMPLETE_CHECK}</Banner></div>
+            )}
             {draft.checkerFallbackUsed && (
               <div
                 className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/[.08] p-3 text-xs text-amber-950 dark:text-amber-200"
@@ -300,7 +311,7 @@ export function QuickDraftView({ draft }: { draft: QuickDraft }) {
                 </p>
               </div>
             )}
-            {draft.checkItems.length === 0 ? (
+            {draft.checkItems.length === 0 && draft.checkerModelId ? (
               <p className="mt-4 rounded-xl border border-line bg-raised/40 p-3.5 text-sm text-muted">
                 {EMPTY_CHECKS_WARNING}
               </p>

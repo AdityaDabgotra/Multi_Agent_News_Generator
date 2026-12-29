@@ -3,7 +3,7 @@
 Each role is asked with the SAME output schema it uses in real runs, because a provider can accept
 a simple request and still reject that schema.
 
-    python -m meridian.cli.check_models --config config/models.gemini.yaml
+    python -m meridian.cli.check_models --config config/models.openai.yaml --role quick_draft --role quick_check
 
 Run it after changing a provider, a model name or a key: a mistake shows up in seconds instead of
 in the middle of a long run. Exit codes: 0 all answered, 1 some failed, 2 config problem.
@@ -105,9 +105,14 @@ def main(
     stream = out if out is not None else sys.stdout
     parser = argparse.ArgumentParser(prog="check_models", description=__doc__.split("\n")[0])
     parser.add_argument("--config", default="config/models.yaml")
+    parser.add_argument("--role", action="append", help="Only check this role. May be repeated.")
     args = parser.parse_args(argv)
     try:
         config = load_models_config(args.config)
+        roles = list(dict.fromkeys(args.role or sorted(config.roles)))
+        for role in roles:
+            if role not in config.roles:
+                raise ConfigError(f"unknown role: {role}")
         bundle = build_router(config, environ=environ, transport=transport)
     except ConfigError as exc:
         print(f"Configuration problem: {exc}", file=stream)
@@ -115,7 +120,7 @@ def main(
 
     async def go() -> int:
         try:
-            return await _check(bundle, sorted(config.roles), stream)
+            return await _check(bundle, roles, stream)
         finally:
             await bundle.aclose()
 

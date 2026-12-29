@@ -1,6 +1,6 @@
 """JSON API behind the Next.js app. Only that app may call it.
 
-    python -m meridian.cli.api --config config/models.gemini.yaml --provider tavily \\
+    python -m meridian.cli.api --config config/models.openai.yaml --provider tavily \\
         --tavily-topic news --cache data/webcache
 
 Put MERIDIAN_API_KEY (32+ random characters, the same value as in web/.env.local) in the
@@ -94,6 +94,7 @@ def quick_draft_json(qd: QuickDraftResult | None) -> dict[str, Any] | None:
             "totalAttempts": qd.total_attempts,
             "targetWords": qd.target_words,
             "durationSeconds": qd.duration_seconds,
+            "stageSeconds": qd.stage_seconds,
             "warnings": list(qd.warnings),
         }
     return {
@@ -145,6 +146,7 @@ def quick_draft_json(qd: QuickDraftResult | None) -> dict[str, Any] | None:
         "expansionReason": qd.expansion_reason,
         "missingFacts": list(qd.missing_facts),
         "durationSeconds": qd.duration_seconds,
+        "stageSeconds": qd.stage_seconds,
         "warnings": list(qd.warnings),
     }
 
@@ -503,7 +505,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="api", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--port", type=int, default=8001)
     p.add_argument("--reports", default="data/reports", help="where each person's files are saved")
-    p.add_argument("--config", default="config/models.yaml")
+    p.add_argument("--config", default=os.getenv("MERIDIAN_MODEL_CONFIG") or "config/models.yaml")
     p.add_argument("--tools-config", default="config/tools.yaml")
     p.add_argument("--publishers", default="config/publishers.yaml")
     p.add_argument("--provider", choices=["searxng", "tavily", "fixture"])
@@ -514,6 +516,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S", stream=sys.stderr
     )
     key = os.environ.get("MERIDIAN_API_KEY", "")
+    print(f"Model configuration: {args.config}")
     try:
         api = Api(key, Path(args.reports), _factory_from_args(args))
         server = make_api_server(api, args.port)

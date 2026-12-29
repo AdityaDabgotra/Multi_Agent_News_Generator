@@ -55,7 +55,8 @@ Set `ALLOWED_EMAILS` or `ALLOWED_DOMAIN`. With both empty, `npm run dev` lets an
 First, in the project root (not in `web/`), copy `.env.example` to `.env` and fill it in:
 
 ```
-GEMINI_API_KEY=your gemini key
+OPENAI_API_KEY=your OpenAI project key
+MERIDIAN_MODEL_CONFIG=config/models.openai.yaml
 TAVILY_API_KEY=your tavily key
 MERIDIAN_API_KEY=same value as in web/.env.local
 ```
@@ -65,7 +66,7 @@ The Python commands read this file by themselves, so nothing needs setting in th
 Terminal 1, the Python API, from the project root:
 
 ```powershell
-python -m meridian.cli.api --config config/models.gemini.yaml --provider tavily --tavily-topic news --cache data/webcache
+python -m meridian.cli.api --provider tavily --tavily-topic news --cache data/webcache
 ```
 
 Terminal 2, the web app:
@@ -77,6 +78,11 @@ npm run dev
 ```
 
 Open <http://localhost:3000>.
+
+The backend reads the root `.env` at startup. Keep the OpenAI key out of the frontend.
+Save an active draft before restarting the Python API because studio state lives in memory.
+An explicit `--config` overrides `MERIDIAN_MODEL_CONFIG`, including in older Gemini launch commands.
+See the [OpenAI model setup](../readme.md#openai-model-setup) for a two-role connection test.
 
 ## Checks
 

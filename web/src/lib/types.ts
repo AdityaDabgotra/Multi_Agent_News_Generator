@@ -51,6 +51,7 @@ export type QuickDraft =
       totalAttempts: number;
       targetWords: number;
       durationSeconds: number;
+      stageSeconds?: Record<string, number>;
       warnings: string[];
     }
   | {
@@ -75,6 +76,7 @@ export type QuickDraft =
       expansionReason?: string;
       missingFacts?: string[];
       durationSeconds: number;
+      stageSeconds?: Record<string, number>;
       warnings: string[];
     };
 
