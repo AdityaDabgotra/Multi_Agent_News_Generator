@@ -25,7 +25,9 @@ from meridian.evidence.numbers import _WORD, _WORD_NUMBERS, _canonical
 from meridian.schemas import MeridianModel
 
 # Inline citation markers such as [1], [1, 2], [1; 3], [1-3], [1–3]
-_CITATION_BRACKET_RE = re.compile(r"\[\s*(\d+(?:\s*[-–]\s*\d+)?(?:\s*[,;]\s*\d+(?:\s*[-–]\s*\d+)?)*)\s*\]")
+_CITATION_BRACKET_RE = re.compile(
+    r"\[\s*(\d{1,6}(?:\s*[-–]\s*\d{1,6})?(?:\s*[,;]\s*\d{1,6}(?:\s*[-–]\s*\d{1,6})?)*)\s*\]"
+)
 _RANGE_PART_RE = re.compile(r"(\d+)\s*[-–]\s*(\d+)")
 
 # Matches a number with optional currency symbol and optional percent / ordinal marker.

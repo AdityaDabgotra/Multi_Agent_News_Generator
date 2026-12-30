@@ -430,7 +430,8 @@ class CaseOrchestrator:
             "default",
         )
         if extract_key not in cp.completed_node_keys:
-            assert cp.article_text is not None
+            if cp.article_text is None:
+                raise ValueError("Cannot extract claims without article text in the checkpoint")
             outcome = await ClaimExtractorAgent().execute(
                 self._task(
                     cp,
@@ -737,7 +738,8 @@ class CaseOrchestrator:
             completed_keys.append(res_key)
             record = record.model_copy(update={"research": research})
 
-        assert research is not None
+        if research is None:
+            raise ValueError("Cannot verify a claim without its research record")
 
         # 3. A06 Provenance Analyst (conditional on >= 2 analyzed docs)
         provenance: ProvenanceOutput | None = record.provenance

@@ -1,4 +1,24 @@
-# Security audit, 2026-12-19
+# Security review follow-up
+
+The earlier review below describes an older revision. The current code requires verified
+Google email addresses or a production password invitation and checks the allowlist again
+when reading sessions. See [the web setup guide](../web/README.md#production-password-invitations)
+before upgrading existing password accounts.
+
+The web routes cap streamed input, restrict backend forwarding to loopback, reject redirects
+and limit account actions. Page scripts use per-request CSP nonces. The API bounds idle
+workspaces, separates replay caches by account and avoids recording topics and draft text in
+routine logs. The editorial pipeline refuses output when its release gate fails.
+
+Run the offline Python suite with `python -m pytest`. Run the web checks in `web/`, including
+`npm run build` followed by `npm run test:production`. The production test uses a temporary
+loopback server and synthetic settings. It checks HTTP responses and inline script nonces.
+It does not complete Google OAuth, exercise MongoDB or render pages in a browser.
+
+Operators still need to protect saved files and secrets, set their own retention policy,
+and provide shared limits for multi-instance deployments. Keep development servers private.
+
+## Historical security audit, 2026-12-19
 
 Scope: the whole repository (Python backend, JSON API, Next.js app). Meridian has its own agent
 pipeline; it does **not** use LangGraph. No source was changed during the audit phase.

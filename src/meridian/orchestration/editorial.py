@@ -202,7 +202,19 @@ async def run_editorial_pipeline(
             ),
             ctx,
         )
-        assert gate_out.output is not None
+        usage = usage.plus(gate_out.result.usage)
+        warnings.extend(gate_out.result.warnings)
+        if gate_out.output is None:
+            return EditorialResult(
+                refused=True,
+                refusal_reason="editorial gate execution failed",
+                writer=w_out.output,
+                citation_audit=citation_audit,
+                neutrality_audit=neutrality_audit,
+                revisions=revision,
+                usage=usage,
+                warnings=warnings,
+            )
         gate_record = gate_out.output.record
         if gate_record.decision != "revise" or revision >= max_revisions:
             return EditorialResult(

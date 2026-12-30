@@ -202,7 +202,9 @@ async def _load_article(
             return 2
         url = args.source_url
     else:
-        assert fetch is not None
+        if fetch is None:
+            _print(out, "URL analysis requires a fetch provider.")
+            return 2
         try:
             document = await fetch.fetch(args.url)
         except FetchFailed as exc:
@@ -390,7 +392,9 @@ async def _run(
                     for p in plan_outcome.output.plan.prioritized_claims
                     if p.claim_id in by_id
                 ]
-        assert search is not None and fetch is not None
+        if search is None or fetch is None:
+            _print(out, "Research requires search and fetch providers.")
+            return 2
         code = await _research_all(
             args,
             bundle,

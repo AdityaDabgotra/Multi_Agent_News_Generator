@@ -93,7 +93,9 @@ class OpenAICompatibleAdapter:
         self._max_tokens_param = max_tokens_param
         self._send_temperature = send_temperature
         self._timeout_s = timeout_s
-        self._client = httpx.AsyncClient(transport=transport)
+        self._client = httpx.AsyncClient(
+            transport=transport, trust_env=False, follow_redirects=False
+        )
         self._interval_s = 60.0 / requests_per_minute if requests_per_minute else 0.0
         self._reasoning_effort = reasoning_effort
         self._thinking_headroom = thinking_headroom

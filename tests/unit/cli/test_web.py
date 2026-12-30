@@ -65,6 +65,8 @@ def test_a_link_is_checked_and_the_report_shown(site: tuple[httpx.Client, App, C
     assert "Open the report" in page.text and "refresh" not in page.text
     assert HOSTILE not in page.text and "&lt;script&gt;" in page.text
     assert "default-src 'none'" in page.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    assert page.headers["cache-control"] == "no-store"
     assert client.get("/report").text == "<p>the report</p>"
     argv = check.calls[0]
     assert argv[:2] == ["--config=c.yaml", "--max-claims=2"]

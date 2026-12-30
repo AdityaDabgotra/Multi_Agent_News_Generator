@@ -311,8 +311,7 @@ async def generate_quick_draft(
             logger.info("quick_draft %s took %.2fs", name, stage_seconds[name])
 
     logger.info(
-        "quick_draft start topic=%r genre=%s target_words=%d sources=%d max_source_chars=%d",
-        topic,
+        "quick_draft start genre=%s target_words=%d sources=%d max_source_chars=%d",
         genre,
         target_words,
         len(quick_sources),
@@ -321,9 +320,8 @@ async def generate_quick_draft(
     for src in quick_sources:
         truncated = src.chars_sent < src.chars_total
         logger.info(
-            "quick_draft source [%d] %s (%s) chars=%d/%d%s",
+            "quick_draft source [%d] (%s) chars=%d/%d%s",
             src.number,
-            src.publisher,
             src.tier_label,
             src.chars_sent,
             src.chars_total,
@@ -410,7 +408,7 @@ async def generate_quick_draft(
     has_unused_material = total_source_words > max(word_count * 1.4, word_count + 120)
     logger.info(
         "quick_draft writer model=%s words=%d/%d (%.0f%%) paragraphs=%d source_words=%d "
-        "unused_material=%s headline=%r",
+        "unused_material=%s",
         model_id,
         word_count,
         target_words,
@@ -418,10 +416,7 @@ async def generate_quick_draft(
         len(paragraphs),
         total_source_words,
         has_unused_material,
-        headline,
     )
-    for idx, para in enumerate(paragraphs, start=1):
-        logger.info("quick_draft writer p%d: %s", idx, para)
 
     # 2. Optional single expansion call if draft is under 70% of target and sources have more.
     expand_threshold = target_words * QUICK_DRAFT_EXPAND_THRESHOLD
@@ -462,7 +457,10 @@ async def generate_quick_draft(
             async with stage("expand"):
                 expand_reply = await router.complete(
                     writer_role,
-                    [Message("system", rendered_expand.system), Message("user", rendered_expand.user)],
+                    [
+                        Message("system", rendered_expand.system),
+                        Message("user", rendered_expand.user),
+                    ],
                     RawQuickExpand,
                     gov,
                     max_tokens=max(writer_max_tokens, target_words * 5 + 1500),
@@ -480,7 +478,8 @@ async def generate_quick_draft(
             exp_paragraphs = _clean_paragraphs(expand_reply.value.paragraphs)
             exp_words = _count_body_words(exp_paragraphs)
             logger.info(
-                "quick_draft expand model=%s missing_facts=%d words=%d->%d paragraphs=%d repairs=%d failovers=%d",
+                "quick_draft expand model=%s missing_facts=%d words=%d->%d "
+                "paragraphs=%d repairs=%d failovers=%d",
                 expand_reply.model.model_id,
                 len(missing_facts),
                 word_count,
@@ -489,10 +488,6 @@ async def generate_quick_draft(
                 expand_reply.repairs,
                 expand_reply.failovers,
             )
-            for idx, fact in enumerate(missing_facts, start=1):
-                logger.info("quick_draft expand missing_fact[%d]: %s", idx, fact)
-            for idx, para in enumerate(exp_paragraphs, start=1):
-                logger.info("quick_draft expand p%d: %s", idx, para)
             if exp_paragraphs and exp_words > word_count:
                 headline = exp_headline
                 paragraphs = exp_paragraphs
@@ -516,7 +511,7 @@ async def generate_quick_draft(
         except (RouterError, BudgetError) as exc:
             err_msg = _format_router_error(exc)
             expansion_reason = f"failed: {err_msg}"
-            logger.warning("quick_draft expand failed: %s", err_msg)
+            logger.warning("quick_draft expand failed: %s", type(exc).__name__)
             warnings.append(f"Expansion call failed ({err_msg}); kept initial draft.")
 
     # 3. Checker call (still honoring hard logical call cap)
@@ -535,7 +530,10 @@ async def generate_quick_draft(
             async with stage("checker"):
                 check_reply = await router.complete(
                     checker_role,
-                    [Message("system", rendered_check.system), Message("user", rendered_check.user)],
+                    [
+                        Message("system", rendered_check.system),
+                        Message("user", rendered_check.user),
+                    ],
                     RawQuickCheck,
                     gov,
                     max_tokens=2048,
@@ -557,11 +555,6 @@ async def generate_quick_draft(
             for item in check_reply.value.issues:
                 if not item.is_real_problem:
                     dropped_not_real += 1
-                    logger.info(
-                        "quick_draft checker dropped non-problem [%s] %s",
-                        item.location or "article",
-                        " ".join(item.statement.split())[:120],
-                    )
                     continue
                 stmt = " ".join(item.statement.split())
                 issue = " ".join(item.issue.split())
@@ -622,7 +615,8 @@ async def generate_quick_draft(
     )
     duration = round(time.perf_counter() - started, 2)
     logger.info(
-        "quick_draft done words=%d/%d expanded=%s calls=%d attempts=%d check_items=%d duration=%.2fs",
+        "quick_draft done words=%d/%d expanded=%s calls=%d attempts=%d "
+        "check_items=%d duration=%.2fs",
         word_count,
         target_words,
         expanded,

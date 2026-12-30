@@ -7,7 +7,6 @@ import json
 import random
 import threading
 import time
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -21,6 +20,7 @@ from meridian.agents.a04_research import (
     classify_source_tier,
     load_source_tiers,
 )
+from meridian.agents.a18_pitcher import PublisherProfile
 from meridian.cli.api import Api, make_api_server
 from meridian.cli.web import App, TopicStudio
 from meridian.core import FixedClock, uuid7
@@ -40,7 +40,6 @@ from meridian.orchestration import (
     generate_quick_draft,
     pitch_news_to_publishers,
 )
-from meridian.agents.a18_pitcher import PublisherProfile
 
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 SOURCES_YAML = Path(__file__).parents[3] / "config" / "sources.yaml"
@@ -96,7 +95,8 @@ def test_source_tiers_label_without_dropping() -> None:
     assert classify_source_tier("https://visionias.in/current-affairs", cfg) == "exam_prep"
     assert classify_source_tier("https://www.ciasacademy.com/hdr-2026/", cfg) == "exam_prep"
     assert classify_source_tier("https://superkalam.com/articles/hdr", cfg) == "exam_prep"
-    assert classify_source_tier("https://www.outlookindia.com/national/hdr", cfg) == "established_news"
+    outlook = "https://www.outlookindia.com/national/hdr"
+    assert classify_source_tier(outlook, cfg) == "established_news"
     assert classify_source_tier("https://random-blog.example/post", cfg) == "unknown"
 
 
@@ -105,8 +105,10 @@ def test_source_tiers_label_without_dropping() -> None:
 
 def test_number_check_handles_currency_commas_percent_and_citations() -> None:
     sources = [
-        "Average income reached $10,332 and literacy rose 30 percent across 1,00,000 households in 2026.",
-        "A separate brief listed the country at 130th out of 193 nations and cited a 4.10 index change.",
+        "Average income reached $10,332 and literacy rose 30 percent across "
+        "1,00,000 households in 2026.",
+        "A separate brief listed the country at 130th out of 193 nations "
+        "and cited a 4.10 index change.",
     ]
     headline = "Income hits 10,332 as literacy gains 30% in 2026"
     paragraphs = [
@@ -188,8 +190,10 @@ def test_quick_draft_success_truncates_20k_delimits_and_combines_checks() -> Non
                 "headline": "Income reaches 10,332 in 2026 report",
                 "paragraphs": [
                     "Average income reached 10,332 with a 30% gain in the official 2026 release, "
-                    "while the early summary listed rank as 125th instead of the figure later cited [1, 2].",
-                    "The Hindu separately reported that the country ranked 130th out of 193 nations "
+                    "while the early summary listed rank as 125th instead of the figure "
+                    "later cited [1, 2].",
+                    "The Hindu separately reported that the country ranked 130th "
+                    "out of 193 nations "
                     "in the 2026 assessment published this week for public review [2].",
                 ],
             }

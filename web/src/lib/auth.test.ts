@@ -17,6 +17,8 @@ test("emails are trimmed and lower-cased before they are compared or stored", ()
   assert.equal(validateEmail("a@b.co"), null);
   assert.notEqual(validateEmail("not-an-email"), null);
   assert.notEqual(validateEmail("a b@c.com"), null);
+  assert.notEqual(validateEmail("a\u0000@b.com"), null);
+  assert.notEqual(validateEmail("a@b.com\r\n"), null);
   assert.notEqual(validateEmail(""), null);
 });
 
@@ -70,8 +72,10 @@ test("rate limiter blocks after the limit and recovers after the window", () => 
   assert.equal(rateLimit("k2", 3, 60_000, t).ok, true); // other keys are separate
 });
 
-test("client address comes from the first forwarded hop", () => {
-  assert.equal(clientIp(new Headers({ "x-forwarded-for": "203.0.113.9, 10.0.0.1" })), "203.0.113.9");
-  assert.equal(clientIp({ "x-real-ip": "198.51.100.4" }), "198.51.100.4");
+test("client headers require an explicitly trusted proxy and a valid address", () => {
+  const headers = new Headers({ "x-forwarded-for": "203.0.113.9, 10.0.0.1", "x-real-ip": "198.51.100.4" });
+  assert.equal(clientIp(headers, false), "unknown");
+  assert.equal(clientIp(headers, true), "198.51.100.4");
+  assert.equal(clientIp({ "x-real-ip": "invalid" }, true), "unknown");
   assert.equal(clientIp(undefined), "unknown");
 });

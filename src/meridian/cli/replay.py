@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -65,9 +66,11 @@ class ReplayCache:
     def write(self, kind: str, key: list[Any], entry: dict[str, Any]) -> None:
         target = self._file(kind, key)
         target.parent.mkdir(parents=True, exist_ok=True)
-        partial = target.with_suffix(".tmp")
-        partial.write_text(json.dumps({"key": key, **entry}, ensure_ascii=False), encoding="utf-8")
-        partial.replace(target)
+        # A fact-check and studio task can populate the same entry concurrently.
+        with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+            partial = Path(directory) / target.name
+            partial.write_text(json.dumps({"key": key, **entry}, ensure_ascii=False), "utf-8")
+            partial.replace(target)
 
     def summary(self) -> str:
         c = self.counts

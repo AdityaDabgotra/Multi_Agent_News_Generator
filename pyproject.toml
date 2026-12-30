@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "meridian"
 version = "0.1.0"
 description = "Meridian: autonomous news intelligence and verification platform"
-readme = "README.md"
+readme = "readme.md"
 requires-python = ">=3.11"
 dependencies = [
   "pydantic>=2.6,<3",
@@ -34,7 +34,7 @@ meridian = ["**/*.j2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --import-mode=importlib"
+addopts = "-ra --import-mode=importlib -m 'not network and not live'"
 markers = [
   "network: test needs network access (excluded by default)",
   "live: test calls a live model (manual only)",

@@ -1,7 +1,46 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isAllowed, missingProductionAllowlist } from "./allowlist.ts";
-import { bodyTooLarge, MAX_BODY_BYTES } from "./limits.ts";
+import { bodyTooLarge, MAX_BODY_BYTES, readJsonBody, sameOrigin } from "./limits.ts";
+import { createInvitation, validInvitation } from "./invitation.ts";
+
+test("invitations expire and are bound to a specific address and server", () => {
+  const key = "k".repeat(32);
+  const email = "a@example.org";
+  const now = 1800000000000;
+  const code = createInvitation(key, email, now);
+  assert.equal(validInvitation(key, email, code, now), true);
+  assert.equal(validInvitation(key, email, code, now + 86_400_000), false);
+  assert.equal(validInvitation(key, "b@example.org", code, now), false);
+  assert.equal(validInvitation("x".repeat(32), email, code, now), false);
+  assert.equal(validInvitation(key, email, undefined, now), false);
+  assert.equal(validInvitation(undefined, email, code, now), false);
+});
+
+test("body limits count UTF-8 bytes without relying on Content-Length", async () => {
+  const body = JSON.stringify({ text: "é" });
+  const req = () => new Request("https://example.org", {
+    method: "POST", body, headers: { "Content-Type": "application/json" },
+  });
+  assert.equal((await readJsonBody(req(), body.length)).status, 413);
+  assert.equal((await readJsonBody(req(), body.length + 1)).status, 200);
+  assert.equal((await readJsonBody(new Request("https://example.org", { method: "POST", body }))).status, 415);
+  assert.equal(sameOrigin(new Request("https://example.org", { headers: { "sec-fetch-site": "cross-site" } })), false);
+});
+
+test("a streamed request stops at the byte cap, even midway through a JSON value", async () => {
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) { controller.enqueue(new TextEncoder().encode("1234")); },
+    cancel() { cancelled = true; },
+  });
+  const init = {
+    method: "POST", body: stream, duplex: "half", headers: { "Content-Type": "application/json" },
+  };
+  const request = new Request("https://example.org", init);
+  assert.equal((await readJsonBody(request, 6)).status, 413);
+  assert.equal(cancelled, true);
+});
 
 test("with a list set, only listed emails or the domain get in", () => {
   const env = { ALLOWED_EMAILS: "Boss@Example.com, b@x.org", ALLOWED_DOMAIN: "@school.edu" };

@@ -25,7 +25,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const { error } = await searchParams;
   const message = missingProductionAllowlist()
     ? "Sign-in is disabled on this server. The owner needs to set ALLOWED_EMAILS or ALLOWED_DOMAIN and restart the app."
-    : error ? (MESSAGES[error] ?? "Sign-in failed. Please try again.") : null;
+    : error ? (typeof error === "string" && Object.hasOwn(MESSAGES, error) ? MESSAGES[error] : "Sign-in failed. Please try again.") : null;
 
   return (
     <AuthLayout

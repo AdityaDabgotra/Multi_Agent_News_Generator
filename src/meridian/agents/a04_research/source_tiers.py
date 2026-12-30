@@ -72,7 +72,7 @@ def load_source_tiers(path: str | Path) -> SourceTierConfig:
 
 @lru_cache(maxsize=1)
 def default_source_tiers() -> SourceTierConfig:
-    """Load ``config/sources.yaml`` if present, otherwise return empty lists (suffix rules apply)."""
+    """Load config/sources.yaml if present. Otherwise use suffix rules only."""
     if DEFAULT_SOURCES_CONFIG.exists():
         return load_source_tiers(DEFAULT_SOURCES_CONFIG)
     return SourceTierConfig()

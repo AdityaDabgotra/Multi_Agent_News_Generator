@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from meridian.agents.a04_research import FetchedDocument, SearchItem
-from meridian.cli.api import Api, make_api_server
+from meridian.cli.api import Api, SessionCapacityError, make_api_server
 from meridian.cli.web import App, TopicStudio
 from meridian.evidence import build_snapshot
 from meridian.models import FakeAdapter, ModelRouter
@@ -217,3 +217,45 @@ def test_the_api_logs_what_it_receives_but_not_what_was_asked(
     )
     assert not any("GET /api/state" in line for line in lines)
     assert not any("a@example.com" in line for line in lines)
+    assert not any("private subject" in line for line in lines)
+
+
+def test_invalid_inputs_do_not_launch_tasks(site: httpx.Client) -> None:
+    me = who()
+    for raw in (
+        b'{"topic":null}',
+        b'{"topic":"bad","maxPages":11}',
+        b'{"topic":NaN}',
+        b'{"topic":"\\ud800"}',
+    ):
+        assert site.post("/api/discover", content=raw, headers=me).status_code == 400
+    pid = site.get("/api/publishers", headers=me).json()[0]["id"]
+    response = site.post("/api/pitch", json={"publisherIds": [pid, pid]}, headers=me)
+    assert response.status_code == 400
+    assert wait_done(site, me)["task"] is None
+
+
+def test_session_limit_reclaims_idle_workspaces_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("meridian.cli.api.MAX_SESSIONS", 1)
+    api = Api(KEY, tmp_path, make)
+    session = api.session("a@example.org")
+    assert api.session("A@example.org") is session
+    with pytest.raises(SessionCapacityError):
+        api.session("b@example.org")
+    session.last_access -= 86_400
+    assert api.session("b@example.org") is not session
+
+
+def test_unexpected_errors_stay_private(
+    site: httpx.Client, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fail(*args: Any) -> None:
+        raise RuntimeError("private provider response")
+
+    monkeypatch.setattr(TopicStudio, "discover", fail)
+    site.post("/api/discover", json={"topic": "City solar"}, headers=who())
+    task = wait_done(site, who())["task"]
+    assert task["state"] == "error" and "private provider response" not in task["error"]
+    assert "private provider response" not in caplog.text

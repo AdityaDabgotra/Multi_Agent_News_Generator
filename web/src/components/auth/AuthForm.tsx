@@ -66,6 +66,7 @@ export function AuthForm({ mode, initialError }: { mode: Mode; initialError?: st
   const uid = useId();
   const signup = mode === "signup";
   const [username, setUsername] = useState("");
+  const [invitation, setInvitation] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -108,7 +109,7 @@ export function AuthForm({ mode, initialError }: { mode: Mode; initialError?: st
         const res = await fetch("/api/register", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, email, password }),
+          body: JSON.stringify({ username, email, password, invitation: invitation.trim() }),
         });
         const data = (await res.json().catch(() => ({}))) as { error?: string; fields?: Errors };
         if (!res.ok) {
@@ -175,6 +176,15 @@ export function AuthForm({ mode, initialError }: { mode: Mode; initialError?: st
           {signup && <StrengthMeter password={password} />}
         </div>
 
+        {signup && process.env.NODE_ENV === "production" && (
+          <Field id={id("invitation")} label="Invitation code" icon={<Lock className="h-4 w-4" />}>
+            <input
+              id={id("invitation")} type="text" autoComplete="one-time-code" required
+              className="input !pl-10" placeholder="Code sent by the newsroom owner"
+              value={invitation} onChange={(e) => setInvitation(e.target.value)}
+            />
+          </Field>
+        )}
         <button type="submit" disabled={busy} className="btn-primary btn-lg w-full">
           {busy ? <Spinner className="h-5 w-5" /> : null}
           {busy ? (signup ? "Creating your account…" : "Signing you in…") : signup ? "Create account" : "Sign in"}

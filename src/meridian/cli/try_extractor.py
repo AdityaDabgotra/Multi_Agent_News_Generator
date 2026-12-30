@@ -222,7 +222,8 @@ async def _extract(args: argparse.Namespace, bundle: Any, out: TextIO) -> int:
     result = outcome.result
     if result.status == "failed" and result.error is not None:
         return _failure(out, result.error.code, result.error.message)
-    assert outcome.output is not None
+    if outcome.output is None:
+        return _failure(out, FailureCode.INTERNAL, "The extractor returned no output.")
     _print(out, f"Article: {source} ({len(article)} characters)")
     _print(out, f"Prompt: {prompt.prompt_id}")
     _print(out, f"Result: {result.summary}")

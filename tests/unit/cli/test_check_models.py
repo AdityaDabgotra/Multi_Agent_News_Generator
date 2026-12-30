@@ -5,9 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 import httpx
+import yaml
 
 from meridian.cli.check_models import main
 

@@ -441,7 +441,7 @@ class TopicStudio:
                 return "Generate a polished news article before pitching."
             catalog = self.publishers()
             targets: list[PublisherProfile] = [
-                catalog[pid] for pid in publisher_ids if pid in catalog
+                catalog[pid] for pid in dict.fromkeys(publisher_ids) if pid in catalog
             ]
             if custom_name.strip():
                 try:
@@ -483,9 +483,7 @@ class TopicStudio:
                         await bundle.aclose()
 
             self.pitches = asyncio.run(go())
-            self.status_message = (
-                f"Prepared {len(self.pitches)} pitch(es) in {self.folder / 'pitches'}."
-            )
+            self.status_message = f"Prepared {len(self.pitches)} pitch(es)."
         return None
 
     def page(self, token: str, problem: str | None = None) -> str:
@@ -600,8 +598,8 @@ class TopicStudio:
                     f"<strong>Calls:</strong> {quick_draft.model_calls}</p>"
                     f"<h3>{escape(quick_draft.headline)}</h3>"
                 )
-                for p in quick_draft.paragraphs:
-                    parts.append(f"<p>{escape(p)}</p>")
+                for paragraph in quick_draft.paragraphs:
+                    parts.append(f"<p>{escape(paragraph)}</p>")
                 parts.append("<h4>Sources</h4><ol>")
                 for s in quick_draft.sources:
                     parts.append(
@@ -609,10 +607,10 @@ class TopicStudio:
                         f"({escape(s.publisher)} — {escape(s.tier_label)})</li>"
                     )
                 parts.append("</ol><h4>Check before publishing</h4><ul>")
-                for item in quick_draft.check_items:
-                    corr = f" — Correction: {item.correction}" if item.correction else ""
+                for check in quick_draft.check_items:
+                    corr = f" — Correction: {check.correction}" if check.correction else ""
                     parts.append(
-                        f"<li><strong>[{escape(item.location)}]</strong> {escape(item.issue)}"
+                        f"<li><strong>[{escape(check.location)}]</strong> {escape(check.issue)}"
                         f"{escape(corr)}</li>"
                     )
                 parts.append("</ul>")
@@ -644,8 +642,8 @@ class TopicStudio:
                 f"<strong>Polish revisions:</strong> {package.editorial.revisions}</p>"
                 f"<h3>{escape(art.headline)}</h3>"
             )
-            for s in art.sentences:
-                parts.append(f"<p>{escape(s.text)}</p>")
+            for sentence in art.sentences:
+                parts.append(f"<p>{escape(sentence.text)}</p>")
             parts.append("<h4>Claim verdicts</h4><ul>")
             for entry in package.ledger:
                 sources = "".join(
@@ -741,7 +739,7 @@ class App:
                 return "A check is already running."
             number = self.job.number + 1 if self.job else 1
             self.folder.mkdir(parents=True, exist_ok=True)
-            report = self.folder / f"report-{secrets.token_hex(4)}.html"
+            report = self.folder / f"report-{secrets.token_hex(16)}.html"
             argv = [*self.base_argv, f"--max-claims={max_claims}", f"--report={report}"]
             if url:
                 argv.append(f"--url={url}")
@@ -798,6 +796,8 @@ class App:
 
 def make_server(app: App, port: int) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30
+
         def log_message(self, format: str, *args: Any) -> None:  # keep the console quiet
             return None
 
@@ -829,8 +829,9 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
             # no scripts at all: everything shown comes from web pages or a model
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+                "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
             )
+            self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
@@ -884,7 +885,8 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                 return
             form = parse_qs(self.rfile.read(length).decode("utf-8", errors="replace"))
             value = {key: values[0] for key, values in form.items()}
-            if not secrets.compare_digest(value.get("token", ""), app.token):
+            token = value.get("token", "")
+            if not token.isascii() or not secrets.compare_digest(token, app.token):
                 self._send(403, "Forbidden")
                 return
 
@@ -929,8 +931,8 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
                         value.get("custom_email", ""),
                         value.get("custom_portal", ""),
                     )
-            except Exception as exc:
-                problem = f"Studio action failed: {type(exc).__name__}: {exc}"
+            except Exception:
+                problem = "Studio action failed. Check the server configuration and try again."
 
             if problem:
                 self._send(400, app.studio.page(app.token, problem))

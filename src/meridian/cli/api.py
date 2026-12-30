@@ -37,6 +37,8 @@ from meridian.orchestration import QuickDraftResult, TopicNewsPackage
 MAX_BODY_BYTES = 200_000
 log = logging.getLogger("meridian.api")
 MIN_KEY_CHARS = 32
+SESSION_IDLE_SECONDS = 8 * 60 * 60
+MAX_SESSIONS = 128
 _GENRES = ("news", "explainer", "profile", "commentary", "verification_report")
 
 # (folder of one person) -> that person's studio and article check
@@ -58,6 +60,11 @@ class Session:
     task: Task | None = None
     tag: str = ""  # a short, non-reversible label for log lines
     lock: threading.Lock = field(default_factory=threading.Lock)
+    last_access: float = field(default_factory=time.monotonic)
+
+
+class SessionCapacityError(Exception):
+    """The process has no free workspace slots."""
 
 
 def _iso(value: Any) -> str | None:
@@ -256,8 +263,8 @@ def factcheck_json(app: App) -> dict[str, Any]:
 
 class Api:
     def __init__(self, key: str, folder: Path, factory: SessionFactory) -> None:
-        if len(key) < MIN_KEY_CHARS:
-            raise ValueError(f"MERIDIAN_API_KEY must have at least {MIN_KEY_CHARS} characters")
+        if len(key) < MIN_KEY_CHARS or not key.isascii() or not key.isprintable() or " " in key:
+            raise ValueError("MERIDIAN_API_KEY requires 32+ printable ASCII characters, no spaces")
         self.key = key
         self.folder = folder
         self.factory = factory
@@ -265,11 +272,23 @@ class Api:
         self._lock = threading.Lock()
 
     def session(self, user: str) -> Session:
-        digest = hashlib.sha256(user.casefold().encode()).hexdigest()[:20]
+        digest = hashlib.sha256(user.lower().encode()).hexdigest()[:20]
         with self._lock:
+            now = time.monotonic()
+            for name, existing in list(self._sessions.items()):
+                if now - existing.last_access < SESSION_IDLE_SECONDS:
+                    continue
+                if existing.task and existing.task.state == "running":
+                    continue
+                job = existing.app.job
+                if job is None or job.done:
+                    del self._sessions[name]
             if digest not in self._sessions:
+                if len(self._sessions) >= MAX_SESSIONS:
+                    raise SessionCapacityError
                 studio, app = self.factory(self.folder / digest)
                 self._sessions[digest] = Session(studio, app, tag=digest[:6])
+            self._sessions[digest].last_access = now
             return self._sessions[digest]
 
     def start_task(self, session: Session, kind: str, work: Callable[[], str | None]) -> str | None:
@@ -287,20 +306,15 @@ class Api:
                 problem = work()
                 task.error = problem
                 task.state = "error" if problem else "done"
-            except Exception as exc:  # shown to the person; never crash the server
-                task.error = f"{type(exc).__name__}: {str(exc)[:300]}"
+            except Exception as exc:
+                log.error("[%s] %s raised %s", session.tag, kind, type(exc).__name__)
+                task.error = "The action failed. Please try again or contact the operator."
                 task.state = "error"
             took = time.time() - task.started
             if task.state == "error":
-                log.warning("[%s] %s failed after %.0fs: %s", session.tag, kind, took, task.error)
+                log.warning("[%s] %s failed after %.0fs", session.tag, kind, took)
             else:
-                log.info(
-                    "[%s] %s done in %.0fs: %s",
-                    session.tag,
-                    kind,
-                    took,
-                    session.studio.status_message or "",
-                )
+                log.info("[%s] %s done in %.0fs", session.tag, kind, took)
 
         threading.Thread(target=run, daemon=True).start()
         return None
@@ -337,10 +351,17 @@ class Api:
                 return 200, {"html": job.report.read_text(encoding="utf-8")}
             return 404, {"error": "Not found."}
 
+        text_fields = (
+            "topic", "id", "genre", "angle", "mode", "note", "customName", "customEmail",
+            "customPortal", "url", "text",
+        )
+        if any(not isinstance(body.get(k, ""), str) for k in text_fields):
+            return 400, {"error": "Expected text fields."}
+
         if path == "/api/discover":
-            topic = str(body.get("topic", ""))
+            topic = body.get("topic", "")
             pages = body.get("maxPages", 4)
-            if not isinstance(pages, int) or isinstance(pages, bool):
+            if not isinstance(pages, int) or isinstance(pages, bool) or not 1 <= pages <= 10:
                 return 400, {"error": "Choose 1 to 10 articles."}
             problem = self.start_task(session, "discover", lambda: studio.discover(topic, pages))
         elif path == "/api/summarize":
@@ -357,7 +378,11 @@ class Api:
                 if isinstance(raw_words, int) and not isinstance(raw_words, bool)
                 else 200
             )
-            if not isinstance(selected, list) or not all(isinstance(s, str) for s in selected):
+            if (
+                not isinstance(selected, list)
+                or not 1 <= len(selected) <= 10
+                or not all(isinstance(s, str) and len(s) <= 45 for s in selected)
+            ):
                 return 400, {"error": "Invalid selection."}
             if genre not in _GENRES:
                 return 400, {"error": "Unsupported genre."}
@@ -370,7 +395,13 @@ class Api:
             )
         elif path == "/api/pitch":
             ids = body.get("publisherIds", [])
-            if not isinstance(ids, list) or not all(isinstance(s, str) for s in ids):
+            catalog = studio.publishers()
+            if (
+                not isinstance(ids, list)
+                or len(ids) > len(catalog)
+                or not all(isinstance(s, str) and s in catalog for s in ids)
+                or len(set(ids)) != len(ids)
+            ):
                 return 400, {"error": "Invalid publishers."}
             note, name, email, portal = (
                 str(body.get(k, ""))[:400]
@@ -432,14 +463,20 @@ def make_api_server(api: Api, port: int) -> ThreadingHTTPServer:
                 self._drain(length)
                 self._reply(403, {"error": "Forbidden"})
                 return
-            if not secrets.compare_digest(self.headers.get("X-Meridian-Key", ""), api.key):
+            supplied_key = self.headers.get("X-Meridian-Key", "")
+            if not supplied_key.isascii() or not secrets.compare_digest(supplied_key, api.key):
                 self._drain(length)
                 self._reply(401, {"error": "Unauthorized"})
                 return
             user = self.headers.get("X-Meridian-User", "").strip()
-            if not user or len(user) > 200:
+            if not user or len(user) > 254 or not user.isascii() or not user.isprintable():
                 self._drain(length)
                 self._reply(400, {"error": "Missing user"})
+                return
+            if self.headers.get("Transfer-Encoding") or len(
+                self.headers.get_all("Content-Length", [])
+            ) > 1:
+                self._reply(400, {"error": "Unsupported request framing."})
                 return
             parts = urlsplit(self.path)
             body: dict[str, Any] = {k: v[0] for k, v in parse_qs(parts.query).items()}
@@ -449,8 +486,13 @@ def make_api_server(api: Api, port: int) -> ThreadingHTTPServer:
                     self._reply(413, {"error": "The request was empty or too large."})
                     return
                 try:
-                    parsed = json.loads(self.rfile.read(length).decode("utf-8"))
-                except (ValueError, UnicodeDecodeError):
+                    raw = self.rfile.read(length)
+                    if len(raw) != length:
+                        raise ValueError("Incomplete request")
+                    parsed = json.loads(raw.decode("utf-8"))
+                    # Reject non-finite numbers and isolated surrogate escapes before file I/O.
+                    json.dumps(parsed, ensure_ascii=False, allow_nan=False).encode("utf-8")
+                except (ValueError, RecursionError):
                     self._reply(400, {"error": "Invalid JSON."})
                     return
                 if not isinstance(parsed, dict):
@@ -459,8 +501,11 @@ def make_api_server(api: Api, port: int) -> ThreadingHTTPServer:
                 body = parsed
             try:
                 status, payload = api.handle(api.session(user), method, parts.path, body)
+            except SessionCapacityError:
+                status, payload = 503, {"error": "All workspaces are busy. Try again later."}
             except Exception as exc:
-                status, payload = 500, {"error": f"{type(exc).__name__}"}
+                log.error("API request failed (%s)", type(exc).__name__)
+                status, payload = 500, {"error": "The request could not be completed."}
             self._reply(status, payload)
 
         def do_GET(self) -> None:
@@ -473,11 +518,10 @@ def make_api_server(api: Api, port: int) -> ThreadingHTTPServer:
 
 
 def _factory_from_args(args: argparse.Namespace) -> SessionFactory:
-    base = [f"--config={args.config}"]
+    base = [f"--config={args.config}", f"--tools-config={args.tools_config}"]
     for flag, value in (
         ("provider", args.provider),
         ("tavily-topic", args.tavily_topic),
-        ("cache", args.cache),
     ):
         if value:
             base.append(f"--{flag}={value}")
@@ -486,6 +530,8 @@ def _factory_from_args(args: argparse.Namespace) -> SessionFactory:
         return analyze_article.main(argv, out=out)
 
     def make(folder: Path) -> tuple[TopicStudio, App]:
+        cache = str(Path(args.cache) / folder.name) if args.cache else None
+        user_args = [*base, f"--cache={cache}"] if cache else base
         studio = TopicStudio(
             folder,
             config_path=args.config,
@@ -493,9 +539,9 @@ def _factory_from_args(args: argparse.Namespace) -> SessionFactory:
             publishers_path=args.publishers,
             provider=args.provider,
             tavily_topic=args.tavily_topic,
-            cache_dir=args.cache,
+            cache_dir=cache,
         )
-        return studio, App(base, folder, runner, studio=studio)
+        return studio, App(user_args, folder, runner, studio=studio)
 
     return make
 
@@ -516,6 +562,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S", stream=sys.stderr
     )
     key = os.environ.get("MERIDIAN_API_KEY", "")
+    # HTTPX's INFO logs include full URLs and search parameters.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     print(f"Model configuration: {args.config}")
     try:
         api = Api(key, Path(args.reports), _factory_from_args(args))

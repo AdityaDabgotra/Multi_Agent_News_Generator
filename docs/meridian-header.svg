@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 284" width="1200" height="284" role="img" aria-labelledby="title desc">
+  <title id="title">Meridian</title>
+  <desc id="desc">Multi-agent news generation and fact-checking</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".25">
+      <stop stop-color="#081326"/>
+      <stop offset=".62" stop-color="#0c2150"/>
+      <stop offset="1" stop-color="#1549c4"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#aecfff" opacity=".28"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1200" height="284" rx="18"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="284" fill="url(#sky)"/>
+    <rect x="610" width="590" height="284" fill="url(#grid)"/>
+    <g transform="translate(966 158) rotate(34)" fill="none" stroke="#94cbff" stroke-width="1.6">
+      <circle r="200" fill="#2563eb" fill-opacity=".3"/>
+      <g opacity=".63">
+        <ellipse rx="186" ry="200"/>
+        <ellipse rx="145" ry="200"/>
+        <ellipse rx="80" ry="200"/>
+        <path d="M0-200V200 M-200 0H200 M-184-78H184 M-184 78H184 M-140-143H140 M-140 143H140"/>
+      </g>
+      <path d="M0-200V200" stroke="#fff" stroke-width="3"/>
+      <g fill="#fff" stroke-width="5">
+        <circle cy="-78" r="7"/>
+        <circle cx="-145" r="7"/>
+        <circle cx="74" cy="78" r="7"/>
+      </g>
+    </g>
+    <g transform="translate(80 67) rotate(34)" fill="none" stroke="#85b6ff" stroke-width="3">
+      <circle r="21"/>
+      <ellipse rx="11" ry="21"/>
+      <path d="M0-21V21"/>
+    </g>
+    <text x="122" y="74" font-family="Consolas, monospace" fill="#a9ceff" font-size="19" font-weight="bold" letter-spacing="4">MULTI-AGENT NEWSROOM</text>
+    <text x="54" y="181" font-family="Georgia, 'Times New Roman', serif" fill="white" font-size="114" font-weight="bold" letter-spacing="-5">Meridian</text>
+    <text x="61" y="232" font-family="Arial, sans-serif" fill="#dbeafe" font-size="27">News generation &amp; claim verification</text>
+  </g>
+</svg>

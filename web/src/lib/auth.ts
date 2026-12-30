@@ -4,7 +4,7 @@ import GoogleProvider from "next-auth/providers/google";
 import { isAllowed } from "./allowlist";
 import { clientIp, rateLimit } from "./rateLimit";
 import { verifyCredentials } from "./users";
-import { normalizeEmail, PASSWORD_MAX_BYTES, byteLength } from "./validation";
+import { normalizeEmail, PASSWORD_MAX_BYTES, byteLength, validateEmail } from "./validation";
 
 export { isAllowed };
 
@@ -26,19 +26,19 @@ export const authOptions: NextAuthOptions = {
       async authorize(credentials, req) {
         const email = normalizeEmail(credentials?.email);
         const password = typeof credentials?.password === "string" ? credentials.password : "";
-        if (!email || !password || byteLength(password) > PASSWORD_MAX_BYTES) return null;
+        if (validateEmail(email) || !password || byteLength(password) > PASSWORD_MAX_BYTES) return null;
 
-        // Slow down guessing: per address and email, and per address overall.
+        // Limit both the source and attempts against a single account across sources.
         const ip = clientIp(req?.headers);
-        if (!rateLimit(`login:${ip}:${email}`, 8, TEN_MINUTES).ok || !rateLimit(`login:${ip}`, 40, TEN_MINUTES).ok) {
+        if (!rateLimit(`login:${ip}`, 40, TEN_MINUTES).ok || !rateLimit(`login-email:${email}`, 8, TEN_MINUTES).ok) {
           throw new Error("RateLimited");
         }
 
         try {
           const user = await verifyCredentials(email, password);
           return user ? { id: user.id, name: user.username, email: user.email } : null;
-        } catch (error) {
-          console.error("[auth] sign-in lookup failed:", error);
+        } catch {
+          console.error("[auth] sign-in lookup failed");
           throw new Error("ServiceUnavailable");
         }
       },
@@ -47,10 +47,22 @@ export const authOptions: NextAuthOptions = {
   session: { strategy: "jwt", maxAge: 60 * 60 * 24 * 7 },
   pages: { signIn: "/login", error: "/login" },
   callbacks: {
-    async signIn({ profile, user }) {
+    async signIn({ profile, user, account }) {
       const verified = (profile as { email_verified?: boolean } | undefined)?.email_verified;
-      if (verified === false) return false;
-      return isAllowed(user.email); // false sends the person back to /login?error=AccessDenied
+      if (account?.provider !== "credentials" && !(account?.provider === "google" && verified === true)) return false;
+      return !validateEmail(normalizeEmail(user.email)) && isAllowed(user.email);
+    },
+    async jwt({ token, account }) {
+      // Only a fresh successful sign-in establishes this claim. Never trust session updates.
+      if (account) token.verifiedLogin = process.env.NODE_ENV === "production";
+      return token;
+    },
+    async session({ session, token }) {
+      // Reject legacy sessions and revoked accounts on every server-side session read.
+      if (!isAllowed(token.email) || (process.env.NODE_ENV === "production" && token.verifiedLogin !== true)) {
+        return { expires: session.expires };
+      }
+      return session;
     },
   },
 };

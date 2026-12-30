@@ -17,7 +17,8 @@ export function normalizeUsername(value: unknown): string {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// The backend receives this identity in an ASCII HTTP header.
+const EMAIL_RE = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,63}$/;
 const USERNAME_RE = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'-]*$/u; // \p{M}: vowel signs in Hindi, Tamil and similar scripts
 
 export function validateEmail(email: string): string | null {

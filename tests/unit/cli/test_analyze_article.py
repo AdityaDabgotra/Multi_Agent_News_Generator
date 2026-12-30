@@ -289,7 +289,8 @@ def test_the_report_shows_what_was_found_but_not_counted(tmp_path: Path) -> None
     assert code == 0, text
     page = target.read_text(encoding="utf-8")
     # the pages are about a bank rate, so their "supports" of the inflation claim is not counted
-    assert "Found, but not counted as proof either way" in page
+    assert "Additional passages excluded from the verdict" in page
+    assert PAGE_KEY[:90] in page
     assert (
         "names of the claim are not in the quote: october" in page and "Pages: 2 analyzed" in page
     )

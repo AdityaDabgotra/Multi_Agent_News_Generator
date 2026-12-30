@@ -3,7 +3,7 @@
 Each role is asked with the SAME output schema it uses in real runs, because a provider can accept
 a simple request and still reject that schema.
 
-    python -m meridian.cli.check_models --config config/models.openai.yaml --role quick_draft --role quick_check
+    python -m meridian.cli.check_models --config config/models.openai.yaml --role quick_draft
 
 Run it after changing a provider, a model name or a key: a mistake shows up in seconds instead of
 in the middle of a long run. Exit codes: 0 all answered, 1 some failed, 2 config problem.

@@ -1,7 +1,8 @@
 import { getServerSession } from "next-auth";
 import { NextResponse, type NextRequest } from "next/server";
 import { authOptions, isAllowed } from "@/lib/auth";
-import { bodyTooLarge, MAX_BODY_BYTES } from "@/lib/limits";
+import { readJsonBody, sameOrigin } from "@/lib/limits";
+import { rateLimit } from "@/lib/rateLimit";
 
 export const dynamic = "force-dynamic";
 
@@ -23,28 +24,28 @@ async function forward(request: NextRequest, path: string[]) {
   const target = path.join("/");
   if (!ALLOWED[request.method]?.includes(target)) return json(404, "Not found.");
 
-  // The cookie is SameSite=Lax already; this also refuses a cross-site POST outright.
-  if (request.method === "POST") {
-    const origin = request.headers.get("origin");
-    if (origin && origin !== request.nextUrl.origin) return json(403, "Cross-site request.");
-  }
-
   let body: string | undefined;
   if (request.method === "POST") {
-    if (bodyTooLarge(request.headers.get("content-length"))) return json(413, "The request is too large.");
-    body = await request.text();
-    if (body.length > MAX_BODY_BYTES) return json(413, "The request is too large.");
+    if (!sameOrigin(request)) return json(403, "Cross-site request.");
+    const limit = rateLimit("action:" + email.toLowerCase(), 30, 10 * 60_000);
+    if (!limit.ok) return json(429, "Too many actions. Please try again in a few minutes.");
+    const input = await readJsonBody(request);
+    if (input.status !== 200) return json(input.status, input.error);
+    body = input.text;
   }
 
   const base = process.env.MERIDIAN_API_URL ?? "http://127.0.0.1:8001";
   const key = process.env.MERIDIAN_API_KEY ?? "";
-  if (key.length < 32) return json(500, "MERIDIAN_API_KEY is not set (32+ characters).");
-
-  const url = new URL(`/api/${target}`, base);
-  request.nextUrl.searchParams.forEach((value, name) => url.searchParams.set(name, value));
+  if (!/^[!-~]{32,}$/.test(key)) return json(500, "The server is not configured correctly.");
 
   try {
+    const url = new URL(`/api/${target}`, base);
+    if (!["127.0.0.1", "localhost"].includes(url.hostname) || !["http:", "https:"].includes(url.protocol)) {
+      return json(500, "The server is not configured correctly.");
+    }
+    if (target === "article") url.searchParams.set("id", request.nextUrl.searchParams.get("id") ?? "");
     const upstream = await fetch(url, {
+      redirect: "error",
       method: request.method,
       headers: {
         "X-Meridian-Key": key,
@@ -61,7 +62,7 @@ async function forward(request: NextRequest, path: string[]) {
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
   } catch {
-    return json(502, "The Meridian API is not reachable. Start it with: python -m meridian.cli.api");
+    return json(502, "The Meridian API is temporarily unavailable.");
   }
 }
 

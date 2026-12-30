@@ -2,11 +2,13 @@
   "name": "meridian-web",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "lint": "next lint",
+    "lint": "eslint src scripts",
+    "test:production": "node scripts/check-production.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test src/lib/security.test.ts src/lib/auth.test.ts"
   },

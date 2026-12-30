@@ -43,7 +43,9 @@ class OllamaAdapter:
         self._think = think
         self._keep_alive = keep_alive
         self._timeout_s = timeout_s
-        self._client = httpx.AsyncClient(transport=transport)
+        self._client = httpx.AsyncClient(
+            transport=transport, trust_env=False, follow_redirects=False
+        )
 
     async def aclose(self) -> None:
         await self._client.aclose()
