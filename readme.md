@@ -1,176 +1,344 @@
-# Meridian
+<h1 align="center">
+  <img src="docs/meridian-header.svg" width="100%" alt="Meridian — Multi-agent news generation and fact-checking">
+</h1>
 
-Autonomous news intelligence and verification platform. See `MASTER_SYSTEM_BLUEPRINT.md` (kept
-separately in `docs/blueprint/`) for the full design.
+<p align="center">
+  <strong>Trace a sentence back to its sources. See where the reporting disagrees.</strong>
+</p>
 
-## Status
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#news-studio">News Studio</a> ·
+  <a href="#fact-checking">Fact-checking</a> ·
+  <a href="#how-it-works">Architecture</a> ·
+  <a href="#signed-in-web-app">Web app</a> ·
+  <a href="#development">Development</a>
+</p>
 
-Steps 1 to 14.1 (article analysis, evaluation harness, HTML reports, replay cache, local web UI) of the build: pure logic, model router, prompt registry, claim extraction, real model adapters, fetch gateway, search (SearXNG, Tavily, recorded fixtures), page snapshots, quarantined evidence reader and analyst, refutation search, origin/attribution/temporal analysis, and verification reports. No database yet. Tests never need the internet or a running model.
+---
 
-| Package | Purpose |
-|---|---|
-| `meridian.core` | UUIDv7 ids, clock abstraction, error types, **Budget Governor** (limits, profiles, kill switch) |
-| `meridian.schemas` | Pydantic contracts: claims, evidence, verification, agents, events, articles |
-| `meridian.verification` | Policy loader, evidence-strength maths, **verdict decision table (R1-R8)**, compound-claim aggregation |
-| `meridian.evidence` | Verbatim quote verification; **number grounding** (a claim's figures must appear in its quote); **date consistency** (real dates, matching weekdays); **lineage / independence analysis** (origin groups, circular sourcing) |
-| `meridian.ingestion` | **Snapshots**: fetch a page through the gateway, extract its main text (hidden text removed), normalise, hash (SHA-256) and store it content-addressed; every read re-checks the hash, so quotes are verified against exactly the stored text |
-| `meridian.security` | **SSRF guard**: pure URL and IP policy (private/metadata addresses, odd IP spellings, IPv6 tricks, bad schemes, credentials, ports) |
-| `meridian.tools` | **Fetch Gateway**: the only code that fetches web pages (DNS pinning, per-hop redirect checks, size/type limits, robots.txt, per-host pacing); **Search**: provider interface, SearXNG adapter, result cleaning (untrusted text, unsafe URLs, tracking parameters, duplicates), benchmark leakage filters, record/replay fixtures |
-| `meridian.models` | Model router (fallback chains, retries, circuit breakers, structured-output repair loop), **Ollama and OpenAI-compatible adapters**, YAML model config, fake and record/replay adapters |
-| `meridian.prompting` | Versioned prompt templates; untrusted-text wrapping (prompt-injection defence in depth) |
-| `meridian.agents` | Agent runtime contract; A03 Claim Extractor; **A04 passage reader** and **A05 Evidence Analyst** (quarantined; quotes verified in code; guards weaken hedged, wrong-number and fake-primary evidence) |
-| `meridian.cli` | `try_extractor ping|extract`: manual live check against your own model; `try_fetch selftest|get`: manual check of the fetch gateway; `try_search`: manual check of web search; `try_snapshot`: manual check of page extraction and snapshots; `try_evidence`: manual check of the evidence reader and analyst on a real page; `try_research`: claim to evidence table end to end (search, fetch, read, judge); `eval_stance`: compare stance prompt versions on a labelled set (`evaluation/stance_gold/`) |
-| `meridian.synthesis` | Evidence records in, verdict out (quote filter, lineage, strength, decision table) |
+**Meridian** is a multi-agent newsroom built with Python and Next.js. Give it a topic to draft a story from selected reporting, or give it an article to investigate its claims one at a time. You can inspect the passages behind a verdict, review a draft's citations and prepare a pitch for an editor.
 
-## Setup
+| Start with | Choose | What you get |
+| --- | --- | --- |
+| A topic and a deadline | **Quick draft** | A first draft, source links and warnings about possible errors. No independent verification. |
+| Several reports on one event | **Deep verify** | A cited draft, a record of each claim and its evidence, and editorial checks. |
+| An article, URL or pasted text | **Fact-check** | A claim-by-claim investigation with web research, counterevidence and an HTML report. |
 
-Requires Python 3.11 or newer.
+> [!IMPORTANT]
+> A verdict applies to one claim. Meridian gives no overall truth score for an article. The evidence thresholds are experimental, and a human editor should check the sources before publication. Pitch packets stay local until you send them.
 
-```bash
-# from the project root (the folder containing pyproject.toml)
-python -m venv .venv
+## Quick start
 
-# activate the environment
-#   Windows (PowerShell):  .venv\Scripts\Activate.ps1
-#   Windows (cmd):         .venv\Scripts\activate.bat
-#   macOS / Linux:         source .venv/bin/activate
+You need **Python 3.11+** and Git. The first demo runs offline after installation. The Python interface works without Node.js, accounts or a database server.
 
-python -m pip install --upgrade pip
-pip install -e ".[dev]"      # re-run this after pulling a new step (new dependencies appear)
+### 1. Install Meridian
+
+```sh
+git clone https://github.com/AdityaDabgotra/Multi_Agent_News_Generator.git
+cd Multi_Agent_News_Generator
+python -m venv venv
 ```
 
-## Run the checks
+Activate the environment with the command for your shell.
 
-```bash
-pytest                 # all tests (expected: 1866 passed)
-pytest --cov=meridian --cov-report=term-missing
-ruff check .           # lint
-ruff format --check .  # formatting
-mypy                   # strict type check of src/
+| Shell | Command |
+| --- | --- |
+| Windows PowerShell | `.\venv\Scripts\Activate.ps1` |
+| Windows Command Prompt | `venv\Scripts\activate.bat` |
+| macOS or Linux | `source venv/bin/activate` |
+
+Run Python commands from the repository root so Meridian can find its configuration and prompts.
+
+```sh
+python -m pip install -e ".[dev]"
+python -m meridian.cli.try_snapshot selftest
 ```
 
-## Design rules enforced by tests
+### 2. Follow a quote through the offline demo
 
-- The verdict label is chosen by `meridian.verification.decide` (pure code). No LLM picks labels.
-- Evidence strength counts **origin groups**, never URLs (ten copies of one story = one group).
-- Evidence is only valid when its excerpt matches the stored snapshot text verbatim.
-- `schemas`, `core`, `verification`, `evidence`, `synthesis`, `security`, `tools` obey the layering rules (`tests/unit/test_architecture.py`).
-- Only `models/adapters` and `tools/fetch_gateway` may import an HTTP library or sockets; every request to the open web goes through the Fetch Gateway, which refuses private addresses, re-checks every redirect, connects to the validated IP (no DNS rebinding), and obeys robots.txt.
-- Documents that merely repeat one report count as one origin; circular sourcing never gives strong support.
-- Model output is never trusted: it is parsed, validated, repaired a bounded number of times, and then post-checked (e.g. an extracted claim must quote the article verbatim).
-- Untrusted text can only enter the user part of a prompt, wrapped in delimiters; the system part cannot see it.
-- Budgets are reserved before spending and enforced hierarchically; a kill switch stops everything.
+The demo opens a fictional story about a rate change. It removes navigation and hidden text, saves the article, locates an exact quote and checks whether a change to the saved file is detected.
 
-## Try it with a real local model (optional, manual)
-
-1. Install Ollama from https://ollama.com and start it (the app, or `ollama serve`).
-2. Download a model and put its exact name in `config/models.yaml`
-   (check with `ollama list`; the default entry is only an example).
-3. `python -m meridian.cli.try_extractor diagnose` (checks the server, that the model is downloaded, and which settings work; it prints a recommended config).
-   Then `python -m meridian.cli.try_extractor ping` (first call loads the model and is slow).
-4. `python -m meridian.cli.try_extractor extract --verbose` (runs the Claim Extractor on a synthetic sample and also lists any claims it dropped or re-anchored, and why). Compare prompt versions with `--prompt-version 1`.
-5. Record what you measure in `docs/research/model_bench.md`.
-
-## Check the claims of an article (manual)
-
-```bash
-python -m meridian.cli.analyze_article --url https://example.org/story --list-only
-python -m meridian.cli.analyze_article --article story.txt --max-claims 2 --provider tavily --tavily-topic news
+```text
+Title:         Northern Reserve Bank raises rates by 25 basis points
+…
+Quote found at characters [298, 332): "The bank's governor told reporters" (verbatim match)
+  ok   quote located in the stored snapshot
+  ok   storing the same page again reuses the snapshot
+  ok   tampering with the stored file is detected
+selftest passed
 ```
 
-Add `--report data/report.html` for a readable page of the results. Needs Ollama (or a hosted `--config`), and `TAVILY_API_KEY` unless `--list-only`. One verdict per claim, none for the whole article. `--challenge auto|always|off` controls the search for counter-evidence (default: only when a claim would be upheld). Labels are uncalibrated drafts.
+**Why this matters** — A matching quote shows what the page said. To check whether the bank actually raised rates, Meridian needs evidence from other reporting. Three sites reprinting the same wire story still count as one origin.
 
-## Keys in a `.env` file
+### 3. Choose a model and search provider
 
-Copy `.env.example` to `.env` in the project root and fill in `OPENAI_API_KEY`, `TAVILY_API_KEY`
-(and `MERIDIAN_API_KEY` for the web app). Every `python -m meridian.cli...` command reads it
-automatically, so you no longer set `$env:...` in each terminal. A variable set in the terminal
-still wins over the file. `.env` is git-ignored.
+Copy [`.env.example`](.env.example) to `.env` in the project root if you don't already have one. Use `Copy-Item .env.example .env` in PowerShell or `cp .env.example .env` on macOS and Linux. Shell variables override values in the file.
 
-## Web app (Next.js, Google sign-in)
+| Model provider | Set `MERIDIAN_MODEL_CONFIG` to | What you need |
+| --- | --- | --- |
+| OpenAI | [`config/models.openai.yaml`](config/models.openai.yaml) | `OPENAI_API_KEY`. This profile is selected in the example environment file. |
+| Gemini | [`config/models.gemini.yaml`](config/models.gemini.yaml) | `GEMINI_API_KEY` |
+| Ollama | [`config/models.yaml`](config/models.yaml) | A running local server with the configured model, currently `qwen3:4b` |
 
-A polished signed-in interface lives in `web/`. See `web/README.md` for the Google OAuth setup and
-the two commands that run it (`python -m meridian.cli.api` and `npm run dev`).
+The Python web servers read `MERIDIAN_MODEL_CONFIG`. An explicit `--config` wins. The article and topic CLI commands default to the Ollama profile, so pass `--config` for hosted models.
 
-## Topic-to-News Workflow & Web Studio
+**Search** — The live examples use Tavily. Set `TAVILY_API_KEY` in `.env`. For self-hosted search, enable JSON output on your SearXNG instance, set its URL in [`config/tools.yaml`](config/tools.yaml) and replace `--provider tavily --tavily-topic news` with `--provider searxng`. A local model still needs search and page access for live research.
 
-Scan the web for existing news on a topic (with full article text, author, and publish date), generate article summaries (`A17`), select sources to draft and polish an evidence-cited news article (`A03` + lineage + `A12`–`A15`), and pitch it to target publishers or news portals (`A18`):
+<details>
+<summary><strong>Local Ollama setup and a sample extraction</strong></summary>
 
-```powershell
-# CLI (discover -> summarize -> select -> polish -> pitch)
-python -m meridian.cli.topic_news --topic "central bank rate decision" --provider tavily --tavily-topic news --summarize --select 1,2 --pitch meridian_wire,tech_pulse
+Start [Ollama](https://ollama.com/) and run the following commands. If you use another model, update the role entries in `config/models.yaml` to match the name shown by `ollama list`.
 
-# Local Web Studio (/ for article verification, /studio for Topic News Studio)
-python -m meridian.cli.web --config config/models.openai.yaml --provider tavily --tavily-topic news --cache data/webcache
+```sh
+ollama pull qwen3:4b
+ollama list
+python -m meridian.cli.try_extractor diagnose
+python -m meridian.cli.try_extractor extract --verbose
 ```
 
-In the studio, a claim is corroborated only by OTHER selected articles that are not copies of its source; with one article every claim is `unverified`. Without an evidence model (`--deterministic`) articles are not compared.
+The extractor uses a synthetic article by default. This step needs no search key.
 
-Open http://127.0.0.1:8000 for article fact-checking, or http://127.0.0.1:8000/studio for the interactive Topic News Studio. One user, this computer only.
+</details>
 
-## OpenAI model setup
+### OpenAI model setup
 
-Set `OPENAI_API_KEY` in the root `.env` and use `MERIDIAN_MODEL_CONFIG=config/models.openai.yaml`
-for the Python web servers. A command-line `--config` takes precedence. Other CLI commands
-accept the same profile via `--config config/models.openai.yaml`.
+The [OpenAI profile](config/models.openai.yaml) maps writing and pitching to one model and assigns extraction, summarization and checks to another. Confirm your account has access to the model IDs in the file. This small live test uses API quota.
 
-The profile uses [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
-for articles and pitches and [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)
-for extraction, summaries and checks. Both have reasoning effort set to `none`.
-The independent model-family audit is skipped when the only available reviewer belongs
-to the writer's family. Source checks and deterministic checks still run.
-
-To test the two models with small placeholder requests, run the following command.
-It uses your API quota and reports per-role elapsed time. Omitting the role flags tests all roles.
-
-```powershell
+```sh
 python -m meridian.cli.check_models --config config/models.openai.yaml --role quick_draft --role quick_check
 ```
 
-Quick draft allows 60 seconds for writing, 30 for optional expansion and 30 for checking.
-These limits include retries. A writer timeout fails the draft. An expansion timeout keeps
-the first draft, and a checker timeout leaves a warning. Open **Generation details** to see
-individual timings. Deep verify performs additional claim and evidence checks.
+For Gemini, substitute `config/models.gemini.yaml`. Omit the role flags to test every configured role.
 
-## Other model profiles
+### 4. Launch the local workspace
 
-```powershell
-$env:GEMINI_API_KEY = "your key from aistudio.google.com"
-python -m meridian.cli.check_models --config config/models.gemini.yaml
+```sh
+python -m meridian.cli.web --provider tavily --tavily-topic news --cache data/webcache
 ```
 
-Use `--config config/models.gemini.yaml` for Gemini or `--config config/models.yaml` for local Ollama.
+Open **[News Studio](http://127.0.0.1:8000/studio)** to write a story or **[Fact-check](http://127.0.0.1:8000/)** to investigate one. This server is for one person on the local machine. For separate accounts and workspaces, use the [signed-in web app](#signed-in-web-app).
 
-## Score the verdicts (manual)
+## News Studio
 
-```bash
-python -m meridian.cli.eval_verdicts --provider tavily    # resumes if stopped
-python -m meridian.cli.eval_verdicts --report-only        # no searches, no model
+1. **Discover** reporting on a topic. Inspect the article text, publisher, byline and publication date where available.
+2. **Select** sources. Generate summaries to compare coverage, then choose reports with different origins.
+3. **Draft** in Quick draft or Deep verify mode. Set an angle, target length and style. Choose news, explainer, profile, commentary or verification report.
+4. **Review** the source links, disputed claims and gaps. In Deep verify, only other selected origins can corroborate a claim. A single source leaves claims unverified.
+5. **Pitch** to a desk. Meridian prepares a Markdown packet with a subject line, hook and pitch text. The sample desks in [`config/publishers.yaml`](config/publishers.yaml) use fictional addresses.
+
+### Run the story workflow from the terminal
+
+The following examples use the OpenAI profile. Start with discovery to see the numbered articles, then choose the indices you want. Reuse the same cache to keep the results consistent.
+
+```sh
+python -m meridian.cli.topic_news --topic "central bank rate decision" --provider tavily --tavily-topic news --config config/models.openai.yaml --cache data/webcache --discover-only
 ```
 
-Add `--cache data/webcache` to save searches and pages, so a later run uses the same web data and costs no search credits. Gold claims are in `eval/gold/`: v1 was used while fixing errors, v2 (`--gold`) is for testing on unseen claims. Use `--fresh` after changing code or prompts.
+If at least two results are available, use the first two to draft an explainer and save a pitch for the policy desk.
 
-## Try page snapshots (optional, manual)
-
-```bash
-pip install -e ".[dev]"                                  # Step 5.3 added the trafilatura dependency
-python -m meridian.cli.try_snapshot selftest              # offline demonstration
-python -m meridian.cli.try_snapshot get https://example.com/ --quote "Example Domain"
+```sh
+python -m meridian.cli.topic_news --topic "central bank rate decision" --provider tavily --tavily-topic news --config config/models.openai.yaml --cache data/webcache --select 1,2 --summarize --genre explainer --angle "What changed since the last meeting?" --pitch policy_brief
 ```
 
-Snapshots are stored under `data/snapshots/` (git-ignored; set in `config/tools.yaml`).
+The CLI runs the claim comparison and editorial workflow. It prints the article, verdicts and warnings, and saves pitch packets under `data/pitches/`. Omit `--select` to include all results. With `--deterministic`, fallback logic skips model-based comparisons between articles.
 
-## Try the fetch gateway (optional, manual)
+## Fact-checking
 
-```bash
-python -m meridian.cli.try_fetch selftest                    # offline: hostile URLs must all be blocked
-python -m meridian.cli.try_fetch get https://example.com/    # real network, through every safety layer
+Save a UTF-8 article as `story.txt`. Preview the extracted claims before spending search credits. This step still calls the configured model.
+
+```sh
+python -m meridian.cli.analyze_article --article story.txt --config config/models.openai.yaml --list-only
 ```
 
-Web search needs your own SearXNG instance with JSON output enabled (`search.formats: [html, json]` in its `settings.yml`):
+Investigate up to two claims and open `data/report.html` in a browser to inspect the results.
 
-```bash
-python -m meridian.cli.try_search "some query" --base-url http://localhost:8080
+```sh
+python -m meridian.cli.analyze_article --article story.txt --config config/models.openai.yaml --provider tavily --tavily-topic news --max-claims 2 --report data/report.html --db data/cases.sqlite
 ```
 
-Settings live in `config/tools.yaml` (replace the contact URL in `user_agent` before crawling real sites).
+<details>
+<summary><strong>Input, research limits and editorial output</strong></summary>
+
+| Option | Effect |
+| --- | --- |
+| `--url "https://…"` | Replace `--article story.txt` to fetch a public article through the gateway. |
+| `--source-url "https://…"` | Identify the original site for a text file so research can skip it. |
+| `--article-date YYYY-MM-DD` / `--date-to YYYY-MM-DD` | Set the article date or a cutoff for research. |
+| `--challenge auto` | Search for counterevidence when the initial verdict would uphold a claim. Also accepts `always` and `off`. |
+| `--plan auto` | Ask the planner for a search strategy, with a template fallback. |
+| `--profile lightweight` | Apply a [budget](config/profiles.yaml) for time, model calls, tokens and tools. Other profiles include `standard`, `breaking` and `deep`. |
+| `--write-article verification_report --article-out data/article.json` | Draft from the claim record and export the editorial decision and article if produced. |
+| `--verbose` | Print the pages and passages examined for each claim. |
+
+</details>
+
+## How it works
+
+```mermaid
+flowchart TD
+    T["Topic"] --> S["Discover and select sources"]
+    S --> Q["Quick draft"]
+    Q --> F["Flag possible errors"]
+    S --> D["Deep verify across selected sources"]
+    A["Article or URL"] --> C["Extract claims and search the web"]
+    D --> E["Check passages and group common origins"]
+    C --> E
+    E --> L["Apply verdict rules per claim"]
+    L --> R["HTML fact-check report"]
+    L --> W["Write and audit a cited draft"]
+    W --> H["Editor review"]
+    F --> H
+    H --> P["Optional pitch packet"]
+```
+
+The agents share typed records for claims, passages, verdicts and drafts. The [orchestration layer](src/meridian/orchestration/) coordinates the work and enforces budgets. Each workflow uses the stages it needs.
+
+| Stage | Agents and responsibilities |
+| --- | --- |
+| Plan and extract | **A02** plans an investigation. **A03** extracts checkable claims with quotes from the input. **A19** groups overlapping claims across reports. |
+| Gather evidence | **A04 Research** selects sources. **A04 Reader** extracts relevant passages from saved pages. **A17** summarizes discovered stories. |
+| Evaluate | **A05** assesses whether a passage supports or refutes a claim. **A06** traces attribution. **A08** checks numerical reasoning. **A10** explains the verdict chosen by code. |
+| Write and review | **A12** writes the story. **A14** checks citations. **A13** audits neutrality. **A15** applies editorial rules and can require revision or human review. |
+| Prepare outreach | **A18** adapts the pitch to the selected publisher's desk, tone and word limit. |
+
+### How to read a verdict
+
+The [fetch gateway](src/meridian/tools/) checks destinations and redirects, observes robots rules and limits response sizes. The [snapshot store](src/meridian/ingestion/) saves normalized page text with a content hash. [Evidence checks](src/meridian/evidence/) compare quotations with that text, check numbers and dates, and group pages that repeat a common source.
+
+Models assess passages. A [Python decision table](src/meridian/verification/decision.py) applies the [verification policy](config/verification_policy.yaml) in order and returns the first matching label.
+
+| Rule | Label | Interpretation |
+| --- | --- | --- |
+| R1 | `unverified` | The claim needs context or the investigation covered too little ground. |
+| R2 | `outdated_or_misleading_context` | Evidence supports the wording, but timing or a missing qualifier changes the meaning. |
+| R3 | `contradicted` | Credible evidence refutes the claim and little supports it. |
+| R4 | `strongly_supported` | Independent origins agree and the stricter checks pass. |
+| R5 | `supported` | Credible evidence supports the claim with little opposition. |
+| R6 | `mixed_evidence` | Credible evidence points in both directions. |
+| R7 | `partially_supported` | Some support exists, below the stronger thresholds. |
+| R8 | `insufficient_evidence` | The investigation had enough coverage, but the evidence was inconclusive. |
+
+> [!NOTE]
+> A second model from the writer's own family cannot provide an independent neutrality review. Meridian skips that model review if no eligible alternative is available. Check the editorial warnings alongside the citations.
+
+## Signed-in web app
+
+Use the **Next.js 15 + React 19** frontend for separate workspaces, Google sign-in or email and password accounts. NextAuth handles sessions. MongoDB stores password accounts, and the Python API handles research and drafting.
+
+```text
+Browser  →  Next.js :3000  →  Python API 127.0.0.1:8001
+             │                  │
+             └─ NextAuth        └─ User reports, pitches and cache
+```
+
+1. Follow the [web setup guide](web/README.md) for OAuth credentials, MongoDB and production invitations. Use Node.js 22.13+ or 24 for the included scripts.
+2. Copy [`web/.env.example`](web/.env.example) to `web/.env.local`. Set a private `NEXTAUTH_SECRET` and configure `ALLOWED_EMAILS` or `ALLOWED_DOMAIN`.
+3. Set the **same** `MERIDIAN_API_KEY` in the root `.env` and `web/.env.local`. Use at least 32 random printable ASCII characters without spaces. Keep the model and search keys in the root file.
+4. Start both processes in separate terminals.
+
+**Terminal 1** · Repository root, with the Python environment active
+
+```sh
+python -m meridian.cli.api --provider tavily --tavily-topic news --cache data/webcache
+```
+
+**Terminal 2** · Start from the repository root
+
+```sh
+cd web
+npm ci
+npm run dev
+```
+
+Visit [localhost:3000](http://localhost:3000) and sign in. Keep port `8001` private. Save drafts before restarting the API because active workspaces live in memory.
+
+## Files and privacy
+
+| Location | Contents |
+| --- | --- |
+| `data/snapshots/` | Stored source text and metadata. Raw HTML storage is off by default. |
+| `data/reports/` | Web reports, article inputs and saved workspace files. |
+| `data/pitches/` | Markdown pitch packets from the topic CLI. |
+| `data/webcache/` | Search results and fetched pages when using the example `--cache` option. Model responses can still vary. |
+| `data/cases.sqlite` | Optional SQLite investigation records when using the example `--db` path. |
+| `data/eval/` | Saved verdict evaluation results. |
+
+The repository ignores `data/` and local environment files. Restrict access to saved material. Hosted models can receive article text and search providers can receive queries derived from it. Use material you have permission to process.
+
+## Development
+
+| Path | What lives here |
+| --- | --- |
+| [`src/meridian/agents/`](src/meridian/agents/) | Agent implementations, schemas and versioned Jinja prompts |
+| [`src/meridian/cli/`](src/meridian/cli/) | CLI entry points, HTML reports, replay cache and both Python servers |
+| [`src/meridian/models/`](src/meridian/models/) | Model adapters, role routing, retries and structured output validation |
+| [`src/meridian/synthesis/`](src/meridian/synthesis/) | Assembly of evidence into verification results |
+| [`config/`](config/) | Provider profiles, source policies, budgets and publisher settings |
+| [`web/src/`](web/src/) | Next.js routes, authentication, Studio and Fact-check components |
+| [`tests/`](tests/) | Python tests, including synthetic investigations and architecture checks |
+
+### Run the checks
+
+The default pytest configuration excludes tests marked `live` or `network`.
+
+```sh
+python -m meridian.cli.try_fetch selftest
+python -m pytest
+python -m pytest --cov=meridian --cov-report=term-missing
+python -m ruff check .
+python -m ruff format --check .
+python -m mypy
+```
+
+For the frontend, run these commands from `web/` after `npm ci`.
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run test:production
+```
+
+<details>
+<summary><strong>Evaluate verdicts and evidence classification</strong></summary>
+
+Run a small live evaluation against the development set. The first command uses model and search quota. The second reads saved results offline.
+
+```sh
+python -m meridian.cli.eval_verdicts --config config/models.openai.yaml --provider tavily --limit 3 --cache data/webcache
+python -m meridian.cli.eval_verdicts --report-only
+```
+
+Use [v1](eval/gold/verdicts_v1.jsonl) for development. For a separate evaluation, pass `--gold eval/gold/verdicts_v2.jsonl --out data/eval/verdicts_v2.jsonl` to both commands. Use a new output path when comparing prompt versions.
+
+The [stance evaluation guide](evaluation/stance_gold/README.md) explains how to compare prompt versions on labeled passages. Only some seed labels have been reviewed by a human, so treat the scores as preliminary. Run `python -m meridian.cli.eval_stance --help` for options.
+
+</details>
+
+<details>
+<summary><strong>Troubleshooting</strong></summary>
+
+| Symptom | What to check |
+| --- | --- |
+| Python cannot find `meridian` | Activate the environment used for installation and rerun `python -m pip install -e ".[dev]"` from the repository root. |
+| CLI tries Ollama despite a hosted model in `.env` | Pass the profile explicitly with `--config`. Check the role names and model IDs in the selected YAML file. |
+| Quick draft times out | Check **Generation details** in the signed-in app. The writer has 60 seconds. Expansion and checking each have 30 seconds. A writer timeout stops the draft, an expansion timeout keeps the first version, and a checker timeout leaves a warning. |
+| No articles appear | Check the Tavily key or SearXNG JSON settings. Try a broader topic. Some publishers block automated fetching. |
+| Old results keep appearing | Omit `--cache` or choose a new cache directory for fresh research. |
+| The app signs in but cannot reach Python | Confirm the API is running on port `8001`, compare the shared keys and restart both servers after editing environment files. |
+
+</details>
+
+### Further reading
+
+[System blueprint](docs/blueprint/MASTER_SYSTEM_BLUEPRINT.md) · [Agent specifications](docs/blueprint/AGENT_SPECIFICATIONS.md) · [Security audit](docs/SECURITY_AUDIT.md) · [Model benchmarks](docs/research/model_bench.md)
+
+The blueprints include planned features. Use the current CLI help and implementation to confirm available options.
+
+---
+
+<p align="center">
+  <strong>Meridian</strong> · Aditya Dabgotra · <a href="LICENSE">MIT License</a> · <a href="#quick-start">Back to quick start ↑</a>
+</p>
